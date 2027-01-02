@@ -4,7 +4,7 @@ lazy from collections.abc import Iterator
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import amend, replace, to
+from std.record import amend, to
 
 from librarian.core import units
 from librarian.core.collection import Miscollected
@@ -21,7 +21,7 @@ from librarian.core.keys import (
 )
 from librarian.core.reaches import keying
 from librarian.core.resync import IndexPolicy, Since
-from librarian.core.scip import NO_CONTENTS, IndexContents
+from librarian.core.scip import NO_CONTENTS, IndexContents, IndexMeta, Snapshot
 from librarian.shell.application import Librarian
 from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.interfaces.library import CommandGraph, Keys
@@ -64,7 +64,9 @@ def test_a_snapshot_pins_the_index_its_graph_holds_and_the_python() -> None:
         NO_CONTENTS,
         to(
             IndexContents,
-            meta=replace(NO_CONTENTS.meta, commands=commands),
+            meta=amend(
+                NO_CONTENTS.meta, to(IndexMeta[Snapshot], commands=commands)
+            ),
         ),
     )
     indexed = amend(

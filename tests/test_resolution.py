@@ -4,12 +4,12 @@ from typing import Final
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import amend, replace, to
+from std.record import amend, to
 lazy from std.collections import OrderedSequence
 
 from librarian.core.indexers import RUST_ANALYZER
 from librarian.core.resync import SyncedFilePath
-from librarian.core.scip import IndexMeta, SnapshotRef, index_meta
+from librarian.core.scip import IndexMeta, Snapshot, SnapshotRef, index_meta
 from librarian.core.sync import read_files
 from librarian.shell.graph_nodes import index_for
 from librarian.shell.history_objects import restored
@@ -191,13 +191,16 @@ def test_new_parse_facts_invalidate_a_lookup_with_unchanged_source_and_scip(
 ) -> None:
     before = _source(index(CALLER, PROVIDER, OTHER), *SOURCES)
     original = before.contents().meta
-    meta = replace(
+    meta = amend(
         original,
-        files=FrozenList(
-            replace(snap, imports=FrozenList((5,)))
-            if str(snap.path) == "a.py"
-            else snap
-            for snap in original.files
+        to(
+            IndexMeta[Snapshot],
+            files=FrozenList(
+                amend(snap, to(Snapshot, imports=FrozenList((5,))))
+                if str(snap.path) == "a.py"
+                else snap
+                for snap in original.files
+            ),
         ),
     )
     after = index_documents(

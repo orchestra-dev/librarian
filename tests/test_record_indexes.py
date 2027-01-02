@@ -4,13 +4,14 @@ lazy from pathlib import Path
 import pytest
 from pygit2 import init_repository
 from std.collections import FrozenList
-from std.record import amend, replace, to
+from std.record import amend, to
 from std.result import raised
 
 from librarian.core.indexers import IndexPlan
 from tests.examples import billing_files, narrowed_files
 from tools.recordings import (
     RECORDING,
+    Recording,
     RecordingFiles,
     StaleRecordingError,
     recorded,
@@ -79,7 +80,7 @@ def test_a_changed_plan_is_stale_before_the_index_is_read(
     contents = path.read_text()
     recording = raised(RECORDING.parse(contents))
     plan = amend(recording.plan, to(IndexPlan, commands=FrozenList()))
-    smaller = replace(recording, plan=plan)
+    smaller = amend(recording, to(Recording, plan=plan))
     _ = (tmp_path / path.name).write_bytes(
         raised(RECORDING.render(smaller)).encode()
     )

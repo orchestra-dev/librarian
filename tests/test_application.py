@@ -11,7 +11,7 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedSequence,
 )
-from std.record import amend, replace, to
+from std.record import amend, to
 
 from librarian.core.agents import AgentName, Named, Session, SessionId, Subagent
 from librarian.core.claims import ClaimResult, describe
@@ -37,6 +37,7 @@ from librarian.core.scip import (
     IndexContents,
     IndexerPin,
     IndexMeta,
+    Snapshot,
     index_meta,
 )
 from librarian.core.session_runs import CaseRun, Code, ModuleRun, SessionRuns
@@ -318,7 +319,7 @@ def test_a_claim_refuses_an_index_that_still_predates_the_edit() -> None:
         stored,
         to(
             IndexContents,
-            meta=replace(stored.meta, commands=INDEX),
+            meta=amend(stored.meta, to(IndexMeta[Snapshot], commands=INDEX)),
         ),
     )
     index = FakeIndex(

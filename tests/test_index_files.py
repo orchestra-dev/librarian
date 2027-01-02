@@ -31,6 +31,7 @@ from librarian.core.scip import (
     IndexMeta,
     document,
 )
+from librarian.shell.infrastructure.index.catalog import Reference
 from librarian.shell.infrastructure.index.store import (
     SNAPSHOTS,
     Detached,
@@ -124,7 +125,7 @@ def test_a_catalog_cannot_select_an_analysis_from_another_parser(
     [entry] = catalog.recent
     assert entry.parser is not None
     for parser in (None, Digest("different")):
-        invalid = replace(entry, parser=parser)
+        invalid = amend(entry, to(Reference, parser=parser))
         store.select(invalid, commit=catalog.commit)
         assert files.view().state.stamp == NO_INDEX
     store.select(entry, commit=catalog.commit)

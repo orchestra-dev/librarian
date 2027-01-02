@@ -5,7 +5,7 @@ lazy from collections.abc import Iterator
 
 from std.codec import Json, Tags
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import amend, record, replace, to
+from std.record import amend, record, to
 from std.result import Err, Ok, collected
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
@@ -44,6 +44,7 @@ from librarian.core.scip import (
     PythonIndexInput,
     ScannedSource,
     ScipPath,
+    Snapshot,
     decoded_document,
     decoded_documents,
     index_fields,
@@ -510,11 +511,14 @@ class IndexChange:
         updated = FrozenList[IndexFile](
             fresh.files.get(each.path, each) for each in recorded.files
         )
-        meta = replace(
+        meta = amend(
             recorded.with_files(updated),
-            commit=taken.commit,
-            data=content_digest(self.data),
-            revision=updated_revision,
+            to(
+                IndexMeta[Snapshot | SnapshotRef],
+                commit=taken.commit,
+                data=content_digest(self.data),
+                revision=updated_revision,
+            ),
         )
         return IndexPublication(
             data=self.data,

@@ -12,6 +12,7 @@ from librarian.core.holds import Commit
 from librarian.core.outcomes import Evidence, Observed, Passed
 from librarian.core.receipts import Coverage
 from librarian.core.units import InFile, Unit
+from librarian.core.verification import Target
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.interfaces.verification import Checks, Driver, Reply
 from librarian.shell.pytest_audit import PytestAudit, PytestRun
@@ -586,7 +587,9 @@ def test_an_audit_cannot_publish_the_passing_half_of_a_contradiction(
     original = unit_plans.pytest_requests(keys, profile)
     match entry(original, CHECK_NAME):
         case [target]:
-            other = replace(target, scope=verification.ScopeName("alias"))
+            other = amend(
+                target, to(Target, scope=verification.ScopeName("alias"))
+            )
         case _:
             raise AssertionError
     requests = FrozenOrderedDict[str, verification.Request]((

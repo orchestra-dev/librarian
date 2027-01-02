@@ -2,7 +2,7 @@ from typing import Final
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import amend, replace, to
+from std.record import amend, to
 lazy from std.collections import OrderedSequence
 
 from librarian.core.digests import content_digest
@@ -28,6 +28,7 @@ from librarian.core.scip import (
     IndexMeta,
     IndexOutput,
     IndexRevision,
+    Snapshot,
     SnapshotRef,
     index_meta,
 )
@@ -113,10 +114,13 @@ def _manifest(
     approved = revision(
         taken=taken, plan=plan, identity=identity, products=products
     )
-    recorded = replace(
+    recorded = amend(
         meta,
-        revision=approved,
-        indexers=indexer_pins(plan.commands),
+        to(
+            IndexMeta[Snapshot],
+            revision=approved,
+            indexers=indexer_pins(plan.commands),
+        ),
     )
     return EncodedMeta.of(recorded).manifest
 

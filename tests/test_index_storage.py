@@ -57,6 +57,7 @@ from librarian.core.scip import (
     IndexerPin,
     IndexMeta,
     IndexRevision,
+    Snapshot,
     document,
     index_meta,
 )
@@ -70,7 +71,7 @@ from librarian.shell.graph_nodes import project_parses
 from librarian.shell.index_inputs import IndexDocuments
 from librarian.shell.index_progress import IndexProgress, observing, tracking
 from librarian.shell.index_wire import EncodedMeta
-from librarian.shell.infrastructure.graph import GraphStore
+from librarian.shell.infrastructure.graph import GraphStore, GraphUpdate
 from librarian.shell.infrastructure.index.catalog import RETAINED
 from librarian.shell.infrastructure.index.commands import (
     CONFIG,
@@ -1774,7 +1775,11 @@ def test_a_host_shares_only_matching_tracked_parses_between_worktrees(
         graph = GraphStore.open(tmp_path / name)
         files = FrozenOrderedDict[str, bytes](((path, data),))
         with graph.updating() as writer:
-            current = replace(writer, parser=parser) if parser else writer
+            current = (
+                amend(writer, to(GraphUpdate, parser=parser))
+                if parser
+                else writer
+            )
             result = current.store(
                 present(files),
                 read=partial(read_files, contents=files),
@@ -1933,7 +1938,9 @@ def _same_analysis(first: IndexView, second: IndexView) -> None:
         current.context, to(IndexContext, digest=prior.context.digest)
     )
     revision = amend(current, to(IndexRevision, context=context))
-    assert before.meta == replace(after.meta, revision=revision)
+    assert before.meta == amend(
+        after.meta, to(IndexMeta[Snapshot], revision=revision)
+    )
 
 
 def test_a_linked_claim_reuses_source_facts_after_its_own_index(

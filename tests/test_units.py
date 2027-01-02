@@ -1,7 +1,7 @@
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import amend, replace, to
+from std.record import amend, to
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core import units, verification
@@ -47,7 +47,7 @@ from librarian.core.units import (
     Unsupported,
     Whole,
 )
-from librarian.core.verification import FileScan, RuleSelection
+from librarian.core.verification import FileScan, RuleSelection, Target
 from librarian.shell.interfaces.library import Keys
 from tests import unit_plans
 from tests.fakes import FakeOutcomes
@@ -1286,7 +1286,7 @@ def test_an_ordinary_unit_cannot_claim_extra_test_coverage() -> None:
     rejected = keys.plan(request, part=CHECK_PART)
     assert rejected.refusals
     assert not FrozenList(rejected.expected())
-    mutant = replace(target, unit=_mutant(keys))
+    mutant = amend(target, to(Target, unit=_mutant(keys)))
     accepted = keys.plan(
         FrozenOrderedDict(((CHECK_NAME, FrozenList((mutant,))),)),
         part=CHECK_PART,

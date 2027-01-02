@@ -12,7 +12,7 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedMapping,
 )
-from std.record import amend, replace, to
+from std.record import amend, to
 from std.result import FailureError
 from std.schema import Malformed
 lazy from std.collections import OrderedSequence
@@ -41,6 +41,7 @@ from librarian.core.selection import ImportRows
 from librarian.core.symbols import SymbolId, body_of
 from librarian.core.sync import WorktreeStatus, read_files
 from librarian.core.tree import FileTree, file_tree
+from librarian.shell.infrastructure.graph import GraphUpdate
 from tests.examples import billing_files, fixtures_files, imports_py_files
 from tests.fakes import FakeNotes
 from tests.recorded import (
@@ -348,7 +349,7 @@ def test_a_parser_change_invalidates_the_working_graph_and_its_retained_rows(
     read = partial(read_files, contents=sources)
     assert stored(graph, sources).parsed == 0
     with graph.updating() as writer:
-        other = replace(writer, parser=Digest("different"))
+        other = amend(writer, to(GraphUpdate, parser=Digest("different")))
         assert other.load_index(RECORDED_STAMP, contents=_no_contents)
         assert other.store(current, read=read).parsed == len(current)
     assert not graph.is_exact(REPORT)
@@ -369,7 +370,7 @@ def test_an_unknown_parser_cannot_restore_or_publish_a_graph(
     read = partial(read_files, contents=sources)
     for _ in range(2):
         with graph.updating() as writer:
-            unproven = replace(writer, parser=None)
+            unproven = amend(writer, to(GraphUpdate, parser=None))
             assert unproven.load_index(RECORDED_STAMP, contents=_no_contents)
             assert unproven.store(current, read=read).parsed == 1
             assert not writer.history.roots()

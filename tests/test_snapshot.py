@@ -1,7 +1,7 @@
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import amend, replace, to
+from std.record import amend, to
 lazy from std.collections import OrderedMapping
 
 from librarian.core.dependencies import (
@@ -48,7 +48,9 @@ from librarian.core.lockfiles import DistributionFile
 from librarian.core.packages import PackageName
 from librarian.core.scip import (
     IndexContext,
+    IndexMeta,
     IndexRevision,
+    Snapshot,
     index_meta,
 )
 from librarian.core.tree import RepoPath, Segment
@@ -139,7 +141,7 @@ def test_a_project_index_rechecks_the_full_inventory_between_commands() -> None:
         outputs=FrozenList(),
     )
     base = index_meta(None, commands=FrozenList(INDEXED), sources=SOURCES)
-    built = replace(base, revision=revision)
+    built = amend(base, to(IndexMeta[Snapshot], revision=revision))
     assert index_behind(built, files=_files(current)) is None
     path = repo_path(resource)
     behind = IndexBehind(paths=FrozenList((path,)))
@@ -176,9 +178,12 @@ def test_an_incremental_index_detects_edited_added_and_removed_settings() -> (
     input_index_meta = index_meta(
         None, commands=FrozenList(INDEXED), sources=SOURCES
     )
-    built = replace(
+    built = amend(
         input_index_meta,
-        revision=revision,
+        to(
+            IndexMeta[Snapshot],
+            revision=revision,
+        ),
     )
     paths = IndexBehind(paths=FrozenList((repo_path(lock),)))
     assert index_behind(built, files=_files(SOURCES)) == paths
