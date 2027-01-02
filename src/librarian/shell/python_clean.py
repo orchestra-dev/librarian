@@ -23,10 +23,12 @@ lazy from collections.abc import Callable, Iterable, Iterator
 lazy from pathlib import PurePath, PurePosixPath
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.effect import collected, do
 from std.files import resolved_path
 from std.record import record, replace, stateful
 from std.result import Err, Ok, catching, raised
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
+lazy from std.effect import Steps
 lazy from std.result import Result
 
 from librarian.core.digests import chunks_digest, content_digest, source_chunks
@@ -175,16 +177,22 @@ def _implementation_files(paths: Iterable[Path]) -> Iterator[Path]:
             )
 
 
-def _interpreter_libraries() -> Iterator[Path]:
+@do
+def _libraries() -> Steps[FrozenOrderedSet[Path], OSError]:
     libraries = Path(base_exec_prefix) / "lib"
-    candidates = (
-        *(glob_paths(libraries, "libpython*.so*") > run).value,
-        *(glob_paths(libraries, "libpython*.dylib") > run).value,
-        *(glob_paths(Path(base_exec_prefix), "python*.dll") > run).value,
+    groups = yield from collected((
+        glob_paths(libraries, "libpython*.so*"),
+        glob_paths(libraries, "libpython*.dylib"),
+        glob_paths(Path(base_exec_prefix), "python*.dll"),
+    ))
+    found = yield from collected(
+        file >> resolved_path for group in groups for file in group
     )
-    yield from FrozenOrderedSet(
-        raised(file >> resolved_path > run) for file in candidates
-    )
+    return FrozenOrderedSet(found)
+
+
+def _interpreter_libraries() -> Iterator[Path]:
+    return iter(raised(_libraries() > run))
 
 
 @final
