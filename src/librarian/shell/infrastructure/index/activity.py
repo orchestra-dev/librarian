@@ -66,7 +66,8 @@ class IndexMonitor:
         work: Effect[T, E],
     ) -> Steps[Result[T, E], Never]:
         yield from self.updating("Reading compiler inputs")
-        stopping = settled(Ok(tracked())) >> track
+        previous = tracked()
+        stopping = settled(Ok(previous)) >> track
         track(self.updating)
         done = yield from _finished(work).ensuring(stopping)
         return done
