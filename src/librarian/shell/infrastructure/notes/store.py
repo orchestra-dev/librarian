@@ -732,7 +732,7 @@ def _publish_tip(
 @do
 def _snapshot_sources(
     remote: SnapshotRemote,
-) -> Steps[None, OSError, Environment]:
+) -> Steps[bool, OSError, Environment]:
     scope = outcome_scope(remote.environment) or MAIN_SCOPE
     repository = remote.repository
     refs = source_refs(scope)
@@ -748,6 +748,7 @@ def _snapshot_sources(
                 updating.remove(destination)
     if not tips and scope != MAIN_SCOPE:
         raise UnavailableSnapshotError
+    return True
 
 
 class _Exchange(Enum):
@@ -778,19 +779,15 @@ def _exchange_once(
 
 
 @effect.catching(GitError, OSError, KeyError, ValueError)
-@do
 def _exchange(
     remote: SnapshotRemote,
     *,
     kind: Kind,
     exchange: _Exchange,
-) -> Steps[bool, OSError, Environment]:
+) -> Effect[bool, OSError, Environment]:
     if kind == OUTCOMES:
-        yield from _snapshot_sources(remote)
-        return True
-    once = _exchange_once(remote, kind=kind, exchange=exchange)
-    exchanged = yield from _retried(once)
-    return exchanged
+        return _snapshot_sources(remote)
+    return _retried(_exchange_once(remote, kind=kind, exchange=exchange))
 
 
 @do
