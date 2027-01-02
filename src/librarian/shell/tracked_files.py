@@ -85,7 +85,7 @@ async def _verified_files(
 
 
 @do
-def _unchanged(
+def unchanged_files(
     root: Path,
     indexed: OrderedMapping[str, Digest],
 ) -> Steps[OrderedMapping[str, Digest], Never]:
@@ -98,7 +98,7 @@ def unchanged(
     root: Path,
     indexed: OrderedMapping[str, Digest],
 ) -> FrozenOrderedDict[str, Digest]:
-    return FrozenOrderedDict.of(value(_unchanged(root, indexed) > run))
+    return FrozenOrderedDict.of(value(unchanged_files(root, indexed) > run))
 
 
 def _mode(mode: int) -> Mode | None:

@@ -203,6 +203,10 @@ class FakeTree:
     def synced(self) -> TreeSync:
         return TreeSync(root=Path(self.root), copied=0, removed=0)
 
+    def syncing(self) -> Effect[TreeSync]:
+        found = self.synced()
+        return settled(Ok(found))
+
     def indexing(
         self,
         *,
