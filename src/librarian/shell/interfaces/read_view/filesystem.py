@@ -5,8 +5,9 @@ from pathlib import Path, PurePosixPath
 from stat import S_IFDIR, S_IFREG
 from typing import Final, final
 
+from std.codec import encode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.files import ensured_directory, write
+from std.files import File, ensured_directory
 from std.record import record
 from std.result import Err, Ok, catching, raised
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
@@ -198,5 +199,5 @@ def main() -> int:
     queries = filesystem.queries(reads)
     if queries is None:
         return 1
-    raised(queries >> write(QUERIES) >> Path(output) > run)
+    _ = raised(queries >> encode(QUERIES) >> File(Path(output)) > run)
     return 0

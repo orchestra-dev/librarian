@@ -14,13 +14,7 @@ lazy from os import DirEntry, stat_result
 
 from std import blocking, effect
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.files import (
-    link_stat,
-    renamed,
-    resolved_path,
-    unlinked,
-    write,
-)
+from std.files import File, link_stat, renamed, resolved_path, unlinked
 from std.record import record
 from std.result import Err, Ok, catching, raised, value
 lazy from std.collections import OrderedSequence
@@ -290,7 +284,7 @@ class Installation:
 
     @catching(OSError)
     def _after_sync(self) -> bytes:
-        raised(b"" >> write(bytes, mode="replace") >> self._sync_point > run)
+        _ = raised(b"" >> File(self._sync_point) > run)
         return raised(self._proof())
 
     @contextmanager
@@ -334,7 +328,7 @@ class Installation:
                 self._save(installed + self._compiled())
 
     def _save(self, digest: bytes) -> None:
-        _ = digest >> write(bytes, mode="replace") >> self._marker > run
+        _ = digest >> File(self._marker) > run
 
 
 @contextmanager

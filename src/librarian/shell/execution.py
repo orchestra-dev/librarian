@@ -298,7 +298,7 @@ class Runs:
 
 def record(step: Step, *, run: str, folder: Path, coverage: Coverage) -> None:
     journal = Journal(folder=folder, run=run)
-    raised(journal.record(step, coverage=coverage) > runtime.run)
+    _ = raised(journal.record(step, coverage=coverage) > runtime.run)
 
 
 def collect(

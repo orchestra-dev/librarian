@@ -5,6 +5,7 @@ from pathlib import Path, PurePosixPath
 from string import hexdigits
 from typing import Final, Literal, assert_never, final
 
+import std.files
 from std.codec import Json, Tags
 from std.collections import (
     FrozenList,
@@ -136,7 +137,9 @@ def valid_decision(row: Visit | Reuse) -> bool:
 
 
 def observation(path: Path) -> Observation | None:
-    text = raised((path >> read(str)).on(FileNotFoundError) | Ok("") > run)
+    text = raised(
+        (path >> read >> std.files.text).on(FileNotFoundError) | Ok("") > run
+    )
     rows = FrozenList.of(TRACE.parse(line) for line in text.splitlines())
     match FrozenList.of(
         row.value if isinstance(row, Ok) else None for row in rows
@@ -210,9 +213,7 @@ def bind(
         return "observer checkout or runner revision"
     for file in begin.inventory:
         contents = (
-            (root / file.path) >> read(bytes) > run
-            if file.path in tracked
-            else None
+            (root / file.path) >> read > run if file.path in tracked else None
         )
         match contents:
             case Ok(data) if sha256(data).hexdigest() == file.sha256:

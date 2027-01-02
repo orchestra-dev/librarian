@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Annotated, Final, Literal, final
 
 from pygit2 import Commit, Repository
-from std.codec import Json, Tags
+from std.codec import Json, Tags, decode
 from std.collections import FrozenList
 from std.consumers import duplicated
 from std.files import read
@@ -46,7 +46,7 @@ def plan_json(plan: OutcomePlan) -> str:
 
 
 def read_plan(path: Path) -> OutcomePlan:
-    match path >> read(PLAN) > run:
+    match path >> read >> decode(PLAN) > run:
         case Ok(plan):
             return _validate_keys(plan)
         case Err(OSError() as error):

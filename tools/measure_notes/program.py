@@ -92,7 +92,7 @@ async def git(
 ) -> bytes:
     result = raised(
         await (
-            Argv.of("git", "-C", str(folder), *arguments)
+            Argv("git", "-C", str(folder), *arguments)
             >> executed(stdin=data, stderr=INHERIT)
         )
     )

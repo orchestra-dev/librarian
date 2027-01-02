@@ -4,10 +4,11 @@ from stat import S_ISREG
 from typing import Final, Never, final
 lazy from collections.abc import Callable
 
+import std.files
 from std import effect
 from std.collections import FrozenOrderedDict
 from std.effect import do, settled
-from std.files import file_stat, read
+from std.files import file_stat
 from std.record import record, stateful
 from std.result import Ok
 lazy from std.collections import OrderedMapping, OrderedSequence
@@ -225,5 +226,5 @@ def view_read(
     published = yield from ((catalog >> file_stat) | Ok(None))
     if published is not None:
         return ViewRead(seen=seen)
-    data = yield from ((supplied >> read(bytes)) | Ok(None))
+    data = yield from ((supplied >> std.files.read) | Ok(None))
     return ViewRead(seen=seen, supplied=data)

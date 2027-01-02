@@ -253,7 +253,7 @@ def _audit_shop(
         _function_units(keys), root=root, directory=directory
     )
     found = raised(
-        Argv.of(PYTHON, "-m", "pytest", "-p", PYTEST_READS)
+        Argv(PYTHON, "-m", "pytest", "-p", PYTEST_READS)
         >> executed(
             cwd=root,
             env=FrozenOrderedDict.of(environ)
@@ -885,6 +885,42 @@ def test_files_a_run_creates_outside_the_repository_are_not_its_inputs(
     assert len(_matching_functions(keys)) == len(_function_units(keys))
 
 
+LIBRARIES: Final = """import os
+from importlib.metadata import version
+from pathlib import Path
+import pytest
+
+@pytest.fixture(autouse=True)
+def libraries():
+    assert version("pytest")
+    assert Path(os.__file__).read_text()
+    assert Path(pytest.__file__).read_text()
+"""
+
+
+def test_installed_library_reads_block_reuse_without_a_lock_file_in_the_key(
+    tmp_path: Path,
+) -> None:
+    shops = _audit_shops(tmp_path)
+    root = shops.baseline
+    _ = (root / "pyproject.toml").write_text(shops.declared)
+    _ = (root / "conftest.py").write_text(LIBRARIES)
+    _committed(Repository(root), "Track the pytest configuration")
+    keys = _keys(root, shops.environment, indexer=WITH_SETUP)
+    execution = _audit_shop(
+        keys, root, directory=tmp_path, environment=shops.environment
+    )
+    result = keys.pytest.audit(
+        execution, commit=shops.revision, enforced=ENFORCED
+    )
+    assert not result.gaps
+    assert all(
+        unit.status is AuditStatus.UNRESOLVED_READS
+        for unit in result.units.values()
+    )
+    assert not _matching_functions(keys)
+
+
 def test_a_file_outside_the_repository_that_the_run_did_not_create_blocks_reuse(
     tmp_path: Path,
     tmp_path_factory: pytest.TempPathFactory,
@@ -932,7 +968,7 @@ def test_reads():
     )
     trail = tmp_path / "trail.json"
     found = raised(
-        Argv.of(PYTHON, "-m", "pytest", "-p", PYTEST_READS)
+        Argv(PYTHON, "-m", "pytest", "-p", PYTEST_READS)
         >> executed(
             cwd=project,
             env=FrozenOrderedDict.of(environ)

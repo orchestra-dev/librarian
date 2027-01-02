@@ -96,7 +96,7 @@ type Start = Callable[[Process], str]
 @effect
 async def _start(process: Process, *, inherited: ProcessEnvironment) -> Ok[str]:
     exact = process.inherit is Inherit.NONE
-    launch = Argv.of(*process.arguments) >> executed(
+    launch = Argv(*process.arguments) >> executed(
         cwd=process.cwd,
         stdout=process.stdout,
         stderr=DISCARD if process.output is ProcessOutput.SILENT else INHERIT,

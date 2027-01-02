@@ -17,9 +17,9 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.command import CommandFailed, detached
+from std.command import Argv, CommandFailed, detached
 from std.effect import Steps, do, settled
-from std.files import renamed, write
+from std.files import File, renamed
 from std.record import amend, record, stateful, to
 from std.result import (
     Err,
@@ -203,7 +203,7 @@ type Launch = Callable[[Detached], None]
 
 
 def launch_detached(request: Detached) -> None:
-    match detached(request.arguments, log=request.log) > run:
+    match Argv(*request.arguments) >> detached(log=request.log) > run:
         case Err(error=OSError() as error):
             raise error
         case Err(error=CommandFailed() as failure):
@@ -554,7 +554,7 @@ class _Mount:
 def _publish_dependency(entry: Path, *, work: Path, meta: IndexUpdate) -> None:
     written = work / META_FILE
     payload = dependency_bytes(_Snapshots(entry).publish(meta).manifest)
-    raised(payload >> write(bytes) >> written > run)
+    _ = raised(payload >> File(written) > run)
     raised(renamed(work / STAGING, to=entry / INDEX) > run)
     raised(renamed(written, to=entry / META_FILE) > run)
 

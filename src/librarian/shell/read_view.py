@@ -5,7 +5,7 @@ from sys import executable, platform
 from typing import Final, final
 lazy from collections.abc import Callable
 
-from std.codec import Json
+from std.codec import Json, decode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import Argv, checked, command_lines, executed
 from std.effect import effect
@@ -161,15 +161,13 @@ class ReadView:
             *map(str, required),
             *map(str, self.roots.values()),
         )
-        lines = command_lines(arguments, env=ENV, cwd=folder)
+        lines = Argv(*arguments) >> command_lines(env=ENV, cwd=folder)
         async with lines.subscribed() as stream:
             if await anext(stream, None) != Ok(MOUNTED):
                 return Ok(None)
             result = await execute(mount)
             release = (
-                Argv.of(UNMOUNT, "-u", str(mount))
-                >> executed(env=ENV)
-                >> checked
+                Argv(UNMOUNT, "-u", str(mount)) >> executed(env=ENV) >> checked
             )
             match await release:
                 case Err():
@@ -178,7 +176,7 @@ class ReadView:
                     pass
             if await anext(stream, None) is not None:
                 return Ok(None)
-        match await (report >> read(QUERIES)):
+        match await (report >> read >> decode(QUERIES)):
             case Ok(queries) if queries.covered():
                 return Ok((value(result), queries))
             case _:

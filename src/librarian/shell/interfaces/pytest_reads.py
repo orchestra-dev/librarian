@@ -1,3 +1,4 @@
+import sys
 from contextvars import ContextVar
 from os import (
     O_CREAT,
@@ -11,13 +12,16 @@ from os import (
     sep,
 )
 from pathlib import Path
-from sys import addaudithook, audit
+from sys import addaudithook, audit, base_prefix, prefix
+from sysconfig import get_path
 from traceback import walk_stack
 from typing import Final, Literal, final
 lazy from collections.abc import Generator, Iterable
 lazy from types import CodeType, FrameType
 
 import pytest
+import std.files
+from std.codec import decode, encode
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -25,7 +29,7 @@ from std.collections import (
     OrderedSequence,
 )
 from std.effect import effect
-from std.files import read, write
+from std.files import File
 from std.record import amend, to
 from std.result import Ok, catching, raised
 
@@ -70,6 +74,7 @@ PROCESS_EVENTS: Final = FrozenOrderedSet(
 NATIVE_EVENTS: Final = FrozenOrderedSet(
     "ctypes.dlopen", "ctypes.dlsym", "mmap.__new__", "sqlite3.connect"
 )
+INSTALLED: Final = "librarian.pytest_reads.installed"
 NETWORK_EVENTS: Final = FrozenOrderedSet(
     "socket.connect",
     "socket.bind",
@@ -82,6 +87,7 @@ EFFECTS: Final = FrozenOrderedDict[str, AuditGap](
     *((event, AuditGap.SUBPROCESS) for event in PROCESS_EVENTS),
     *((event, AuditGap.NATIVE_IO) for event in NATIVE_EVENTS),
     *((event, AuditGap.NETWORK) for event in NETWORK_EVENTS),
+    (INSTALLED, AuditGap.INSTALLED_READS),
 )
 MAKE_DIRECTORY: Final = "os.mkdir"
 ACCESS_EVENTS: Final = FrozenOrderedSet(*EFFECTS, "open", MAKE_DIRECTORY)
@@ -149,6 +155,29 @@ def _framework(frame: FrameType) -> bool:
     return False
 
 
+def _environment() -> FrozenOrderedSet[Path]:
+    library = FrozenOrderedSet(
+        Path(get_path("stdlib")),
+        Path(get_path("platstdlib")),
+    )
+    archives = FrozenOrderedSet.of(
+        Path(entry)
+        for entry in sys.path
+        if entry.endswith(".zip") and Path(entry).is_relative_to(base_prefix)
+    )
+    if prefix == base_prefix:
+        return library | archives
+    return library | archives | FrozenOrderedSet(Path(prefix))
+
+
+ENVIRONMENT: Final = _environment()
+
+
+def _installed(target: str) -> bool:
+    path = normal(target)
+    return any(path.is_relative_to(each) for each in ENVIRONMENT)
+
+
 @catching(OSError, ValueError, RuntimeError)
 def _path(target: str, *, root: Path) -> RepoPath | None:
     path = normal(target)
@@ -162,7 +191,7 @@ def _path(target: str, *, root: Path) -> RepoPath | None:
 
 
 def _inputs(trail: Path, *, session: str) -> AuditInputs | None:
-    parsed = trail >> read(AUDIT_INPUTS) > run
+    parsed = trail >> std.files.read >> decode(AUDIT_INPUTS) > run
     return (
         parsed.value
         if isinstance(parsed, Ok) and parsed.value.session == session
@@ -288,6 +317,9 @@ class _Audit:
     def _record(self, target: str, *, frame: FrameType) -> None:
         if self._own(target):
             return
+        if _installed(target):
+            self._touched(INSTALLED, frame=frame)
+            return
         match _path(target, root=self.root):
             case Ok(value=RepoPath() as path):
                 own = self.scope.get()
@@ -380,7 +412,7 @@ async def _write(path: Path, trail: ReadTrail) -> Ok[None]:
         if any(opened != opened.resolve() for opened in paths)
         else trail
     )
-    raised(await (complete >> write(READ_TRAIL, mode="replace") >> path))
+    _ = raised(await (complete >> encode(READ_TRAIL) >> File(path)))
     return Ok(None)
 
 

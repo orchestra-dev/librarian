@@ -5,9 +5,11 @@ from typing import final, override
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
+import std.files
+from std.codec import decode, encode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.consumers import related
-from std.files import read, write
+from std.files import File
 from std.record import record
 from std.result import Ok, raised
 lazy from std.collections import OrderedSet
@@ -18,6 +20,7 @@ from librarian.core.outcomes import Evidence, Observed, Passed
 from librarian.core.probes import Presence, lookup_presences
 from librarian.core.reaches import ReadAnalysis
 from librarian.core.read_audit import uncovered
+from librarian.core.settings import LOCKFILES
 from librarian.core.tree import DEPENDENCIES
 from librarian.core.units import Check, Recorded, TestCase, Tool, Unit
 from librarian.shell.pytest_audit_trail import (
@@ -134,7 +137,7 @@ def prepare(
         files=FrozenList.of(snapshot.project_files.items()),
         absent=FrozenList.of(_absent(keyed, snapshot=snapshot)),
     )
-    raised(inputs >> write(AUDIT_INPUTS) >> trail > run)
+    _ = raised(inputs >> encode(AUDIT_INPUTS) >> File(trail) > run)
     return PytestAudit(
         snapshot=snapshot,
         keyed=keyed,
@@ -154,7 +157,7 @@ class PytestRun:
 
 def _load(execution: PytestRun) -> ReadTrail:
     request = execution.request
-    match request.trail >> read(READ_TRAIL) > run:
+    match request.trail >> std.files.read >> decode(READ_TRAIL) > run:
         case Ok(trail) if (
             trail.root == str(request.tracked)
             and trail.session == request.session
@@ -174,12 +177,24 @@ def _load(execution: PytestRun) -> ReadTrail:
     )
 
 
-def _status(cases: OrderedSet[Case], *, trail: ReadTrail) -> AuditStatus:
+def _locked(unit: Unit) -> bool:
+    return any(
+        LOCKFILES.get(path.name or "") is not None
+        for path in unit.check.profile_files()
+    )
+
+
+def _status(
+    cases: OrderedSet[Case],
+    *,
+    trail: ReadTrail,
+    gaps: OrderedSet[AuditGap],
+) -> AuditStatus:
     if any(case.result is CaseResult.FAILED for case in cases):
         return AuditStatus.FAILED
     if (
         trail.status in TEST_RESULTS
-        and not trail.gaps
+        and not gaps
         and cases
         and all(case.result is CaseResult.PASSED for case in cases)
     ):
@@ -219,7 +234,12 @@ class _Evidence:
             )
         found_identity = self.cases.get(identity, FrozenOrderedSet())
         own = chain.from_iterable(case.gaps for case in found_identity)
-        seen = FrozenOrderedSet.of(chain(self.trail.gaps, own))
+        covered = (
+            FrozenOrderedSet(AuditGap.INSTALLED_READS)
+            if _locked(unit)
+            else FrozenOrderedSet[AuditGap]()
+        )
+        seen = FrozenOrderedSet.of(chain(self.trail.gaps, own)) - covered
         if any(
             gap in seen
             for gap in (
@@ -228,12 +248,17 @@ class _Evidence:
                 AuditGap.NETWORK,
                 AuditGap.UNRESOLVED_PATH,
                 AuditGap.CONCURRENT_IO,
+                AuditGap.INSTALLED_READS,
             )
         ):
             return AuditedUnit(key=key, status=AuditStatus.UNRESOLVED_READS)
         if blocked := self.blocked.get(unit):
             return AuditedUnit(key=blocked, status=AuditStatus.UNKEYABLE)
-        status = _status(found_identity, trail=self.trail)
+        status = _status(
+            found_identity,
+            trail=self.trail,
+            gaps=FrozenOrderedSet.of(self.trail.gaps) - covered,
+        )
         return AuditedUnit(key=key, status=status)
 
 

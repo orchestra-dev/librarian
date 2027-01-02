@@ -7,7 +7,7 @@ lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.effect import do
-from std.files import write
+from std.files import File
 from std.record import record
 from std.result import Err, Ok, catching, raised
 from std.schema import Malformed
@@ -105,7 +105,7 @@ class SnapshotFiles:
             each for each in items if each.id not in found
         ):
             path = self.root / item.id
-            yield from (item.data >> write(bytes, mode="replace") >> path)
+            yield from (item.data >> File(path))
         if found:
             self.previous = FrozenOrderedDict.of(self.previous) | found
         return None

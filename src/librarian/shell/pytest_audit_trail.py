@@ -23,6 +23,7 @@ class AuditGap(StrEnum):
     NETWORK = auto()
     UNRESOLVED_PATH = auto()
     CONCURRENT_IO = auto()
+    INSTALLED_READS = auto()
 
 
 @final

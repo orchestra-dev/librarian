@@ -77,7 +77,7 @@ async def project_address(session: Attachment) -> bytes:
         if session.ceiling
         else default
     )
-    found = raised(await (Argv.of(*command) >> executed(env=env)))
+    found = raised(await (Argv(*command) >> executed(env=env)))
     repository = (
         found.stdout.removesuffix(b"\n")
         if not found.status
@@ -130,7 +130,9 @@ async def _launch(activation: str) -> None:
     else:
         command = direct
         variables = env
-    launch = detached(command, env=variables, cwd=home, log=Path(devnull))
+    launch = Argv(*command) >> detached(
+        env=variables, cwd=home, log=Path(devnull)
+    )
     raised(await launch)
 
 

@@ -17,7 +17,7 @@ from std.collections import (
     OrderedSequence,
 )
 from std.effect import effect
-from std.files import FileKind, file_kind, read, renamed, unlinked, write
+from std.files import File, FileKind, file_kind, read, renamed, unlinked
 from std.record import amend, record, stateful, to
 from std.result import Err, FailureError, Ok, catching, raised, value
 from std.schema import camel, keyed
@@ -247,7 +247,7 @@ class UpstreamError(OSError):
 
 def scip_python_patch() -> bytes:
     patch = Path(__file__).parent.with_name(PATCHES) / SCIP_PYTHON_PATCH_FILE
-    return raised(patch >> read(bytes) > run)
+    return raised(patch >> read > run)
 
 
 def _checked(commit: Commit) -> Commit:
@@ -526,7 +526,7 @@ def _retained(
 
 
 def _completed_part(part: Path) -> bytes:
-    data = raised(part >> read(bytes) > run)
+    data = raised(part >> read > run)
     raised(part >> unlinked > run)
     return data
 
@@ -920,7 +920,7 @@ class ProcessIndexer:
             ),
             output=output,
         )
-        raised(b"".join(parts) >> write(bytes) >> output > run)
+        _ = raised(b"".join(parts) >> File(output) > run)
 
 
 def indexer_cache(environment: EnvironmentVariables) -> Path:
