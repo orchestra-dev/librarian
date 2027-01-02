@@ -38,7 +38,7 @@ from librarian.shell.infrastructure.index.store import (
 )
 from tests.calls import CallLog
 from tests.commands import Command, Invocation
-from tests.indexer import DISCOUNTED, PRICE, fixture_environment
+from tests.indexer import DISCOUNTED, PRICE, compiled, fixture_environment
 from tests.scip_fixtures import CALLER, Range, doc, index, occ
 from tests.support import BILLING, entry, sample
 
@@ -259,11 +259,11 @@ class ShopIndex:
         )
         if plan.python_files == SHOP.python_files:
             if plan.commands == PYTHON_SHOP.commands:
-                return settled(Ok(FrozenList(index(USE, item))))
-            return settled(Ok(FrozenList(index(USE, item), index(UI))))
+                return compiled(index(USE, item))
+            return compiled(index(USE, item), index(UI))
         if self.partial_output is not None:
-            return settled(Ok(FrozenList(self.partial_output)))
-        return settled(Ok(FrozenList(index(item, USE))))
+            return compiled(self.partial_output)
+        return compiled(index(item, USE))
 
     def index_dependency(
         self,

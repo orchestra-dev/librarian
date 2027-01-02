@@ -25,6 +25,11 @@ def fixture_environment(
     return settled(Ok(NO_ENVIRONMENT))
 
 
+def compiled(*parts: bytes) -> Effect[FrozenList[bytes]]:
+    outputs = FrozenList(*parts)
+    return settled(Ok(outputs))
+
+
 @record
 class RecordedIndex:
     data: bytes
@@ -39,7 +44,7 @@ class RecordedIndex:
         /,
         **_options: object,
     ) -> Effect[FrozenList[bytes]]:
-        return settled(Ok(FrozenList(self.data)))
+        return compiled(self.data)
 
     def index_dependency(
         self,

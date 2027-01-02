@@ -42,11 +42,6 @@ from tests.support import entry, init, stage, write_file
 from tests.tracked_trees import (
     UV_SYNC,
 )
-lazy from librarian.shell.infrastructure.shared.processes import (
-    Process,
-    Start,
-    Stopped,
-)
 
 
 def _run(keys: Keys) -> TreeRun:
@@ -62,7 +57,7 @@ def _run(keys: Keys) -> TreeRun:
 def _keyed(
     root: Path,
     *,
-    starts: Start | None = None,
+    starts: tracked_trees.Starter | None = None,
 ) -> Keys:
     revised_librarian_at = amend(
         librarian_at(root),
@@ -406,7 +401,7 @@ def test_namespace_fallback_executes_pytest_with_an_exact_environment(
     )
 
 
-def _syncing_tool(log: CallLog) -> Start:
+def _syncing_tool(log: CallLog) -> tracked_trees.Starter:
     @blocking.step
     def sync(process: Command) -> str:
         log.add("sync", process.arguments)
@@ -470,10 +465,10 @@ def _local_project(
     root: Path,
     log: CallLog,
     *,
-    compile_sources: Start = tracked_trees.failed_start,
+    compile_sources: tracked_trees.Starter = tracked_trees.failed_start,
 ) -> Keys:
     @do
-    def install(process: Process) -> Steps[str, Stopped]:
+    def install(process: Command) -> Steps[str, OSError]:
         if "compileall" in process.arguments:
             compiled = yield from compile_sources(process)
             return compiled

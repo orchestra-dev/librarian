@@ -72,6 +72,16 @@ def node_program(search: str) -> Path | None:
 
 
 @do
+def _placed(
+    name: PurePosixPath,
+    *,
+    path: Path,
+) -> Steps[tuple[PurePosixPath, Path], OSError]:
+    place = yield from (path >> resolved_path)
+    return name, place
+
+
+@do
 def shared_libraries(
     binary: Path,
     *,
@@ -95,12 +105,11 @@ def shared_libraries(
             unreadable = yield from Err(OSError(binary))
             return unreadable
         case libraries:
-            places = yield from collected(
-                Path(path) >> resolved_path for path in libraries.values()
+            placed = yield from collected(
+                _placed(name, path=Path(path))
+                for name, path in libraries.items()
             )
-            return FrozenOrderedDict.of_pairs(
-                zip(libraries, places, strict=True)
-            )
+            return FrozenOrderedDict.of_pairs(placed)
 
 
 @record

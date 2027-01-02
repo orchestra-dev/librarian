@@ -568,11 +568,13 @@ def _identified(
         case Path() as part:
             return part
         case error:
-            pins = indexer_pins((command,))
-            failed = yield from Err(
-                IndexerError(pins[0], problem=error) if pins else error
-            )
-            return failed
+            pass
+    match indexer_pins((command,)):
+        case [pin, *_]:
+            failed = yield from Err(IndexerError(pin, problem=error))
+        case _:
+            failed = yield from Err(error)
+    return failed
 
 
 @do
@@ -701,7 +703,8 @@ class ProcessIndexer:
         root: Path,
         output: ProcessOutput,
     ) -> Steps[str, Stopped]:
-        arguments = yield from self._resolved(FrozenList.of(split(command)))
+        words = FrozenList.of(split(command))
+        arguments = yield from self._resolved(words)
         program, *_ = arguments
         text = yield from self.start(
             Process(
@@ -826,12 +829,13 @@ class ProcessIndexer:
         first = yield from (
             tools.runtime(root, environment=environment) | Ok(None)
         )
-        found = FrozenList((python, first))
-        if plan.tsconfig is not None and others:
+        if plan.tsconfig is None or not others:
+            found = FrozenList((python, first))
+        else:
             [scripts] = others
-            program = yield from self.installs.tool(SCIP_TYPESCRIPT)
+            launcher = yield from self.installs.tool(SCIP_TYPESCRIPT)
             typescript = TypescriptTools(
-                program=program,
+                program=launcher,
                 workdir=self.workdir,
                 start=self.start,
                 search=self.search,
@@ -839,7 +843,7 @@ class ProcessIndexer:
             second = yield from (
                 typescript.runtime(root, reads=self.directories) | Ok(None)
             )
-            found = FrozenList(*found, (scripts, second))
+            found = FrozenList((python, first), (scripts, second))
         return FrozenList.of(
             (command, view) for command, view in found if view is not None
         )
