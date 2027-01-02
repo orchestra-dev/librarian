@@ -1,3 +1,4 @@
+import sys
 from contextvars import ContextVar
 from os import (
     O_CREAT,
@@ -12,7 +13,6 @@ from os import (
 )
 from pathlib import Path
 from sys import addaudithook, audit, base_prefix, prefix
-from sys import path as search_path
 from sysconfig import get_path
 from traceback import walk_stack
 from typing import Final, Literal, final
@@ -160,7 +160,7 @@ def _environment() -> FrozenOrderedSet[Path]:
     )
     archives = FrozenOrderedSet.of(
         Path(entry)
-        for entry in search_path
+        for entry in sys.path
         if entry.endswith(".zip") and Path(entry).is_relative_to(base_prefix)
     )
     if prefix == base_prefix:

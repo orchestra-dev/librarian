@@ -53,6 +53,7 @@ def _definitions(
 
 
 type _Events = FrozenList[str]
+NO_GAPS: Final = FrozenList[AuditGap]()
 
 
 def _driver(
@@ -413,7 +414,7 @@ def _trail(
     request: PytestAudit,
     *,
     result: CaseResult = CaseResult.PASSED,
-    gaps: OrderedSequence[AuditGap] = FrozenList[AuditGap](),
+    gaps: OrderedSequence[AuditGap] = NO_GAPS,
 ) -> bytes:
     trail = ReadTrail(
         version=1,
@@ -438,7 +439,7 @@ def _audited(
     *,
     requests: OrderedMapping[str, verification.Request],
     directory: Path,
-    gaps: OrderedSequence[AuditGap] = FrozenList[AuditGap](),
+    gaps: OrderedSequence[AuditGap] = NO_GAPS,
 ) -> Driver[str, _Events]:
     audit_units = execution.audit_units(entry(program.plan.checks, CHECK_NAME))
     request = keys.pytest.prepare_audit(
@@ -503,7 +504,10 @@ INSTALLED_READS: Final = FrozenList(AuditGap.INSTALLED_READS)
 
 
 def _written(
-    keys: Keys, profile: RunnerProfile, *, directory: Path
+    keys: Keys,
+    profile: RunnerProfile,
+    *,
+    directory: Path,
 ) -> OrderedSet[str]:
     requests = unit_plans.pytest_requests(keys, profile)
     session = Checks(keys=keys)
