@@ -123,7 +123,6 @@ def _shared_ancestor(repository: Repository, *, base: Oid) -> Oid | None:
     return repository.merge_base(base, repository.head.target)
 
 
-@final
 @stateful
 class WorkingReads:
     root: Path
@@ -262,7 +261,6 @@ class _WorkingFiles(ABC):
     def _index(self) -> Index: ...
 
 
-@final
 @record
 class Places:
     git_dir: Path
@@ -289,7 +287,6 @@ def _places(
     return Places(git_dir=git_dir, graph=graph, holds=holds)
 
 
-@final
 @stateful
 class Checkout(_WorkingFiles):
     repository: Repository

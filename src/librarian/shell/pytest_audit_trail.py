@@ -1,5 +1,5 @@
 from enum import StrEnum, auto
-from typing import Final, Literal, final
+from typing import Final, Literal
 
 from std.codec import Json, Tags
 from std.collections import FrozenList
@@ -26,7 +26,6 @@ class AuditGap(StrEnum):
     INSTALLED_READS = auto()
 
 
-@final
 @record
 class AuditInputs:
     session: str
@@ -37,7 +36,6 @@ class AuditInputs:
 AUDIT_INPUTS: Final = Json(AuditInputs, tags=Tags.OMITTED)
 
 
-@final
 @record
 class FileRead:
     path: WirePath
@@ -51,7 +49,6 @@ class CaseResult(StrEnum):
     INCOMPLETE = auto()
 
 
-@final
 @record
 class Case:
     test: WireId
@@ -59,7 +56,6 @@ class Case:
     gaps: FrozenList[AuditGap] = FrozenList()
 
 
-@final
 @record
 class ReadTrail:
     version: Literal[1]

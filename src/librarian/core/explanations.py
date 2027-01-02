@@ -1,5 +1,5 @@
 from itertools import chain
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -31,7 +31,6 @@ lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.tree import RepoPath
 
 
-@final
 @record
 class ReadEvidence:
     digest: Key
@@ -42,14 +41,12 @@ class ReadEvidence:
         return self.trace.facts
 
 
-@final
 @record
 class LookupEvidence:
     digest: Key
     paths: FrozenOrderedDict[RepoPath, Presence]
 
 
-@final
 @record
 class Support:
     reads: FrozenOrderedDict[Read, ReadEvidence]
@@ -57,14 +54,12 @@ class Support:
     analyzer_settings: FrozenList[AnalyzerSetting]
 
 
-@final
 @record
 class KillEvidence:
     key: Key
     outcome: Noted | None
 
 
-@final
 @record
 class RejectedReads:
     key: Key
@@ -82,7 +77,6 @@ def _rejection(
     )
 
 
-@final
 @record
 class CandidateEvidence:
     key: UnitKey
@@ -92,7 +86,6 @@ class CandidateEvidence:
     analyzers: AnalyzerInputs | None
 
 
-@final
 @record
 class MutationEvidence:
     candidates: FrozenOrderedDict[Unit, CandidateEvidence]
@@ -100,7 +93,6 @@ class MutationEvidence:
     kept: Kept | None
 
 
-@final
 @record
 class CheckExplanation:
     unit: Unit
@@ -124,7 +116,6 @@ class CheckExplanation:
         )
 
 
-@final
 @record
 class Explaining:
     keyed: Keyed
@@ -325,26 +316,22 @@ def _explanation(
     )
 
 
-@final
 @record
 class UnitPair:
     before: Unit | None
     after: Unit | None
 
 
-@final
 @record
 class UnchangedKey:
     pass
 
 
-@final
 @record
 class ChangedKey:
     pass
 
 
-@final
 @record
 class UnavailableKey:
     pass
@@ -353,14 +340,12 @@ class UnavailableKey:
 type KeyChange = UnchangedKey | ChangedKey | UnavailableKey
 
 
-@final
 @record
 class InputChange[V]:
     before: V | None
     after: V | None
 
 
-@final
 @record
 class ReferenceChanges:
     starts: InputChange[FrozenOrderedSet[SymbolId]]
@@ -369,7 +354,6 @@ class ReferenceChanges:
     ]
 
 
-@final
 @record
 class SupportChanges:
     reads: FrozenOrderedDict[ReadFact | PositionFact, InputChange[Key]]

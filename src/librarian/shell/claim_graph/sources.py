@@ -1,6 +1,6 @@
 from functools import partial
 from sqlite3 import DatabaseError
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Callable, Iterator
 lazy from pathlib import Path
 
@@ -34,7 +34,6 @@ _MODULES: Final = FrozenList(
 type Install = Callable[[OrderedSequence[Object]], None]
 
 
-@final
 @record
 class _Inputs:
     location: str
@@ -65,7 +64,6 @@ class _Inputs:
 _INPUTS: Final = Json(_Inputs, tags=Tags.OMITTED)
 
 
-@final
 @record
 class _Parses:
     inputs: _Inputs
@@ -148,7 +146,6 @@ class _Parses:
         return meta
 
 
-@final
 @record
 class ClaimSources:
     path: Path

@@ -1,6 +1,6 @@
 from functools import partial
 from itertools import accumulate, chain
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Iterable, Iterator
 
 from std.codec import Json, Tags
@@ -52,14 +52,12 @@ type Definitions = FrozenList[tuple[Owners, Digest]]
 NO_FACTS: Final = FrozenOrderedDict[str, Facts]()
 
 
-@final
 @record
 class _Changes:
     parts: FrozenOrderedDict[str, Digest]
     added: FrozenList[Object]
 
 
-@final
 @record
 class _Directory:
     parts: FrozenOrderedDict[str, Digest] = FrozenOrderedDict()
@@ -105,7 +103,6 @@ class _Directory:
         )
 
 
-@final
 @record
 class _Input:
     document: Digest | None
@@ -123,7 +120,6 @@ class _Input:
         )
 
 
-@final
 @record
 class _Graph:
     inputs: FrozenOrderedDict[str, _Input] = FrozenOrderedDict()
@@ -180,7 +176,6 @@ LINKS: Final = Json(Links, tags=Tags.OMITTED)
 CONTEXT: Final = Json(Context, tags=Tags.OMITTED)
 
 
-@final
 @record
 class _Inputs:
     fingerprints: FrozenOrderedDict[str, _Input]
@@ -294,7 +289,6 @@ def _partition(read: tuple[str, str]) -> str:
     return _bucket(key)
 
 
-@final
 @record
 class _Previous:
     graph: _Graph
@@ -318,14 +312,12 @@ class _Previous:
         )
 
 
-@final
 @record
 class _Saved:
     links: FrozenOrderedDict[Owners, Digest]
     values: FrozenOrderedDict[Owners, Answers]
 
 
-@final
 @record
 class _File:
     uses: FrozenList[Use]
@@ -410,7 +402,6 @@ def _reads(
     return ((key, path_text) for node in answers.values() for key in node.reads)
 
 
-@final
 @record
 class _Stored:
     node: Object
@@ -437,7 +428,6 @@ def _stored(file: _File) -> _Stored:
     )
 
 
-@final
 @record
 class Analysis:
     contents: IndexContents
@@ -458,7 +448,6 @@ class Analysis:
             yield f"analysis/6/{stamp}", self.graph
 
 
-@final
 @record
 class _Step:
     facts: FrozenOrderedDict[str, Facts]
@@ -495,7 +484,6 @@ def _reliable_rust(document: Source, *, source: IndexDocuments) -> bool:
     )
 
 
-@final
 @record
 class _Refresh:
     inputs: _Inputs

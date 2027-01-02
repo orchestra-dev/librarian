@@ -3,7 +3,7 @@ from contextlib import closing, contextmanager
 from functools import partial
 from sqlite3 import Connection, OperationalError, Row
 from stat import S_ISREG
-from typing import Final, TypeForm, final
+from typing import Final, TypeForm
 lazy from collections.abc import Generator, Iterable
 lazy from pathlib import Path
 
@@ -113,7 +113,6 @@ def first[T](
 type Meta = tuple[str] | None
 
 
-@final
 @record
 class Schema:
     version: str

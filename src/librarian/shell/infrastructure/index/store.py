@@ -192,7 +192,6 @@ LOCK: Final = "index.lock"
 DEPENDENCY_CACHE: Final = "librarian/deps"
 
 
-@final
 @record
 class Detached:
     arguments: FrozenList[str]
@@ -225,7 +224,6 @@ def unwrapped[T](decoded: Decoded[T]) -> T:
 META_FILE: Final = "index.scip.json"
 
 
-@final
 @record
 class IndexPart:
     data: bytes
@@ -239,7 +237,6 @@ class IndexPart:
         )
 
 
-@final
 @stateful
 class _IndexReader:
     database: Path | None
@@ -368,14 +365,12 @@ class _Snapshots:
         return raised(self.files.publish(meta) > run)
 
 
-@final
 @record
 class Published:
     entry: Reference
     parsed: ParsedInputs = NO_INPUTS
 
 
-@final
 @record
 class Staged:
     path: Path
@@ -543,7 +538,6 @@ def _mounted_sources(
     )
 
 
-@final
 @record
 class _Mount:
     dependency: Dependency
@@ -589,7 +583,6 @@ def _mounts(
     )
 
 
-@final
 @record
 class DependencyIndexes:
     path: Path
@@ -767,7 +760,6 @@ def _failure(
             return IndexFailure(stage=stage)
 
 
-@final
 @record
 class _Analyzed:
     publication: IndexPublication
@@ -793,7 +785,6 @@ class _Analyzed:
 type Product = _Analyzed | IndexFailure
 
 
-@final
 @stateful
 class _Job:
     root: Path
@@ -1129,7 +1120,6 @@ def _invalidated(job: _Job) -> Steps[IndexFailure | None, Never]:
     return None
 
 
-@final
 @stateful
 class _IndexBuild:
     owner: IndexFiles
@@ -1417,7 +1407,6 @@ class _IndexBuild:
                 return IndexFailure(stage=IndexStage.PUBLICATION)
 
 
-@final
 @stateful
 class IndexView:
     state: IndexState
@@ -1508,7 +1497,6 @@ def _nothing_to_load() -> Effect[None, OSError]:
     return settled(Ok(None))
 
 
-@final
 @stateful
 class IndexFiles:
     store: AnalysisStore
@@ -1635,7 +1623,6 @@ def _viewing(
     return reading >> _index_view(index=index, decode=decode, failure=failure)
 
 
-@final
 @stateful
 class BuildRequest:
     root: Path

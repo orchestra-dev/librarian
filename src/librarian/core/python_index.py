@@ -1,7 +1,7 @@
 from itertools import chain, pairwise
 from keyword import iskeyword, issoftkeyword
 from operator import attrgetter
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Iterator
 
 from std.collections import (
@@ -239,7 +239,6 @@ def _spelling(name: str) -> bool:
     )
 
 
-@final
 @record
 class _Locals:
     positions: FrozenOrderedDict[Position, FrozenList[Occurrence]]

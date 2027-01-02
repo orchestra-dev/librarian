@@ -1,6 +1,5 @@
 from enum import Enum, auto
 from itertools import pairwise
-from typing import final
 lazy from collections.abc import Iterable
 
 from std.collections import FrozenList
@@ -10,7 +9,6 @@ from std.record import record
 from librarian.core.digests import content_digest
 
 
-@final
 @record
 class Checkout:
     commit: str
@@ -18,7 +16,6 @@ class Checkout:
     index: str
 
 
-@final
 @record
 class Coverage:
     executions: FrozenList[str] = FrozenList()
@@ -45,7 +42,6 @@ def coverage(parts: Iterable[Coverage]) -> Coverage:
     return Coverage(executions=executions, bindings=bindings)
 
 
-@final
 @record
 class Receipt:
     run: str
@@ -60,7 +56,6 @@ class Receipt:
         )
 
 
-@final
 @record
 class Step:
     project: str
@@ -72,7 +67,6 @@ class Step:
         )
 
 
-@final
 @record
 class Contribution:
     run: str
@@ -80,7 +74,6 @@ class Contribution:
     coverage: Coverage
 
 
-@final
 @record
 class Started:
     run: str

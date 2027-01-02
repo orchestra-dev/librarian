@@ -4,7 +4,7 @@ from heapq import nlargest
 from itertools import batched
 from pathlib import PurePosixPath
 from statistics import median
-from typing import Final, assert_never, final
+from typing import Final, assert_never
 
 from std.collections import (
     FrozenList,
@@ -49,7 +49,6 @@ DURATION: Final = re.compile(
 SLOWEST: Final = 5
 
 
-@final
 @record
 class Options:
     commits: int = 50
@@ -58,7 +57,6 @@ class Options:
     runs: int = 0
 
 
-@final
 @record
 class Timings:
     rebuild: float
@@ -66,7 +64,6 @@ class Timings:
     keying: float
 
 
-@final
 @record
 class Comparison:
     stale: FrozenList[str] = field(default_factory=FrozenList[str])
@@ -232,7 +229,6 @@ def compare(
     )
 
 
-@final
 @record
 class Replayed:
     commit: str
@@ -257,7 +253,6 @@ class Replayed:
     )
 
 
-@final
 @record
 class Slow:
     path: PurePosixPath
@@ -266,7 +261,6 @@ class Slow:
     full_seconds: float
 
 
-@final
 @record
 class Skipped:
     commit: str
@@ -276,20 +270,17 @@ class Skipped:
 type Step = Replayed | Skipped
 
 
-@final
 @record
 class Stopped:
     reason: str
 
 
-@final
 @record
 class RunPair:
     plain: float
     recorded: float
 
 
-@final
 @record
 class Replay:
     steps: FrozenList[Step] = field(default_factory=FrozenList[Step])

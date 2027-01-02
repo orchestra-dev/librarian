@@ -1,5 +1,5 @@
 from itertools import accumulate
-from typing import Final, NewType, final, override
+from typing import Final, NewType, override
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -37,7 +37,6 @@ type Entries = FrozenOrderedDict[str, FrozenList[str]]
 NO_ENTRIES: Final = FrozenOrderedDict[str, FrozenList[str]]()
 
 
-@final
 @record
 class Package:
     name: PackageName
@@ -46,7 +45,6 @@ class Package:
     entries: Entries
 
 
-@final
 @record
 class PackageGraph:
     packages: FrozenOrderedDict[PackageName, Package]
@@ -59,19 +57,16 @@ NO_PACKAGES: Final = PackageGraph(
 )
 
 
-@final
 @record
 class ByPath:
     path: RelativePackagePath
 
 
-@final
 @record
 class ByName:
     name: PackageName
 
 
-@final
 @record
 class Inherited:
     name: str
@@ -80,7 +75,6 @@ class Inherited:
 type Requirement = ByPath | ByName | Inherited
 
 
-@final
 @record
 class Workspace:
     members: FrozenList[str]
@@ -88,7 +82,6 @@ class Workspace:
     provides: FrozenOrderedDict[str, Requirement]
 
 
-@final
 @record
 class Manifest:
     path: RepoPath
@@ -101,7 +94,6 @@ class Manifest:
 NO_MANIFESTS: Final = FrozenOrderedDict[RepoPath, Manifest]()
 
 
-@final
 @record
 class DuplicatePackage:
     name: PackageName
@@ -278,7 +270,6 @@ def consumers[K](
     ) ^ related()
 
 
-@final
 @record
 class PackageLinks:
     requires: FrozenOrderedDict[str, FrozenOrderedSet[str]]

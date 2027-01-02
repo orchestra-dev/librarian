@@ -22,7 +22,6 @@ class InvalidAnalysisError(OSError):
         super().__init__(f"Missing or invalid index data: {path}")
 
 
-@final
 @record
 class PayloadVersion:
     digest: Digest

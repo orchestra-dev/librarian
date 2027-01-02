@@ -1,6 +1,6 @@
 from enum import Enum
 from itertools import chain
-from typing import NewType, final
+from typing import NewType
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -25,7 +25,6 @@ lazy from librarian.core.symbols import Symbol, SymbolId
 SyncedFilePath = NewType("SyncedFilePath", str)
 
 
-@final
 @record
 class Synced:
     index: str | None
@@ -36,27 +35,23 @@ class Synced:
     fixture_config: Digest | None = None
 
 
-@final
 @record
 class Rebuild:
     pass
 
 
-@final
 @record
 class Since:
     session: Snapshot
     changed: FrozenOrderedSet[RepoPath]
 
 
-@final
 @record
 class Mentions:
     literals: Literals
     position_readers: FrozenOrderedSet[SymbolId]
 
 
-@final
 @record
 class ChangedRows:
     paths: FrozenOrderedSet[RepoPath]
@@ -195,7 +190,6 @@ def carried(
     )
 
 
-@final
 @record
 class Current:
     files: FrozenOrderedDict[RepoPath, FileDigest]

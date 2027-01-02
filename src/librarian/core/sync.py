@@ -1,5 +1,5 @@
 from enum import Enum, auto
-from typing import Final, NewType, final
+from typing import Final, NewType
 lazy from collections.abc import Callable
 
 from std.collections import (
@@ -27,7 +27,6 @@ lazy from librarian.core.languages import Parsers
 lazy from librarian.core.tree import RepoPath
 
 
-@final
 @record
 class FileStat:
     mtime_ns: int
@@ -49,7 +48,6 @@ class FileStat:
         )
 
 
-@final
 @record
 class WorktreeStatus:
     tracked: FrozenOrderedSet[str]
@@ -60,7 +58,6 @@ class WorktreeStatus:
 WorktreePath = NewType("WorktreePath", str)
 
 
-@final
 @record
 class StoredFile:
     path: WorktreePath
@@ -73,7 +70,6 @@ class StoredFile:
         return FileStat(mtime_ns=self.mtime_ns, size=self.size)
 
 
-@final
 @record
 class ReadFile:
     path: WorktreePath
@@ -94,7 +90,6 @@ type ReadChanges = Callable[
 ]
 
 
-@final
 @record
 class NameRow:
     src: SymbolId
@@ -102,7 +97,6 @@ class NameRow:
     path: RepoPath
 
 
-@final
 @record
 class ParsedFile:
     symbols: FrozenList[Symbol]
@@ -122,7 +116,6 @@ def parse_identity(path: WorktreePath, *, data: bytes) -> Digest:
     return chunks_digest(source_chunks(path, data=data))
 
 
-@final
 @record
 class SyncReport:
     files: int
@@ -135,7 +128,6 @@ class IndexRefresh(Enum):
     PERFORMED = auto()
 
 
-@final
 @record
 class Refresh:
     files: SyncReport

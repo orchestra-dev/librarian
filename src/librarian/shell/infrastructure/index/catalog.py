@@ -1,5 +1,5 @@
 from re import fullmatch
-from typing import Final, Never, final
+from typing import Final, Never
 lazy from pathlib import Path
 
 from std.codec import Json, Tags, decode, encode
@@ -24,7 +24,6 @@ GENERATED: Final = FrozenOrderedSet(".json", ".scip", PROOF_SUFFIX)
 type Unsaved = OSError | Malformed
 
 
-@final
 @record
 class Reference:
     identity: Digest
@@ -32,7 +31,6 @@ class Reference:
     parser: Digest | None
 
 
-@final
 @record
 class Catalog:
     commit: str | None = None
@@ -47,14 +45,12 @@ class Catalog:
         )
 
 
-@final
 @record
 class _FailureReport:
     stamp: str
     problem: IndexFailure
 
 
-@final
 @record
 class _FailedInputs:
     stamp: str
@@ -69,7 +65,6 @@ type Reported = tuple[IndexFailure | None, Digest | None]
 NOTHING_REPORTED: Final[Reported] = (None, None)
 
 
-@final
 @record
 class CatalogFiles:
     directory: Path

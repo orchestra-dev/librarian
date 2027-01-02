@@ -506,7 +506,6 @@ def _setup_paths(file: File, *, tree: FileTree) -> FrozenOrderedSet[RepoPath]:
     )
 
 
-@final
 @record
 class _TestFile:
     file: File
@@ -515,7 +514,6 @@ class _TestFile:
     defined: int
 
 
-@final
 @stateful
 class Keying:
     reach: Reach
@@ -658,7 +656,6 @@ def candidates(
     )
 
 
-@final
 @record
 class Unindexed:
     path: RepoPath
@@ -871,7 +868,6 @@ def _checked_reads(
             return missing if missing is not None else selected
 
 
-@final
 @record
 class _KeyInputs:
     digests: FrozenOrderedDict[Read | Lookup, Key]
@@ -909,7 +905,6 @@ def _keyed(
             return refused
 
 
-@final
 @record
 class ReadPlan:
     declared: FrozenOrderedDict[Unit, AlwaysRuns]
@@ -944,7 +939,6 @@ class ReadPlan:
         return scope.inputs if scope is not None else None
 
 
-@final
 @record
 class Keyed:
     plan: ReadPlan
@@ -999,7 +993,6 @@ def _covering(
     )
 
 
-@final
 @record
 class _ReadBatch:
     reads: FrozenList[Read | Lookup]

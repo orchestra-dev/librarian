@@ -4,9 +4,13 @@ from typing import Final
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
+from std.command import Argv
+from std.program import parsed
+from std.result import raised
 
 from librarian.core.agents import AgentName, Named, Session, SessionId
 from librarian.core.check import Decision, DecisionStatus
+from librarian.core.code_graph import Level
 from librarian.core.codemap import CodeMap, NoMergeBase, summary
 from librarian.core.resync import IndexPolicy
 from librarian.core.writes import Notification
@@ -15,13 +19,21 @@ from librarian.shell.interfaces.cli import (
     NOT_A_REPOSITORY,
     OK,
     REFUSED,
-    GateCommand,
-    HookCommand,
-    MapCommand,
+    Command,
+    Days,
+    Gate,
+    Hook,
+    Map,
     MapOutput,
-    McpCommand,
+    Mcp,
+    MeasuredGraph,
+    NotesPruneRuns,
+    NotesPublish,
+    NotesRetire,
+    NotesSync,
+    Promoted,
+    Pull,
     main,
-    parse,
 )
 from tests import session_environment, settings_inputs
 from tests.calls import call
@@ -32,6 +44,7 @@ from tests.support import function_named, sample
 QUIET: Final = FrozenOrderedDict[str, str]()
 
 
+MISUSED: Final = 2
 SILENT: Final = Notification.SKIP
 
 
@@ -55,13 +68,12 @@ CHANGED_MAP: Final = CodeMap(
 
 
 def _help(capsys: pytest.CaptureFixture[str], *argv: str) -> str:
-    with pytest.raises(SystemExit) as stopped:
-        _ = main(
-            argv,
-            environment=QUIET,
-            open_application=FakeOpener(application=None),
-        )
-    assert stopped.value.code == 0
+    status = main(
+        argv,
+        environment=QUIET,
+        open_application=FakeOpener(application=None),
+    )
+    assert status == OK
     return " ".join(capsys.readouterr().out.split())
 
 
@@ -71,7 +83,7 @@ def _run(
     *argv: str,
 ) -> int:
     return main(
-        FrozenList("--repo", "r", *argv),
+        FrozenList(*argv, "--repo", "r"),
         environment=environment,
         open_application=FakeOpener(application=application),
     )
@@ -86,8 +98,6 @@ def test_help_names_every_command(capsys: pytest.CaptureFixture[str]) -> None:
     assert text.startswith("usage: librarian ")
     assert _says(
         text,
-        "Explore the codebase graph behind check reuse and agent holds.",
-        "path inside the repository (default: cwd)",
         "run the MCP server over stdio",
         "Claude Code PreToolUse hook (reads JSON on stdin)",
         "pre-commit check of staged changes",
@@ -99,42 +109,88 @@ def test_map_help_names_its_options(capsys: pytest.CaptureFixture[str]) -> None:
     assert _says(
         _help(capsys, "map", "--help"),
         "show committed changes since the merge base with this revision",
+        "path inside the repository (default: .)",
         "write a Markdown summary instead of the HTML",
         "write the measured graph as JSON, folded to symbol, file or package",
         "TOML profile of measures, categories and scales for --graph",
     )
 
 
+def _parsed(*argv: str) -> Command:
+    return raised(Argv("librarian", *argv) >> parsed(Command))
+
+
 def test_parser_reads_every_command() -> None:
-    assert parse(("mcp",)) == McpCommand(repo=".")
-    assert parse(("hook",)) == HookCommand(repo=".")
-    assert parse(("--repo", "r", "gate")) == GateCommand(
-        repo="r", notify=Notification.SEND
+    assert _parsed("mcp") == Mcp()
+    assert _parsed("hook") == Hook()
+    assert _parsed("gate", "--repo", "r") == Gate(repo=Path("r"))
+    assert _parsed("gate", "--agent", "a", "--no-notify") == Gate(
+        agent="a", notify=Notification.SKIP
     )
-    assert parse(("gate", "--agent", "a", "--no-notify")) == GateCommand(
-        repo=".", agent="a", notify=Notification.SKIP
+    assert _parsed("map") == Map()
+    assert _parsed("map", "--base", "HEAD", "--summary") == Map(
+        base="HEAD", output=MapOutput.MARKDOWN
     )
-    assert parse(("map",)) == MapCommand(repo=".", output=MapOutput.HTML)
-    assert parse(("map", "--base", "HEAD", "--summary")) == MapCommand(
-        repo=".", base="HEAD", output=MapOutput.MARKDOWN
+    assert _parsed("map", "--graph", "symbol") == Map(
+        measured=MeasuredGraph(graph=Level.SYMBOL)
     )
 
 
-def test_a_command_is_required(capsys: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(SystemExit) as stopped:
-        _ = main(
-            FrozenList(),
-            environment=QUIET,
-            open_application=FakeOpener(application=None),
-        )
-    assert stopped.value.code == 2
-    assert "required: command" in capsys.readouterr().err
+def test_parser_reads_every_notes_command() -> None:
+    plan = Path("plan.json")
+    assert _parsed("notes-sync") == NotesSync(remote="origin")
+    assert _parsed("notes-prune-runs", "--keep-days", "30") == NotesPruneRuns(
+        keep_days=Days(30)
+    )
+    assert _parsed("notes-retire", "7") == NotesRetire(number=7)
+    main_plan = _parsed("notes-publish", "plan.json")
+    assert main_plan == NotesPublish(plan=plan)
+    assert _parsed("notes-publish", "plan.json", "--pr", "7") == NotesPublish(
+        plan=plan, scope=Pull(pr=7)
+    )
+    promoted = ("--promote", "7", "--merge-plan", "merged.json")
+    assert _parsed("notes-publish", "plan.json", *promoted) == NotesPublish(
+        plan=plan, scope=Promoted(promote=7, merge_plan=Path("merged.json"))
+    )
+
+
+@pytest.mark.parametrize(
+    ("line", "reason"),
+    FrozenList(
+        ("", "librarian: missing a command"),
+        (
+            "notes-publish plan.json --promote 7",
+            "librarian notes-publish: missing --merge-plan, which goes with --promote",
+        ),
+        (
+            "notes-publish plan.json --pr 7 --promote 7",
+            "librarian notes-publish: --pr and --promote cannot be used together",
+        ),
+        (
+            "map --profile map.toml",
+            "librarian map: missing --graph, which goes with --profile",
+        ),
+    ),
+)
+def test_an_incomplete_command_line_says_what_is_missing(
+    line: str,
+    reason: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    status = main(
+        line.split(),
+        environment=QUIET,
+        open_application=FakeOpener(application=None),
+    )
+    assert status == MISUSED
+    first, *_ = capsys.readouterr().err.splitlines()
+    assert first == reason
 
 
 def test_the_repository_opens_with_the_environment() -> None:
     opener = FakeOpener(application=FakeApplication())
     assert (
-        main(["--repo", "r", "map"], environment=AS_A, open_application=opener)
+        main(["map", "--repo", "r"], environment=AS_A, open_application=opener)
         == OK
     )
     assert opener.opened == FrozenList(call("open", Path("r"), AS_A))
@@ -143,7 +199,7 @@ def test_the_repository_opens_with_the_environment() -> None:
 def test_outside_a_repository_is_refused() -> None:
     with pytest.raises(SystemExit) as stopped:
         _ = main(
-            FrozenList("--repo", "r", "map"),
+            FrozenList("map", "--repo", "r"),
             environment=QUIET,
             open_application=FakeOpener(application=None),
         )
@@ -316,7 +372,7 @@ def test_map_refuses_an_explicit_build_when_the_installation_is_unverified(
 ) -> None:
     info = settings_inputs.installed(repo, "six", top_level="six\n")
     (info / "RECORD").unlink()
-    arguments = ("--repo", str(repo), "map", "--build-index", "--summary")
+    arguments = ("map", "--build-index", "--summary", "--repo", str(repo))
     assert main(arguments, environment=QUIET) == REFUSED
     assert capsys.readouterr() == (
         "",

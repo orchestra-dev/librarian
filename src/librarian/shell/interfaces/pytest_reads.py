@@ -103,13 +103,11 @@ PROBE: Final = "librarian.pytest_reads.probe"
 AUDIT: Final = pytest.StashKey["_Audit"]()
 
 
-@final
 @record
 class Shared:
     fixture: str
 
 
-@final
 @record
 class Imported:
     module: RepoPath

@@ -3,7 +3,7 @@ from os import environ
 from pathlib import Path
 from re import fullmatch
 from shutil import which
-from typing import Final, Literal, final
+from typing import Final, Literal
 
 from pygit2 import Commit, Oid, Repository
 from std.codec import Json, Tags, Utf8
@@ -43,7 +43,6 @@ from librarian.shell.outcome_scope import OUTCOME_SCOPE
 from librarian.shell.runtime import run
 
 
-@final
 @record
 class OpenPull:
     state: Literal["open"]
@@ -51,14 +50,12 @@ class OpenPull:
     head: Revision
 
 
-@final
 @record
 class ClosedPull:
     state: Literal["closed"]
     base: str
 
 
-@final
 @record
 class MergedPull:
     state: Literal["merged"]

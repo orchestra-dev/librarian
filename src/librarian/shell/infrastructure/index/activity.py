@@ -1,5 +1,5 @@
 from time import time
-from typing import Final, Never, final
+from typing import Final, Never
 lazy from collections.abc import Callable
 lazy from pathlib import Path
 
@@ -33,7 +33,6 @@ def _stopped(
     yield from released(descriptor)
 
 
-@final
 @stateful
 class IndexMonitor:
     path: Path

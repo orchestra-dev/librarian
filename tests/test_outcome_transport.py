@@ -41,7 +41,6 @@ OLD: Final = Key("only in old main")
 OBSERVATION: Final = Observed(outcome=Passed(), commit=holds.Commit("seen"))
 
 
-@final
 @stateful
 class Repositories:
     server: Repository

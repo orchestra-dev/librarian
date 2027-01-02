@@ -2,7 +2,7 @@ from enum import StrEnum, auto
 from json import dumps
 from pathlib import PurePosixPath
 from re import fullmatch
-from typing import assert_never, final
+from typing import assert_never
 lazy from collections.abc import Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -46,7 +46,6 @@ class CallOutcome(StrEnum):
                 assert_never(self)
 
 
-@final
 @record
 class FileCalls:
     context: Digest
@@ -119,7 +118,6 @@ class FileCalls:
         )
 
 
-@final
 @record
 class Evaluated:
     calls: FileCalls
@@ -148,7 +146,6 @@ class Evaluated:
         return content_digest(dumps(payload, separators=(",", ":")).encode())
 
 
-@final
 @record
 class InterfaceMatch:
     checked: FrozenList[PurePosixPath]
@@ -161,7 +158,6 @@ class InterfaceMatch:
         )
 
 
-@final
 @record
 class FileAnalysis:
     checked: FrozenList[PurePosixPath]
@@ -249,7 +245,6 @@ class FileAnalysis:
         return content_digest(dumps(inputs, separators=(",", ":")).encode())
 
 
-@final
 @record
 class ExternalResult:
     invocation: Digest
@@ -288,7 +283,6 @@ class ExternalResult:
         return content_digest(dumps(inputs, separators=(",", ":")).encode())
 
 
-@final
 @record
 class Recheck:
     invocation: Digest

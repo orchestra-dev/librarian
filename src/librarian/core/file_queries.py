@@ -1,6 +1,5 @@
 from json import dumps
 from pathlib import PurePosixPath
-from typing import final
 lazy from collections.abc import Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -9,7 +8,6 @@ from std.record import record
 from librarian.core.digests import Digest, content_digest
 
 
-@final
 @record
 class FileQueries:
     files: FrozenOrderedDict[PurePosixPath, Digest]
