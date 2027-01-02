@@ -64,7 +64,7 @@ lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.tree import RepoPath
 lazy from librarian.core.units import Check, Subject, Unit
 
-SCRIPT_LANGUAGES: Final = FrozenOrderedSet(
+SCRIPT_LANGUAGES: Final = FrozenOrderedSet.of(
     language for language in Language if language.script
 )
 
@@ -168,7 +168,7 @@ def _built_index_problem(
 
 
 def _read_paths(read: Read, *, snapshot: Snapshot) -> OrderedSet[RepoPath]:
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         node_path(node)
         for node in select(
             read.selection, tree=snapshot.tree, graph=snapshot.graph
@@ -200,7 +200,7 @@ def _source(
     guesses: OrderedSet[Edge],
 ) -> SourceEvidence:
     definitions = snapshot.graph.defines.get(file.path, FrozenOrderedSet())
-    edges = FrozenOrderedSet(
+    edges = FrozenOrderedSet.of(
         edge
         for definition in definitions
         for edge in snapshot.graph.uses.get(definition.id, ())
@@ -212,7 +212,7 @@ def _source(
         definitions=definitions,
         resolved=edges if covered else None,
         imports=snapshot.graph.files.imported(file.path) if covered else None,
-        search_roots=FrozenOrderedSet(
+        search_roots=FrozenOrderedSet.of(
             search_roots(
                 name,
                 layout=snapshot.graph.files.modules,
@@ -221,7 +221,7 @@ def _source(
         )
         if covered and file.language is Language.PYTHON
         else None,
-        navigation=FrozenOrderedSet(guesses) if covered else edges | guesses,
+        navigation=FrozenOrderedSet.of(guesses) if covered else edges | guesses,
     )
 
 
@@ -263,12 +263,12 @@ def _build(
         plan=plan,
         lock=snapshot.lock,
         cargo=cargo,
-        unidentified_commands=FrozenOrderedSet(
+        unidentified_commands=FrozenOrderedSet.of(
             command
             for command in _commands(snapshot.pins, plan=plan)
             if command.arguments not in ANALYZER_COMMANDS
         ),
-        settings=FrozenOrderedDict(
+        settings=FrozenOrderedDict.of_pairs(
             (path, digest)
             for path, digest in snapshot.files.items()
             if _build_setting(path, paths=paths)
@@ -294,7 +294,7 @@ def _reads(plan: ReadPlan) -> FrozenList[Read | Lookup] | Unkeyable:
         None,
     )
     declared = iter(plan.declared.values())
-    return refused or next(declared, None) or FrozenList(plan.reads())
+    return refused or next(declared, None) or FrozenList.of(plan.reads())
 
 
 def _scope(subject: Subject) -> ReuseScope:
@@ -346,13 +346,13 @@ def _coverage(
     snapshot: Snapshot,
     analysis: Analysis,
 ) -> _Coverage:
-    sources = FrozenOrderedSet(
+    sources = FrozenOrderedSet.of(
         path for path in needed if not _locked(path, snapshot=snapshot)
     )
     return _Coverage(
         analysis=analysis,
         paths=sources,
-        missing=FrozenOrderedSet(
+        missing=FrozenOrderedSet.of(
             path
             for path in sources
             if not _covered(path, snapshot=snapshot, analysis=analysis)
@@ -369,8 +369,8 @@ def _limits(
     cargo: CargoBuild | None,
 ) -> FrozenOrderedSet[Limit]:
     discovery = _discovery_check(unit)
-    languages = FrozenOrderedSet(map(language_of, coverage.paths))
-    return FrozenOrderedSet((
+    languages = FrozenOrderedSet.of(map(language_of, coverage.paths))
+    return FrozenOrderedSet(
         *((Limit.SOURCE_COVERAGE,) if coverage.incomplete() else ()),
         *(
             (Limit.ANALYZER_COMMAND,)
@@ -396,13 +396,13 @@ def _limits(
         *(
             (Limit.RUNNER_INPUTS,)
             if execution_required(
-                unit.check, enforced=FrozenOrderedSet(enforced)
+                unit.check, enforced=FrozenOrderedSet.of(enforced)
             )
             is not None
             else ()
         ),
         *((Limit.CHECK_INVOCATION,) if _unstated(unit) else ()),
-    ))
+    )
 
 
 def _cargo_limits(
@@ -414,12 +414,12 @@ def _cargo_limits(
     if unit.check.tool.name != "cargo" and Language.RUST not in languages:
         return FrozenOrderedSet()
     if cargo is not None:
-        return FrozenOrderedSet((Limit.CARGO_BUILD_INPUTS,))
-    return FrozenOrderedSet((
+        return FrozenOrderedSet(Limit.CARGO_BUILD_INPUTS)
+    return FrozenOrderedSet(
         Limit.CARGO_CONFIGURATION,
         Limit.RUST_TOOLCHAIN_VERSION,
         Limit.CARGO_BUILD_INPUTS,
-    ))
+    )
 
 
 @final
@@ -450,15 +450,15 @@ def language_capability(
     )
     verified = without_names(snapshot)
     planner = ReadAnalysis(verified)
-    inputs = planner.plan(FrozenOrderedSet((unit,)))
+    inputs = planner.plan(FrozenOrderedSet(unit))
     reads = _reads(inputs)
     subject = subject_path(unit.subject)
     selections = (
-        FrozenList(read for read in reads if isinstance(read, Read))
+        FrozenList.of(read for read in reads if isinstance(read, Read))
         if isinstance(reads, FrozenList)
         else FrozenList()
     )
-    paths = FrozenOrderedSet((
+    paths = FrozenOrderedSet(
         subject,
         *((cargo_build.crate.root,) if cargo_build is not None else ()),
         *(
@@ -466,13 +466,13 @@ def language_capability(
             for read in selections
             for path in _read_paths(read, snapshot=verified)
         ),
-    ))
+    )
     coverage = _coverage(
         _support_paths(unit, plan=inputs),
         snapshot=verified,
         analysis=analysis,
     )
-    sources = FrozenOrderedDict(
+    sources = FrozenOrderedDict.of_pairs(
         _sources(paths | coverage.paths, snapshot=verified, analysis=analysis)
     )
     commands = _commands(snapshot.pins, plan=plan)
@@ -491,7 +491,7 @@ def language_capability(
         sources=sources,
         reads=reads,
         unresolved_sources=coverage.missing,
-        analyzers=FrozenOrderedDict(
+        analyzers=FrozenOrderedDict.of_pairs(
             pair
             for scope in inputs.scopes.values()
             for pair in named_analyzers(scope.inputs)
@@ -541,7 +541,7 @@ def restrictions(
     plan: IndexPlan | None,
     enforced: OrderedSet[RunnerProfile],
 ) -> FrozenOrderedDict[Unit, AlwaysRuns]:
-    blocked = FrozenOrderedDict(
+    blocked = FrozenOrderedDict.of_pairs(
         (unit, reason)
         for unit in keyed.keys
         if (reason := execution_required(unit.check, enforced=enforced))
@@ -563,7 +563,7 @@ def restrictions(
     return (
         keyed.plan.declared
         | blocked
-        | FrozenOrderedDict(
+        | FrozenOrderedDict.of_pairs(
             (unit, AlwaysRuns(limits=limits))
             for unit, paths in support
             if (
@@ -584,7 +584,7 @@ def restrictions(
 
 
 def _support_paths(unit: Unit, *, plan: ReadPlan) -> OrderedSet[RepoPath]:
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         path
         for target in (unit, *plan.covered.get(unit, ()))
         if (scope := plan.scopes.get(target)) is not None

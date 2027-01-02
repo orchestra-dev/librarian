@@ -11,22 +11,17 @@ from tests.calls import CallLog
 from tests.commands import Command, Invocation
 from tests.support import init, stage, write_file
 
-UV_SYNC: Final = FrozenList((
-    "uv",
-    "sync",
-    "--frozen",
-    "--all-packages",
-    "--all-groups",
-    "--quiet",
-))
+UV_SYNC: Final = FrozenList(
+    "uv", "sync", "--frozen", "--all-packages", "--all-groups", "--quiet"
+)
 
 
-TRACKED: Final = FrozenOrderedDict((
+TRACKED: Final = FrozenOrderedDict(
     (".gitignore", "ignored/\n*.log\n"),
     ("a.py", "A = 1\n"),
     ("pkg/b.py", "B = 2\n"),
     ("run.sh", "#!/bin/sh\n"),
-))
+)
 
 
 def starting(log: CallLog, *, printed: str = "") -> Callable[[Command], str]:
@@ -69,7 +64,7 @@ def tree(
 
 
 def files(root: Path) -> FrozenList[str]:
-    return FrozenList(
+    return FrozenList.of(
         sorted(
             path.relative_to(root).as_posix()
             for path in root.rglob("*")

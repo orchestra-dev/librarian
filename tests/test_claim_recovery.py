@@ -49,7 +49,7 @@ from tests.support import (
     write_file,
 )
 
-INDEX: Final = FrozenList(("index",))
+INDEX: Final = FrozenList("index")
 
 
 AGENT_A: Final = AgentName("a")
@@ -162,13 +162,12 @@ def test_only_claims_needing_a_build_use_a_worker(tmp_path: Path) -> None:
     assert not updated.reindexed
     assert updated.files.parsed == 0
     assert claim(found, "b", Aspect.SIGNATURE, TARGET).conflicts
-    assert log.calls == FrozenList((call("prepare", tmp_path),))
+    assert log.calls == FrozenList(call("prepare", tmp_path))
     write_file(tmp_path, "src/lib.rs", CONTENT.replace("1", "2"))
     assert claim(found, "b", Aspect.SIGNATURE, TARGET).conflicts
-    assert log.calls == FrozenList((
-        call("prepare", tmp_path),
-        call("prepare", tmp_path),
-    ))
+    assert log.calls == FrozenList(
+        call("prepare", tmp_path), call("prepare", tmp_path)
+    )
 
 
 def test_a_pending_claim_is_neither_a_grant_nor_an_index_failure(
@@ -316,7 +315,7 @@ def test_a_failed_first_index_allows_only_warned_coordination(
     assert "Name matching" in result.warning
     [held] = strict.held(AGENT_A)
     assert held.warning == result.warning
-    assert result.granted == FrozenList((held,))
+    assert result.granted == FrozenList(held)
     conflict = claim(server, "b", Aspect.BODY, TARGET)
     assert conflict.conflicts
     assert conflict.warning == result.warning
@@ -506,7 +505,7 @@ def test_a_background_build_prepares_the_claim_index_once_without_a_hold(
     assert tree.preparations.calls == (call("prepare", IndexPolicy.CLAIM),)
 
 
-@pytest.mark.parametrize("edit", FrozenList((None, BODY_EDIT)))
+@pytest.mark.parametrize("edit", FrozenList(None, BODY_EDIT))
 def test_a_queued_build_validates_the_published_index_before_copying(
     repo: Path,
     edit: bytes | None,
@@ -537,13 +536,13 @@ def test_rebuild_reports_undecodable_output_without_repeating_the_build(
     repo: Path,
 ) -> None:
     launcher = program.InProcessLaunch(
-        indexer=RecordedIndex(data=b"\xff"), commands=FrozenList(("index",))
+        indexer=RecordedIndex(data=b"\xff"), commands=FrozenList("index")
     )
 
     def refusal() -> str:
         with pytest.raises(SystemExit) as stopped:
             _ = main(
-                FrozenList(("rebuild", str(repo))),
+                FrozenList("rebuild", str(repo)),
                 environment=FrozenOrderedDict[str, str](),
                 open_application=launcher.opened,
             )

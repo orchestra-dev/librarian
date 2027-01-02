@@ -38,13 +38,9 @@ def test_a_sync_copies_only_the_tracked_files(tmp_path: Path) -> None:
     assert tracked_trees.synced(tree) == TreeSync(
         root=tree.root, copied=5, removed=0
     )
-    assert tracked_trees.files(tree.root) == FrozenList((
-        ".gitignore",
-        "a.py",
-        "link.py",
-        "pkg/b.py",
-        "run.sh",
-    ))
+    assert tracked_trees.files(tree.root) == FrozenList(
+        ".gitignore", "a.py", "link.py", "pkg/b.py", "run.sh"
+    )
     assert (tree.root / "pkg/b.py").read_text() == "B = 2\n"
     assert (tree.root / "link.py").readlink() == Path("a.py")
     assert (tree.root / "run.sh").stat().st_mode & 0o777 == 0o755
@@ -101,11 +97,9 @@ def test_a_sync_prunes_what_left_the_index_and_its_empty_folders(
     assert tracked_trees.synced(tree) == TreeSync(
         root=tree.root, copied=0, removed=2
     )
-    assert tracked_trees.files(tree.root) == FrozenList((
-        ".gitignore",
-        "a.py",
-        "link.py",
-    ))
+    assert tracked_trees.files(tree.root) == FrozenList(
+        ".gitignore", "a.py", "link.py"
+    )
     assert not (tree.root / "pkg").exists()
 
 
@@ -278,24 +272,20 @@ def test_the_interpreter_is_the_one_the_trees_environment_resolves(
     python.parent.mkdir(parents=True)
     python.touch()
     assert tree.interpreter() == interpreter_of(printed)
-    assert log.calls == FrozenList((
+    assert log.calls == FrozenList(
         call(
             "start",
             Invocation(
-                arguments=FrozenList((
-                    str(python),
-                    "-I",
-                    "-S",
-                    "-c",
-                    INTERPRETER_PROBE,
-                )),
+                arguments=FrozenList(
+                    str(python), "-I", "-S", "-c", INTERPRETER_PROBE
+                ),
                 cwd=tree.path,
                 environment=FrozenOrderedDict(),
                 output="CAPTURE",
                 inherit="NONE",
             ),
-        ),
-    ))
+        )
+    )
 
 
 def test_failed_environment_refresh_is_retried_before_keying(
@@ -322,7 +312,7 @@ def test_the_fixed_environment_names_every_variable_a_run_sees() -> None:
         scratch=scratch,
         plugins=PurePosixPath("/p"),
     )
-    assert found.environment == FrozenOrderedDict((
+    assert found.environment == FrozenOrderedDict(
         ("PATH", "/t/venv/bin:/usr/bin:/bin"),
         ("HOME", "/s/home"),
         ("TMPDIR", "/s/tmp"),
@@ -336,8 +326,8 @@ def test_the_fixed_environment_names_every_variable_a_run_sees() -> None:
         ("GIT_CEILING_DIRECTORIES", "/t"),
         ("HYPOTHESIS_STORAGE_DIRECTORY", "/s/hypothesis"),
         ("PYTHONPATH", "/p"),
-    ))
-    assert scratch.folders() == FrozenList(
+    )
+    assert scratch.folders() == FrozenList.of(
         PurePosixPath(f"/s/{name}")
         for name in ("home", "tmp", "pycache", "hypothesis")
     )

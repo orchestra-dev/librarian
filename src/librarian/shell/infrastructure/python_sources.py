@@ -68,13 +68,13 @@ def _paths(
     *,
     sites: OrderedSequence[Path],
 ) -> FrozenOrderedSet[Path]:
-    return FrozenOrderedSet((
+    return FrozenOrderedSet(
         *_workspace(root),
         _stubs().typeshed,
         Path(get_path("stdlib")),
         *sites,
         *(Path(path).absolute() for path in sys.path if path),
-    ))
+    )
 
 
 def _module_name(file: Path, root: Path) -> str:
@@ -139,7 +139,7 @@ class _Search:
             evidence,
             to(
                 ModuleSearch,
-                candidates=FrozenList((*evidence.candidates, path)),
+                candidates=FrozenList(*evidence.candidates, path),
             ),
         )
         match checked := self.inputs.stat(path):
@@ -179,7 +179,7 @@ class _Search:
                     evidence,
                     to(
                         ModuleSearch,
-                        providers=FrozenList((*evidence.providers, provider)),
+                        providers=FrozenList(*evidence.providers, provider),
                     ),
                 )
                 return tree
@@ -190,7 +190,7 @@ class _Search:
         evidence = self.evidence
         self.evidence = amend(
             evidence,
-            to(ModuleSearch, roots=FrozenList((*evidence.roots, root))),
+            to(ModuleSearch, roots=FrozenList(*evidence.roots, root)),
         )
         for candidate in _candidates(root, name):
             info = self._probe(candidate)
@@ -231,7 +231,7 @@ class _Search:
             current: OrderedSequence[Path],
             name: str,
         ) -> FrozenList[Path]:
-            return FrozenList(self._parents(current, name))
+            return FrozenList.of(self._parents(current, name))
 
         for root in reduce(descend, parents, roots):
             file = self._provider(root, leaf)
@@ -271,7 +271,7 @@ class _Search:
             standard=ModuleOrigin.STANDARD
             if file.is_relative_to(_stubs().typeshed)
             else ModuleOrigin.PROJECT,
-            branches=FrozenOrderedDict(_branches(tree, file=file)),
+            branches=FrozenOrderedDict.of_pairs(_branches(tree, file=file)),
         )
         return self._outcome(source=source)
 
@@ -394,7 +394,7 @@ class SourceInputs:
         if self.paths is None:
             return None
         search = _Search(controlled, inputs=self, read=_Read.DIGEST)
-        return search.replay(name, roots=FrozenList(self.paths))
+        return search.replay(name, roots=FrozenList.of(self.paths))
 
     def module(
         self,
@@ -404,18 +404,18 @@ class SourceInputs:
     ) -> ModuleLookup:
         search = _Search(controlled, inputs=self, read=_Read.PARSE)
         if self.paths is not None:
-            return search.lookup(name, roots=FrozenList(self.paths))
+            return search.lookup(name, roots=FrozenList.of(self.paths))
         environment = self.root / ".venv"
         search.failed(environment / "lib", LookupFailure.SEARCH)
         fallback = _paths(
             self.root,
-            sites=FrozenList((environment / "Lib" / "site-packages",)),
+            sites=FrozenList(environment / "Lib" / "site-packages"),
         )
-        return search.lookup(name, roots=FrozenList(fallback))
+        return search.lookup(name, roots=FrozenList.of(fallback))
 
 
 def controlled_paths(paths: Iterable[Path]) -> OrderedSet[Path]:
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         found.value for path in paths if isinstance(found := _RESOLVE(path), Ok)
     )
 

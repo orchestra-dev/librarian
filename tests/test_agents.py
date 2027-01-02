@@ -45,11 +45,9 @@ def test_librarian_agent_wins_then_the_subagent_then_the_session() -> None:
 
 @pytest.mark.parametrize(
     ("agent", "name"),
-    FrozenList((
-        (Named(name=AgentName("a")), "a"),
-        (Session(id=S), "s"),
-        (LANE, "s/x"),
-    )),
+    FrozenList(
+        (Named(name=AgentName("a")), "a"), (Session(id=S), "s"), (LANE, "s/x")
+    ),
 )
 def test_a_name_joins_the_session_and_the_subagent(
     agent: Named | Session | Subagent,
@@ -58,7 +56,7 @@ def test_a_name_joins_the_session_and_the_subagent(
     assert name_of(agent) == name
 
 
-@pytest.mark.parametrize("committer", FrozenList((Session(id=S), LANE)))
+@pytest.mark.parametrize("committer", FrozenList(Session(id=S), LANE))
 def test_a_session_owns_its_subagents_holds_in_its_worktree_only(
     committer: Session | Subagent,
 ) -> None:

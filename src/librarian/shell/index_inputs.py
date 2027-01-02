@@ -80,7 +80,7 @@ class IndexDocuments:
     def definitions(self, digest: Digest) -> FrozenList[Symbol]:
         match self.parsed.snapshots.get(digest):
             case None:
-                return FrozenList(self.stored(digest).definitions())
+                return FrozenList.of(self.stored(digest).definitions())
             case snapshot:
                 return snapshot.symbols
 
@@ -90,7 +90,7 @@ class IndexDocuments:
         *,
         known: Documents = NO_DOCUMENTS,
     ) -> Documents:
-        needed = FrozenOrderedDict(
+        needed = FrozenOrderedDict.of_pairs(
             (version.node.id, version.node)
             for version in versions
             if version.node.id not in known
@@ -98,7 +98,7 @@ class IndexDocuments:
         if not needed:
             return known
         parsed = self.parsed.documents
-        missing = FrozenList(
+        missing = FrozenList.of(
             node for digest, node in needed.items() if digest not in parsed
         )
         available = known if len(missing) == len(needed) else known | parsed
@@ -110,11 +110,11 @@ class IndexDocuments:
         known: Documents = NO_DOCUMENTS,
     ) -> IndexContents:
         loaded = self.documents(self.versions, known=known)
-        documents = FrozenList(
+        documents = FrozenList.of(
             version.mounted(loaded) for version in self.versions
         )
         meta = self.meta.with_files(
-            FrozenList(self.snapshot(ref.digest) for ref in self.meta.files)
+            FrozenList.of(self.snapshot(ref.digest) for ref in self.meta.files)
         )
         return IndexContents(edges=scip_edges(documents, meta=meta), meta=meta)
 

@@ -88,8 +88,8 @@ def _scan_check(
         case RuleGroup(rules=adapters):
             base = adapters
         case single:
-            base = FrozenList((single,))
-    members = FrozenList(
+            base = FrozenList(single)
+    members = FrozenList.of(
         entry
         for name, item in rules.items()
         for entry in _entries(name, item=item)
@@ -102,7 +102,7 @@ def rule_scope(rule: str, *, path: RepoPath) -> ScopeName:
 
 
 def _grouped(scan: FileScan, *, part: Part) -> Target:
-    paths = FrozenOrderedSet(file.path for file in scan.files)
+    paths = FrozenOrderedSet.of(file.path for file in scan.files)
     check = _scan_check(scan, rules=scan.rules)
     return Target(
         scope=ScopeName(str(part.path) or "."),
@@ -130,7 +130,7 @@ def _scan(
         yield _grouped(scan, part=part)
         return
     for name, rule in scan.rules.items():
-        check = _scan_check(scan, rules=FrozenOrderedDict(((name, rule),)))
+        check = _scan_check(scan, rules=FrozenOrderedDict((name, rule)))
         yield from (
             Target(
                 scope=rule_scope(name, path=file.path),
@@ -146,10 +146,10 @@ def targets(
     part: Part,
     enforced: OrderedSet[RunnerProfile],
 ) -> Targets:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (
             name,
-            FrozenList(_scan(request, part=part, enforced=enforced))
+            FrozenList.of(_scan(request, part=part, enforced=enforced))
             if isinstance(request, FileScan)
             else request,
         )
@@ -250,13 +250,13 @@ class Plan:
             if any(item.key is not None for item in work)
         )
         return Coverage(
-            executions=FrozenList(self.expected(local=local)),
-            bindings=FrozenList(shared),
+            executions=FrozenList.of(self.expected(local=local)),
+            bindings=FrozenList.of(shared),
         )
 
 
 def _binding(part: Part, *, name: str, work: OrderedSequence[Planned]) -> str:
-    covered = FrozenList(
+    covered = FrozenList.of(
         (item.scope, item.fingerprint, item.required is not None)
         for item in work
     )
@@ -354,7 +354,7 @@ class Resolution:
         for each in selected:
             if reason := _reason(self.fingerprints.get(each)):
                 return Refusal(check=name, scope=target.scope, reason=reason)
-        match reads := FrozenList(
+        match reads := FrozenList.of(
             _fingerprint(each, key=found)
             for each in selected
             if isinstance(found := self.fingerprints.get(each), str)
@@ -398,7 +398,7 @@ class Resolution:
         *,
         group: OrderedSequence[Planned | Refusal],
     ) -> FrozenList[Planned]:
-        planned = FrozenList(
+        planned = FrozenList.of(
             item for item in group if isinstance(item, Planned)
         )
         match request:
@@ -410,17 +410,17 @@ class Resolution:
                 target = _grouped(request, part=self.part)
                 fingerprint = unit_key(
                     target.unit,
-                    reads=FrozenList(item.fingerprint for item in planned),
+                    reads=FrozenList.of(item.fingerprint for item in planned),
                     pins=self.pins,
                 )
-                return FrozenList((
+                return FrozenList(
                     Planned(
                         unit=target.unit,
                         scope=target.scope,
                         fingerprint=fingerprint,
                         required=Requirement.FRESH_SCAN,
-                    ),
-                ))
+                    )
+                )
             case _:
                 pass
         return planned
@@ -431,23 +431,25 @@ class Resolution:
         *,
         requests: OrderedMapping[str, Request],
     ) -> Plan:
-        found = FrozenOrderedDict(
+        found = FrozenOrderedDict.of_pairs(
             (
                 name,
-                FrozenList(self._item(target, name=name) for target in group),
+                FrozenList.of(
+                    self._item(target, name=name) for target in group
+                ),
             )
             for name, group in work.items()
         )
         return Plan(
             part=self.part,
-            checks=FrozenOrderedDict(
+            checks=FrozenOrderedDict.of_pairs(
                 (
                     name,
                     self._planned(requests.get(name), group=group),
                 )
                 for name, group in found.items()
             ),
-            refusals=FrozenList((
+            refusals=FrozenList(
                 *(
                     error
                     for name, request in requests.items()
@@ -469,7 +471,7 @@ class Resolution:
                     for name, group in work.items()
                     if ((item.scope for item in group) ^ duplicated(at_most=1))
                 ),
-            )),
+            ),
         )
 
 
@@ -559,10 +561,10 @@ def decisions(
 ) -> OrderedMapping[str, FrozenList[Decision]]:
     if plan.refusals:
         return FrozenOrderedDict()
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (
             name,
-            FrozenList(
+            FrozenList.of(
                 _decide(item, purpose=purpose, noted=noted, stamp=stamp)
                 for item in work
             ),

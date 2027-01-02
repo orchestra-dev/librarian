@@ -88,7 +88,7 @@ def test_report_keeps_named_counts_and_null_for_an_absent_mirror() -> None:
         repository="sample",
         pack_bytes=42,
         added=None,
-        refs=FrozenOrderedDict(((UNCLAIMED, tip),)),
+        refs=FrozenOrderedDict((UNCLAIMED, tip)),
     )
     assert raised(REPORT.render(report)) == (
         '{"repository":"sample","pack_bytes":42,"added":null,"refs":{'

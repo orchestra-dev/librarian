@@ -85,9 +85,9 @@ def _advance[T, S](
     )
     return _Progress(
         state=reply.state,
-        reports=progress.reports + FrozenList((report,)),
+        reports=progress.reports + FrozenList(report),
         audits=progress.audits
-        | FrozenOrderedDict(((selection.name, reply.audit),))
+        | FrozenOrderedDict((selection.name, reply.audit))
         if reply.audit is not None
         else progress.audits,
     )
@@ -117,7 +117,7 @@ def _finished[S, T](
     )
     empty = FrozenOrderedSet[Key]()
     errors = (
-        FrozenList(
+        FrozenList.of(
             _unconfirmed(
                 plan,
                 source=source,
@@ -172,7 +172,7 @@ class _Publication:
                 or proof.status is not pytest_audit.AuditStatus.REUSABLE
             )
 
-        selected = FrozenOrderedDict(
+        selected = FrozenOrderedDict.of_pairs(
             (unit, proof)
             for unit, proof in result.units.items()
             if selected_test(unit, proof)
@@ -182,7 +182,7 @@ class _Publication:
             store=self.store,
             commit=self.commit,
         )
-        return FrozenOrderedSet(
+        return FrozenOrderedSet.of(
             proof.key
             for proof in selected.values()
             if isinstance(proof.key, str)
@@ -193,7 +193,7 @@ class _Publication:
         if not keys or self.store is self.original.application.outcomes:
             return FrozenOrderedSet()
         source = self.original.application.outcomes
-        conflicting = FrozenOrderedSet(
+        conflicting = FrozenOrderedSet.of(
             key for key, note in source.noted(keys).items() if _conflicts(note)
         )
         return conflicting | source.rejected_reads(keys)
@@ -205,14 +205,14 @@ class _Publication:
         accepted: execution.Evidence,
         plan: verification.Plan,
     ) -> execution.Run[S]:
-        required = FrozenOrderedSet(
+        required = FrozenOrderedSet.of(
             item.key
             for report in progress.reports
             for item in report.pending
             if item.key is not None
         )
         blocked = self._blocked(required)
-        observed = FrozenOrderedDict(
+        observed = FrozenOrderedDict.of_pairs(
             (key, value)
             for key, value in accepted.observed.items()
             if key not in blocked
@@ -220,23 +220,23 @@ class _Publication:
         if observed:
             self.store.put(observed)
         excluded = (
-            FrozenOrderedSet(
+            FrozenOrderedSet.of(
                 key
                 for report in progress.reports
                 for key in report.unsuccessful()
             )
             | blocked
         )
-        audited = FrozenOrderedSet(
+        audited = FrozenOrderedSet.of(
             key
             for report in progress.reports
             if accepted.auditable
             and (run := progress.audits.get(report.check)) is not None
             for key in self._audit(report, run=run, blocked=excluded)
         )
-        written = FrozenOrderedSet(observed) | audited
+        written = FrozenOrderedSet.of(observed) | audited
         errors = (
-            FrozenList(
+            FrozenList.of(
                 _unconfirmed(
                     plan,
                     source=self.original.application.outcomes,
@@ -299,13 +299,13 @@ def _unconfirmed(
     required: OrderedSet[Key],
     written: OrderedSet[Key],
 ) -> Iterator[verification.Refusal]:
-    keys = FrozenOrderedSet(plan.keys())
+    keys = FrozenOrderedSet.of(plan.keys())
     if not keys:
         return
     source_notes = source.noted(keys)
     shared = store is source
     destination = source_notes if shared else store.noted(required)
-    audited = FrozenOrderedSet(plan.audited_keys())
+    audited = FrozenOrderedSet.of(plan.audited_keys())
     denied = (
         store.rejected_reads(audited) if audited else FrozenOrderedSet[Key]()
     )
@@ -345,13 +345,13 @@ class Checks:
         part: Part,
         enforced: Iterable[RunnerProfile] = (),
     ) -> execution.Program[T]:
-        requests = FrozenOrderedDict(
+        requests = FrozenOrderedDict.of_pairs(
             (name, entry.request) for name, entry in definitions.items()
         )
-        profiles = FrozenOrderedSet(enforced)
+        profiles = FrozenOrderedSet.of(enforced)
         return execution.Program(
             plan=self.keys.plan(requests, part=part, enforced=profiles),
-            checks=FrozenOrderedDict(
+            checks=FrozenOrderedDict.of_pairs(
                 (name, entry.check) for name, entry in definitions.items()
             ),
             snapshot=self.keys.session,
@@ -368,7 +368,7 @@ class Checks:
             return execution.Inspection(refusals=refused)
         choices = self.keys.decisions(program.plan, purpose=proof)
         return execution.Inspection(
-            selections=FrozenList(
+            selections=FrozenList.of(
                 execution.selected(program, decisions=choices)
             )
         )
@@ -386,7 +386,7 @@ class Checks:
         decisions = self.keys.decisions(
             program.plan, purpose=verification.Execute()
         )
-        selections = FrozenList(
+        selections = FrozenList.of(
             execution.selected(program, decisions=decisions)
         )
         progress = _perform(

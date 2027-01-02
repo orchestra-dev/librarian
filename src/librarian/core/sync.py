@@ -147,7 +147,9 @@ class Refresh:
 
 
 def graphed(path_names: OrderedSequence[str]) -> OrderedSequence[str]:
-    return FrozenList(path for path in path_names if spec_for(path) is not None)
+    return FrozenList.of(
+        path for path in path_names if spec_for(path) is not None
+    )
 
 
 def read_files(
@@ -155,7 +157,7 @@ def read_files(
     *,
     contents: OrderedMapping[str, bytes],
 ) -> OrderedSequence[ReadFile]:
-    return FrozenList(
+    return FrozenList.of(
         ReadFile(
             path=WorktreePath(path), hash=blob_id(data), stat=stat, data=data
         )
@@ -169,7 +171,7 @@ def removed(
     *,
     present: OrderedMapping[str, FileStat],
 ) -> OrderedSequence[str]:
-    return FrozenList(path for path in stored if path not in present)
+    return FrozenList.of(path for path in stored if path not in present)
 
 
 def to_read[T: StoredFile | ReadFile](
@@ -178,7 +180,7 @@ def to_read[T: StoredFile | ReadFile](
     present: OrderedMapping[str, FileStat],
     status: WorktreeStatus | None = None,
 ) -> OrderedMapping[str, FileStat]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (path, stat)
         for path, stat in present.items()
         if stat.stale(stored.get(path), status=status)
@@ -190,7 +192,7 @@ def changed(
     *,
     read: OrderedSequence[ReadFile],
 ) -> OrderedSequence[ReadFile]:
-    return FrozenList(
+    return FrozenList.of(
         file
         for file in read
         if (known := stored.get(file.path)) is None or known.hash != file.hash
@@ -202,7 +204,7 @@ def touched(
     *,
     read: OrderedSequence[ReadFile],
 ) -> OrderedSequence[ReadFile]:
-    return FrozenList(
+    return FrozenList.of(
         file for file in read if file.only_touched(stored.get(file.path))
     )
 
@@ -211,15 +213,15 @@ def file_facts(found: ParsedSource) -> ParsedFile:
     sites = fixture_sites(found)
     facts = name_facts(found)
     return ParsedFile(
-        symbols=FrozenList(found.symbols.values()),
-        names=FrozenList(
+        symbols=FrozenList.of(found.symbols.values()),
+        names=FrozenList.of(
             NameRow(src=src, name=name, path=found.path)
             for src, names in facts.references.items()
             for name in names
         ),
         literals=facts.literals,
         position_readers=facts.position_readers,
-        imports=FrozenList(imported_paths(found)),
+        imports=FrozenList.of(imported_paths(found)),
         fixtures=sites.fixtures,
         requests=sites.requests,
     )
@@ -231,7 +233,7 @@ def parsed(path: RepoPath, *, data: bytes, parsers: Parsers) -> ParsedFile:
             return file_facts(found)
         case None:
             return ParsedFile(
-                symbols=FrozenList((whole_file(path, source=data),)),
+                symbols=FrozenList(whole_file(path, source=data)),
                 names=FrozenList(),
                 literals=FrozenOrderedDict(),
                 position_readers=FrozenOrderedSet(),

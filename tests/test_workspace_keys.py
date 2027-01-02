@@ -74,7 +74,7 @@ def test_parser_inputs_require_the_same_files_within_a_command(
     shared = CommandGraph(policy=IndexPolicy.LOCAL, marker=marker).directories
     assert shared is not None
     parser = ParserEnvironment(
-        settings="strict", files=FrozenOrderedSet((binary,))
+        settings="strict", files=FrozenOrderedSet(binary)
     )
     original = chunks_digest(parser.chunks(reads=shared))
     assert original == chunks_digest(parser.chunks(reads=None))
@@ -95,7 +95,8 @@ def _workspace_plan(keys: Keys, *, check: units.Check) -> verification.Plan:
         scope=verification.ScopeName("."),
     )
     requests = FrozenOrderedDict[str, verification.Request]((
-        ("scan", FrozenList((target,))),
+        "scan",
+        FrozenList(target),
     ))
     return keys.plan(requests, part=unit_plans.CHECK_PART)
 
@@ -128,8 +129,8 @@ def test_a_projected_check_has_the_same_plan_and_no_reusable_key() -> None:
     check = _scan(projected)
     plan = _workspace_plan(projected, check=check)
     assert not plan.refusals
-    assert not FrozenList(plan.keys())
-    expected = FrozenList(plan.expected())
+    assert not FrozenList.of(plan.keys())
+    expected = FrozenList.of(plan.expected())
     assert len(expected) == 1
     complete = Keys.opened(repo, command=command)
     assert isinstance(complete, Keys)
@@ -322,7 +323,7 @@ def test_full_and_incremental_keys_read_the_same_root_across_a_revert(
         contents,
         to(
             IndexContents,
-            edges=FrozenList(
+            edges=FrozenList.of(
                 amend(edge, to(Edge, dst=AMOUNT))
                 if edge.src == REPORT and edge.dst == TOTAL
                 else edge
@@ -336,7 +337,7 @@ def test_full_and_incremental_keys_read_the_same_root_across_a_revert(
     )
     with edited.verification() as current:
         changed = resync_paths(before.synced, after=current.synced)
-        assert changed == FrozenOrderedSet((REPORT.path,))
+        assert changed == FrozenOrderedSet(REPORT.path)
         assert isinstance(changed, FrozenOrderedSet)
         _ = original.refresh()
         assert original.graph.synced() == before.synced
@@ -368,7 +369,7 @@ def test_an_edit_between_graph_refresh_and_keying_cannot_mix_file_versions(
 
 def _project_keys(text: str) -> Keys:
     fake_worktree = FakeWorktree(
-        ROOT, FrozenOrderedDict((*FILES.items(), (PYPROJECT, text)))
+        ROOT, FrozenOrderedDict(*FILES.items(), (PYPROJECT, text))
     )
     librarian = billing_workspace.librarian(fake_worktree)
     clean = Keys.opened(librarian)
@@ -378,14 +379,14 @@ def _project_keys(text: str) -> Keys:
 
 @pytest.mark.parametrize(
     ("before", "after"),
-    FrozenList(((MANDATORY, OPTIONAL), (OPTIONAL, MANDATORY))),
+    FrozenList((MANDATORY, OPTIONAL), (OPTIONAL, MANDATORY)),
 )
 def test_verification_keeps_the_declared_reuse_of_the_digested_project(
     before: str,
     after: str,
 ) -> None:
     worktree = FakeWorktree(
-        ROOT, FrozenOrderedDict((*FILES.items(), (PYPROJECT, before)))
+        ROOT, FrozenOrderedDict(*FILES.items(), (PYPROJECT, before))
     )
     found = billing_workspace.librarian(worktree)
     baseline = Keys.opened(found)
@@ -415,17 +416,16 @@ def test_verification_keeps_the_declared_reuse_of_the_digested_project(
 def test_refresh_drops_the_settings_and_manifest_of_a_missing_project() -> None:
     worktree = FakeWorktree(
         ROOT,
-        FrozenOrderedDict((
-            *FILES.items(),
-            (PYPROJECT, '[project]\nname = "billing"\n'),
-        )),
+        FrozenOrderedDict(
+            *FILES.items(), (PYPROJECT, '[project]\nname = "billing"\n')
+        ),
     )
     baseline = Keys.opened(billing_workspace.librarian(worktree))
     assert isinstance(baseline, Keys)
     worktree.write(PYPROJECT, None)
     refreshed = baseline.refreshed()
     clean_tree = FakeWorktree(
-        ROOT, FrozenOrderedDict((*FILES.items(), (PYPROJECT, MANDATORY)))
+        ROOT, FrozenOrderedDict(*FILES.items(), (PYPROJECT, MANDATORY))
     )
     clean_tree.write(PYPROJECT, None)
     clean = Keys.opened(billing_workspace.librarian(clean_tree))
@@ -450,7 +450,7 @@ def test_verification_uses_the_pytest_settings_of_the_digested_config() -> None:
     config = "pytest.ini"
     before = "[pytest]\npython_files = other_*.py\n"
     worktree = FakeWorktree(
-        ROOT, FrozenOrderedDict((*FILES.items(), (config, before)))
+        ROOT, FrozenOrderedDict(*FILES.items(), (config, before))
     )
     found = billing_workspace.librarian(worktree)
     worktree.after_digests = partial(worktree.write, config, b"[pytest]\n")
@@ -474,7 +474,7 @@ def test_verification_uses_the_pytest_settings_of_the_digested_config() -> None:
 def test_revision_records_the_declarations_of_its_source(
     tmp_path: Path,
 ) -> None:
-    sources = FrozenOrderedDict((*FILES.items(), (PYPROJECT, MANDATORY)))
+    sources = FrozenOrderedDict(*FILES.items(), (PYPROJECT, MANDATORY))
     for path, source in sources.items():
         write_file(tmp_path, path, source)
     checkout = FakeWorktree(tmp_path, sources)
@@ -500,7 +500,7 @@ def test_revision_records_the_declarations_of_its_source(
         )
         view = history.view(recorded, context="python")
     assert view is not None
-    assert view.session.declarations.always == FrozenOrderedSet((TEST_AMOUNT,))
+    assert view.session.declarations.always == FrozenOrderedSet(TEST_AMOUNT)
 
 
 TWO_HOPS: Final = 2
@@ -524,6 +524,6 @@ def test_impact_is_transitive_and_finds_tests(tmp_path: Path) -> None:
     assert entry(reach, AMOUNT) == 1
     assert entry(reach, symbol("billing.py::Invoice.vat")) == TWO_HOPS
     assert entry(reach, TEST_AMOUNT) == TWO_HOPS
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         affected((TOTAL,), users=graph.edges_to, depth=1).reach
-    ) == (FrozenOrderedSet((AMOUNT, REPORT)))
+    ) == (FrozenOrderedSet(AMOUNT, REPORT))

@@ -83,7 +83,7 @@ def resync_paths(
         or not after.resolutions.keys() <= after.files.keys()
     ):
         return Rebuild()
-    changed = FrozenList(
+    changed = FrozenList.of(
         path
         for path, digest in after.files.items()
         if before.files.get(path) != digest
@@ -95,7 +95,7 @@ def resync_paths(
         case InvalidPath():
             return Rebuild()
         case paths:
-            return FrozenOrderedSet(paths)
+            return FrozenOrderedSet.of(paths)
 
 
 def _stale_edges(
@@ -103,7 +103,7 @@ def _stale_edges(
     *,
     paths: OrderedSet[RepoPath],
 ) -> FrozenList[Edge]:
-    return FrozenList(
+    return FrozenList.of(
         chain(
             (
                 edge
@@ -130,7 +130,7 @@ def _stale_edges(
 def config_digests(
     files: OrderedMapping[RepoPath, FileDigest],
 ) -> OrderedMapping[RepoPath, FileDigest]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (path, digest)
         for path, digest in files.items()
         if config_format(path) is not None
@@ -147,7 +147,7 @@ def stale_configs(
     *,
     configs: OrderedMapping[RepoPath, FileDigest],
 ) -> OrderedMapping[RepoPath, FileDigest]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (path, digest)
         for path, digest in configs.items()
         if snapshot.files.get(path) != digest
@@ -176,7 +176,7 @@ def carried(
 ) -> ConfigFiles:
     decoded = fresh.settings.keys()
     return ConfigFiles(
-        settings=FrozenOrderedDict(
+        settings=FrozenOrderedDict.of_pairs(
             _carried(
                 paths,
                 fresh=fresh.settings,
@@ -184,7 +184,7 @@ def carried(
                 kept=snapshot.graph.configs.settings,
             )
         ),
-        manifests=FrozenOrderedDict(
+        manifests=FrozenOrderedDict.of_pairs(
             _carried(
                 paths,
                 fresh=fresh.manifests,
@@ -214,14 +214,14 @@ def resynced(
 ) -> Snapshot:
     graph, tree = snapshot.graph, snapshot.tree
     stale = _stale_edges(graph, paths=rows.paths)
-    edges = FrozenList(chain(rows.touching, rows.fixtures))
+    edges = FrozenList.of(chain(rows.touching, rows.fixtures))
     defines = graph.defines.without(
         (path, symbol)
         for path in rows.paths
         for symbol in graph.defines.at(path)
     ).including((symbol.id.path, symbol) for symbol in rows.symbols)
     flattened_values = chain.from_iterable(defines.values())
-    symbols = FrozenOrderedSet(flattened_values)
+    symbols = FrozenOrderedSet.of(flattened_values)
     combined = chain(
         (
             (path, parties)
@@ -230,7 +230,7 @@ def resynced(
         ),
         third_party_paths(rows.imports.third_party).items(),
     )
-    imports = FrozenOrderedDict(combined)
+    imports = FrozenOrderedDict.of_pairs(combined)
     uses = graph.uses.without((edge.src, edge) for edge in stale).including(
         (edge.src, edge) for edge in edges
     )
@@ -250,7 +250,7 @@ def resynced(
                     configs.settings, imports=imports, environment=environment
                 ),
                 symbols=symbols,
-                by_id=FrozenOrderedDict(
+                by_id=FrozenOrderedDict.of_pairs(
                     (symbol.id, symbol) for symbol in symbols
                 ),
                 defines=defines,
@@ -265,22 +265,22 @@ def resynced(
         syntax_errors=snapshot.syntax_errors,
         indexed_sources=current.indexed_sources,
         name_edges=rows.guesses,
-        literals=FrozenOrderedDict((
+        literals=FrozenOrderedDict(
             *(
                 (src, found)
                 for src, found in snapshot.literals.items()
                 if src.path not in rows.paths
             ),
             *rows.mentions.literals.items(),
-        )),
-        position_readers=FrozenOrderedSet((
+        ),
+        position_readers=FrozenOrderedSet(
             *(
                 reader
                 for reader in snapshot.position_readers
                 if reader.path not in rows.paths
             ),
             *rows.mentions.position_readers,
-        )),
+        ),
     )
 
 

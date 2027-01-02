@@ -164,7 +164,7 @@ OUTSIDE: Final[_Entered] = (None, FrozenList())
 def _entered(before: _Entered, node: Node) -> _Entered:
     _, ends = before
     inside = (end for end in ends if end > node.start_byte)
-    return node, FrozenList((*inside, node.end_byte))
+    return node, FrozenList(*inside, node.end_byte)
 
 
 def _amounts(
@@ -226,12 +226,15 @@ def _written(
     spec: LanguageSpec,
     owners: DeclarationIndex,
 ) -> Iterator[tuple[str, OrderedMapping[SymbolId, int]]]:
-    placed = FrozenList(
+    placed = FrozenList.of(
         (owners.owner(token), token.start_point.row)
         for token in tokens(root, spec=spec)
     )
     yield TOKENS, ((owner for owner, _ in placed) ^ tallied())
-    yield LINES, ((owner for owner, _ in FrozenOrderedSet(placed)) ^ tallied())
+    yield (
+        LINES,
+        ((owner for owner, _ in FrozenOrderedSet.of(placed)) ^ tallied()),
+    )
 
 
 def measured(
@@ -242,19 +245,19 @@ def measured(
     measures: Measures,
 ) -> OrderedMapping[SymbolId, Counts]:
     queried = (
-        (name, FrozenOrderedDict(found))
+        (name, FrozenOrderedDict.of_pairs(found))
         for name, syntax in measures.items()
         if (found := _queried(syntax, root=root, spec=spec, owners=owners))
     )
     written = _written(root, spec=spec, owners=owners)
-    columns = FrozenList(chain(written, queried))
-    symbols = FrozenOrderedSet(
+    columns = FrozenList.of(chain(written, queried))
+    symbols = FrozenOrderedSet.of(
         symbol for _, column in columns for symbol in column
     )
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (
             symbol,
-            FrozenOrderedDict(
+            FrozenOrderedDict.of_pairs(
                 (name, amount)
                 for name, column in columns
                 if (amount := column.get(symbol))

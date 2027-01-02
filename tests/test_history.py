@@ -33,13 +33,13 @@ def test_a_revert_reuses_its_source_and_preserves_prior_revisions(
         )
     with History.sqlite(path) as reopened:
         assert reopened.tip("main") == restored
-        assert reopened.revision(restored).parents == FrozenList((removed,))
-        assert reopened.revision(removed).parents == FrozenList((first,))
+        assert reopened.revision(restored).parents == FrozenList(removed)
+        assert reopened.revision(removed).parents == FrozenList(first)
         assert (
             reopened.revision(restored).source
             == reopened.revision(first).source
         )
-        assert reopened.files(first) == FrozenList((FILE,))
+        assert reopened.files(first) == FrozenList(FILE)
         assert reopened.files(removed) == FrozenList()
         assert reopened.files(restored) == reopened.files(first)
 
@@ -50,9 +50,7 @@ def test_a_branch_can_merge_with_ordered_parents_across_stores(
     with History.sqlite(tmp_path / "revision_sources.sqlite3") as source:
         initial = source.record(START, info=BASE, files=(FILE,))
         side = source.record(
-            Advance(
-                branch="side", expected=None, parents=FrozenList((initial,))
-            ),
+            Advance(branch="side", expected=None, parents=FrozenList(initial)),
             info=BASE,
             files=(),
         )
@@ -60,7 +58,7 @@ def test_a_branch_can_merge_with_ordered_parents_across_stores(
             Advance(
                 branch="main",
                 expected=initial,
-                parents=FrozenList((initial, side)),
+                parents=FrozenList(initial, side),
             ),
             info=BASE,
             files=(FILE,),
@@ -70,7 +68,7 @@ def test_a_branch_can_merge_with_ordered_parents_across_stores(
         History.git(tmp_path / "git-history").copy_to(received)
         assert received.tip("side") == side
         assert received.tip("main") == merged
-        assert received.revision(merged).parents == FrozenList((initial, side))
+        assert received.revision(merged).parents == FrozenList(initial, side)
         assert received.files(side) == FrozenList()
         assert received.files(initial) == received.files(merged)
 

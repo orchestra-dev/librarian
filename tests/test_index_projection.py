@@ -34,10 +34,10 @@ def _controls(
     packages: bytes = b"packages",
 ) -> Controls:
     return Controls(
-        files=FrozenOrderedDict((
+        files=FrozenOrderedDict(
             (PurePosixPath("pyrightconfig.json"), config),
             (PurePosixPath("environment.json"), packages),
-        )),
+        ),
         link=PurePosixPath("checkout"),
     )
 
@@ -52,7 +52,7 @@ def test_the_projected_process_sees_only_supplied_files_and_configuration(
     staging.mkdir()
     settings = _controls()
     [process] = view.processes(
-        FrozenList(("index",)), staging=staging, configuration=settings
+        FrozenList("index"), staging=staging, configuration=settings
     )
     assert (staging / "project/pkg/app.py").read_bytes() == b"visible"
     assert (staging / "project/pkg/provider.json").read_bytes() == b"partial"
@@ -75,7 +75,7 @@ def test_a_projected_command_refuses_an_existing_or_redirected_view(
 ) -> None:
     group = projections.both(tmp_path)
     first, second = group.commands.values()
-    args = FrozenList(("index",))
+    args = FrozenList("index")
     staging = tmp_path / "staging"
     staging.mkdir()
     controls = _controls()
@@ -99,7 +99,7 @@ def test_a_runtime_probe_precedes_indexing_in_the_same_view(
     tmp_path: Path,
 ) -> None:
     base = projections.fixture_runtime(tmp_path)
-    probe = FrozenList((str(base.node), "--version"))
+    probe = FrozenList(str(base.node), "--version")
     runtime = amend(base, to(NodeRuntime, probe=probe))
     assert raised(runtime.fingerprint()) != raised(base.fingerprint())
     view = _project(runtime, taken=projections.sources(runtime.root))
@@ -108,9 +108,9 @@ def test_a_runtime_probe_precedes_indexing_in_the_same_view(
     staging.mkdir()
     settings = _controls()
     check, index = view.processes(
-        FrozenList(("index",)), staging=staging, configuration=settings
+        FrozenList("index"), staging=staging, configuration=settings
     )
-    assert check.arguments[-2:] == FrozenList(probe)
+    assert check.arguments[-2:] == FrozenList.of(probe)
     assert check.arguments[:-2] == index.arguments[:-3]
     assert amend(check, to(type(check), arguments=index.arguments)) == index
 
@@ -123,7 +123,7 @@ def test_changing_the_interpreter_link_invalidates_the_runtime(
     entry.parent.mkdir(parents=True)
     entry.symlink_to(runtime.node)
     link = PurePosixPath(entry)
-    aliases = FrozenOrderedDict(((link, PurePosixPath(runtime.node)),))
+    aliases = FrozenOrderedDict((link, PurePosixPath(runtime.node)))
     linked = amend(runtime, to(NodeRuntime, aliases=aliases))
     marker = raised(linked.fingerprint())
     assert marker != raised(runtime.fingerprint())
@@ -165,7 +165,7 @@ def test_auxiliary_files_and_empty_import_roots_change_the_context(
     removed = _project(runtime, taken=taken)
     assert removed is not None
     controls = _controls()
-    args = FrozenList(("index",))
+    args = FrozenList("index")
     before, *_ = changed.commands.values()
     assert removed.digest(args, configuration=controls) != before.digest(
         args, configuration=controls
@@ -192,14 +192,12 @@ def test_the_invocation_covers_the_actual_arguments_and_generated_inputs(
     runtime = projections.fixture_runtime(tmp_path)
     view = _project(runtime, taken=projections.sources(runtime.root))
     assert view is not None
-    args = FrozenList(("index", "--target-only"))
+    args = FrozenList("index", "--target-only")
     controls = _controls()
     original = view.digest(args, configuration=controls)
     edited = _controls(config=b"edited")
     upgraded = _controls(packages=b"upgraded")
-    assert original != view.digest(
-        FrozenList(("index",)), configuration=controls
-    )
+    assert original != view.digest(FrozenList("index"), configuration=controls)
     assert original != view.digest(args, configuration=edited)
     assert original != view.digest(args, configuration=upgraded)
 
@@ -249,13 +247,11 @@ def test_the_second_command_sees_scripts_and_settings_but_no_python(
     group = projections.both(tmp_path)
     first, second = group.commands.values()
     config = Controls(
-        files=FrozenOrderedDict((
-            (PurePosixPath("tsconfig.json"), b"settings"),
-        ))
+        files=FrozenOrderedDict((PurePosixPath("tsconfig.json"), b"settings"))
     )
     staging = tmp_path / "scripts"
     staging.mkdir()
-    arguments = FrozenList(("index",))
+    arguments = FrozenList("index")
     [process] = second.processes(
         arguments, staging=staging, configuration=config
     )
@@ -387,16 +383,16 @@ def test_a_python_only_projection_keeps_all_other_inputs(
         mixed,
         to(
             BuildSources,
-            tracked=FrozenOrderedSet(
+            tracked=FrozenOrderedSet.of(
                 path for path in mixed.tracked if path != "app.ts"
             ),
-            sources=FrozenOrderedDict((("pkg/app.py", b"visible"),)),
+            sources=FrozenOrderedDict(("pkg/app.py", b"visible")),
         ),
     )
     projection = projections.prepared(runtime, taken=python)
     assert projection is not None
     [command] = projection.commands.values()
-    assert command.sources == FrozenOrderedSet(("pkg/app.py",))
+    assert command.sources == FrozenOrderedSet("pkg/app.py")
     assert (
         projection.inputs.captured.settings.get("pkg/provider.json")
         == b"partial"

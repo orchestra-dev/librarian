@@ -106,7 +106,7 @@ class ObjectArchive:
                 pass
             case _:
                 return
-        sizes = FrozenOrderedDict(
+        sizes = FrozenOrderedDict.of_pairs(
             (key, len(node.data)) for key, node in objects.items()
         )
         directory = _Directory(identity=self.identity, roots=roots, sizes=sizes)

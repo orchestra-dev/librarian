@@ -35,7 +35,7 @@ QUIET: Final = FrozenOrderedDict[str, str]()
 SILENT: Final = Notification.SKIP
 
 
-AS_A: Final = FrozenOrderedDict[str, str]((("LIBRARIAN_AGENT", "a"),))
+AS_A: Final = FrozenOrderedDict[str, str](("LIBRARIAN_AGENT", "a"))
 
 
 BLOCKED: Final = Decision(
@@ -71,7 +71,7 @@ def _run(
     *argv: str,
 ) -> int:
     return main(
-        FrozenList(("--repo", "r", *argv)),
+        FrozenList("--repo", "r", *argv),
         environment=environment,
         open_application=FakeOpener(application=application),
     )
@@ -137,13 +137,13 @@ def test_the_repository_opens_with_the_environment() -> None:
         main(["--repo", "r", "map"], environment=AS_A, open_application=opener)
         == OK
     )
-    assert opener.opened == FrozenList((call("open", Path("r"), AS_A),))
+    assert opener.opened == FrozenList(call("open", Path("r"), AS_A))
 
 
 def test_outside_a_repository_is_refused() -> None:
     with pytest.raises(SystemExit) as stopped:
         _ = main(
-            FrozenList(("--repo", "r", "map")),
+            FrozenList("--repo", "r", "map"),
             environment=QUIET,
             open_application=FakeOpener(application=None),
         )
@@ -163,18 +163,18 @@ def test_gate_gates_for_the_named_agent(
 ) -> None:
     application = FakeApplication()
     assert _run(application, AS_A, "gate", "--agent", "b") == OK
-    assert application.log.calls == FrozenList((
-        call("gate", Named(name=AgentName("b")), NOTIFY),
-    ))
+    assert application.log.calls == FrozenList(
+        call("gate", Named(name=AgentName("b")), NOTIFY)
+    )
     assert not capsys.readouterr().err
 
 
 def test_gate_takes_the_agent_from_the_environment() -> None:
     application = FakeApplication()
     assert _run(application, AS_A, "gate") == OK
-    assert application.log.calls == FrozenList((
-        call("gate", Named(name=AgentName("a")), NOTIFY),
-    ))
+    assert application.log.calls == FrozenList(
+        call("gate", Named(name=AgentName("a")), NOTIFY)
+    )
 
 
 def test_gate_names_the_claude_code_session_without_an_agent(
@@ -185,9 +185,9 @@ def test_gate_names_the_claude_code_session_without_an_agent(
         _run(application, session_environment.in_session(tmp_path), "gate")
         == OK
     )
-    assert application.log.calls == FrozenList((
-        call("gate", Session(id=SessionId("s")), NOTIFY),
-    ))
+    assert application.log.calls == FrozenList(
+        call("gate", Session(id=SessionId("s")), NOTIFY)
+    )
 
 
 def test_gate_reports_a_refusal(capsys: pytest.CaptureFixture[str]) -> None:
@@ -198,17 +198,15 @@ def test_gate_reports_a_refusal(capsys: pytest.CaptureFixture[str]) -> None:
 def test_gate_without_notify_asks_for_none() -> None:
     application = FakeApplication()
     assert _run(application, AS_A, "gate", "--no-notify") == OK
-    assert application.log.calls == FrozenList((
-        call("gate", Named(name=AgentName("a")), SILENT),
-    ))
+    assert application.log.calls == FrozenList(
+        call("gate", Named(name=AgentName("a")), SILENT)
+    )
 
 
 def test_map_writes_the_page(capsys: pytest.CaptureFixture[str]) -> None:
     application = FakeApplication(codemapped=CHANGED_MAP)
     assert _run(application, QUIET, "map") == OK
-    assert application.log.calls == FrozenList((
-        call("codemap", None, "default"),
-    ))
+    assert application.log.calls == FrozenList(call("codemap", None, "default"))
     output = capsys.readouterr().out
     first, last = sample("data/web/page-boundaries.html").splitlines()
     assert output.startswith(first)
@@ -219,7 +217,7 @@ def test_map_writes_the_page(capsys: pytest.CaptureFixture[str]) -> None:
 
 MEASURED_MAP: Final = CodeMap(
     base=None,
-    symbols=FrozenList((function_named("a/b.py::total"),)),
+    symbols=FrozenList(function_named("a/b.py::total")),
     changes=EMPTY_MAP.changes,
     impact=EMPTY_MAP.impact,
     counts=FrozenOrderedDict.of({
@@ -245,9 +243,9 @@ def test_map_graph_writes_the_weighed_graph_as_json(
 ) -> None:
     application = FakeApplication(codemapped=MEASURED_MAP)
     assert _run(application, QUIET, "map", "--graph", "file") == OK
-    assert application.log.calls == FrozenList((
-        call("codemap", None, "default", *BUILT_IN_NAMES),
-    ))
+    assert application.log.calls == FrozenList(
+        call("codemap", None, "default", *BUILT_IN_NAMES)
+    )
     output = capsys.readouterr().out
     assert output.startswith('{"level":"file","measures":["tokens","lines",')
     assert MEASURED_NODES in output
@@ -263,9 +261,9 @@ def test_map_graph_folds_to_the_named_level_with_a_profile(
     application = FakeApplication(codemapped=MEASURED_MAP)
     arguments = ("map", "--graph", "symbol", "--profile", str(profile))
     assert _run(application, QUIET, *arguments, "--inventory", "billing") == OK
-    assert application.log.calls == FrozenList((
-        call("codemap", None, "billing", *BUILT_IN_NAMES, "ints"),
-    ))
+    assert application.log.calls == FrozenList(
+        call("codemap", None, "billing", *BUILT_IN_NAMES, "ints")
+    )
     output = capsys.readouterr().out
     assert output.startswith('{"level":"symbol",')
     assert '"id":"a/b.py::total","kind":"function"' in output
@@ -306,10 +304,10 @@ def test_an_explicit_index_build_precedes_the_map_on_a_trusted_checkout() -> (
 ):
     application = FakeApplication()
     assert _run(application, QUIET, "map", "--build-index", "--summary") == OK
-    assert application.log.calls == FrozenList((
+    assert application.log.calls == FrozenList(
         call("build_index", IndexPolicy.BUILD_IF_NEEDED),
         call("codemap", None, "default"),
-    ))
+    )
 
 
 def test_map_refuses_an_explicit_build_when_the_installation_is_unverified(
@@ -329,9 +327,9 @@ def test_map_refuses_an_explicit_build_when_the_installation_is_unverified(
 def test_map_marks_changes_since_the_base() -> None:
     application = FakeApplication()
     assert _run(application, QUIET, "map", "--base", "HEAD") == OK
-    assert application.log.calls == FrozenList((
-        call("codemap", "HEAD", "default"),
-    ))
+    assert application.log.calls == FrozenList(
+        call("codemap", "HEAD", "default")
+    )
 
 
 def test_map_without_a_merge_base_is_refused(

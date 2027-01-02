@@ -84,18 +84,17 @@ UNIT: Final = Unit(
     subject=Whole(),
 )
 INTENT: Final = Stated(text="check")
-FILES: Final = FrozenOrderedDict[RepoPath, FileDigest]((
-    (repo_path("a.py"), regular("1a")),
-    (repo_path("b.py"), regular("2b")),
-))
-TREE: Final = file_tree(FrozenList(FILES))
-TRACKED: Final = FrozenOrderedDict[RepoPath, FileDigest]((
+FILES: Final = FrozenOrderedDict[RepoPath, FileDigest](
+    (repo_path("a.py"), regular("1a")), (repo_path("b.py"), regular("2b"))
+)
+TREE: Final = file_tree(FrozenList.of(FILES))
+TRACKED: Final = FrozenOrderedDict[RepoPath, FileDigest](
     (repo_path("src/app.py"), regular("a1")),
     (repo_path("src/deep/inner.py"), regular("b2")),
     (repo_path("lib/helper.py"), regular("c3")),
     (repo_path("lib/other.py"), regular("d4")),
-))
-TRACKED_TREE: Final = file_tree(FrozenList(TRACKED))
+)
+TRACKED_TREE: Final = file_tree(FrozenList.of(TRACKED))
 CHANGED: Final = regular("changed")
 
 
@@ -103,7 +102,7 @@ def _claim(reads: Selection) -> Claim:
     return Claim(
         holder=AGENT,
         writes=FrozenList(),
-        reads=FrozenList((Read(selection=reads, aspect=Aspect.BODY),)),
+        reads=FrozenList(Read(selection=reads, aspect=Aspect.BODY)),
         intent=INTENT,
     )
 
@@ -146,7 +145,7 @@ def _snapshot(
 
 def _edited(path_text: str, digest: FileDigest = CHANGED) -> Snapshot:
     return _snapshot(
-        FrozenOrderedDict(
+        FrozenOrderedDict.of_pairs(
             (file_path, digest if str(file_path) == path_text else found)
             for file_path, found in TRACKED.items()
         )
@@ -157,13 +156,13 @@ def _reads(snapshot: Snapshot) -> Claim:
     tree = snapshot.tree
     return _claim(
         Union(
-            parts=FrozenList((
+            parts=FrozenList(
                 OfLanguage(
                     of=Under(directory=tracked_directory(tree, "src")),
                     language=Language.PYTHON,
                 ),
                 Exactly(file=tracked_file(tree, "lib/helper.py")),
-            ))
+            )
         )
     )
 
@@ -193,7 +192,7 @@ def _opened(root: PurePath, event: str, args: tuple[object]) -> FrozenList[str]:
         case ("open", (str() | PurePath() as path, *_)) if PurePath(
             path
         ).is_relative_to(root):
-            return FrozenList((PurePath(path).relative_to(root).as_posix(),))
+            return FrozenList(PurePath(path).relative_to(root).as_posix())
         case _:
             return FrozenList()
 
@@ -262,7 +261,7 @@ def test_key_format_and_selected_indexer_versions_change_the_unit_key() -> None:
         PINS,
         to(
             Pins,
-            indexers=FrozenList((IndexerPin(name="indexer", version="2"),)),
+            indexers=FrozenList(IndexerPin(name="indexer", version="2")),
         ),
     )
     assert _made_by(bumped) != _made_by(PINS)
@@ -270,7 +269,7 @@ def test_key_format_and_selected_indexer_versions_change_the_unit_key() -> None:
         PINS,
         to(
             Pins,
-            indexers=FrozenList((IndexerPin(name="another", version="1"),)),
+            indexers=FrozenList(IndexerPin(name="another", version="1")),
         ),
     )
     assert _made_by(pinned) != _made_by(PINS)
@@ -299,7 +298,7 @@ def test_interpreters_of_one_python_pin_key_apart_by_their_build() -> None:
     rebuilt = amend(
         built, to(Interpreter, build="3.15.2 (main, Dec 1 2026) [GCC 15.1]")
     )
-    keys = FrozenList(
+    keys = FrozenList.of(
         _made_by(amend(PINS, to(Pins, interpreter=each)))
         for each in (
             None,
@@ -308,7 +307,7 @@ def test_interpreters_of_one_python_pin_key_apart_by_their_build() -> None:
             amend(built, to(Interpreter, machine="aarch64")),
         )
     )
-    assert len(FrozenOrderedSet(keys)) == len(keys)
+    assert len(FrozenOrderedSet.of(keys)) == len(keys)
 
 
 def _invoked(invocation: Invocation | Unstated) -> Key:
@@ -319,18 +318,18 @@ def _invoked(invocation: Invocation | Unstated) -> Key:
 
 
 def test_a_checks_arguments_change_its_unit_keys() -> None:
-    plain = Invocation(arguments=FrozenList(("-m", "")))
-    keys = FrozenList(
+    plain = Invocation(arguments=FrozenList("-m", ""))
+    keys = FrozenList.of(
         _invoked(each)
         for each in (
             UNSTATED,
             Invocation(arguments=FrozenList()),
             plain,
-            Invocation(arguments=FrozenList(("-m", "not slow"))),
-            Invocation(arguments=FrozenList(("--hypothesis-profile=full",))),
+            Invocation(arguments=FrozenList("-m", "not slow")),
+            Invocation(arguments=FrozenList("--hypothesis-profile=full")),
         )
     )
-    assert len(FrozenOrderedSet(keys)) == len(keys)
+    assert len(FrozenOrderedSet.of(keys)) == len(keys)
 
 
 def test_a_composing_checks_invocation_changes_the_composed_key() -> None:
@@ -367,7 +366,7 @@ def test_changing_a_listed_file_changes_the_key() -> None:
 
 
 def test_content_equal_files_of_different_modes_key_differently() -> None:
-    keys = FrozenList(
+    keys = FrozenList.of(
         _key(
             _edited(
                 "lib/helper.py", FileDigest(content=Digest("c3"), mode=mode)
@@ -375,7 +374,7 @@ def test_content_equal_files_of_different_modes_key_differently() -> None:
         )
         for mode in Mode
     )
-    assert len(FrozenOrderedSet(keys)) == len(Mode)
+    assert len(FrozenOrderedSet.of(keys)) == len(Mode)
 
 
 def test_making_a_tracked_file_executable_changes_the_key(
@@ -394,7 +393,7 @@ def test_changing_an_unselected_file_keeps_the_key() -> None:
 
 
 def _listed(digests: OrderedMapping[RepoPath, FileDigest]) -> Snapshot:
-    tree = file_tree(FrozenList(digests))
+    tree = file_tree(FrozenList.of(digests))
     imports = import_graph(FrozenList(), tree=tree)
     graph = Graph.of(
         imports,
@@ -413,12 +412,12 @@ def _present(snapshot: Snapshot) -> Key:
     claim = Claim(
         holder=AGENT,
         writes=FrozenList(),
-        reads=FrozenList((
+        reads=FrozenList(
             Read(
                 selection=Under(directory=snapshot.tree.root),
                 aspect=Aspect.PRESENCE,
-            ),
-        )),
+            )
+        ),
         intent=INTENT,
     )
     return fingerprint(claim, snapshot=snapshot)
@@ -427,12 +426,11 @@ def _present(snapshot: Snapshot) -> Key:
 def test_a_presence_read_keys_which_files_exist_and_not_their_content() -> None:
     before = _present(_listed(TRACKED))
     assert _present(_edited("src/app.py")) == before
-    added = FrozenOrderedDict((
-        *TRACKED.items(),
-        (repo_path("new.py"), regular("e5")),
-    ))
+    added = FrozenOrderedDict(
+        *TRACKED.items(), (repo_path("new.py"), regular("e5"))
+    )
     assert _present(_listed(added)) != before
-    removed = FrozenOrderedDict(
+    removed = FrozenOrderedDict.of_pairs(
         (path, digest)
         for path, digest in TRACKED.items()
         if path != repo_path("lib/other.py")
@@ -441,10 +439,9 @@ def test_a_presence_read_keys_which_files_exist_and_not_their_content() -> None:
 
 
 def test_a_digest_outside_the_tree_never_changes_the_key() -> None:
-    untracked = FrozenOrderedDict[RepoPath, FileDigest]((
-        *TRACKED.items(),
-        (repo_path("src/new.py"), regular("e5")),
-    ))
+    untracked = FrozenOrderedDict[RepoPath, FileDigest](
+        *TRACKED.items(), (repo_path("src/new.py"), regular("e5"))
+    )
     assert _key(_snapshot(untracked)) == _key(_snapshot())
 
 
@@ -454,17 +451,15 @@ def test_a_claim_can_read_a_file_before_it_exists() -> None:
     claim = Claim(
         holder=AGENT,
         writes=FrozenList(),
-        reads=FrozenList((read,)),
+        reads=FrozenList(read),
         intent=INTENT,
     )
     before = fingerprint(claim, snapshot=_listed(TRACKED))
     unrelated = _listed(
-        TRACKED | FrozenOrderedDict(((repo_path("a/README.md"), CHANGED),))
+        TRACKED | FrozenOrderedDict((repo_path("a/README.md"), CHANGED))
     )
-    present = _listed(TRACKED | FrozenOrderedDict(((path, CHANGED),)))
-    rewritten = _listed(
-        TRACKED | FrozenOrderedDict(((path, regular("other")),))
-    )
+    present = _listed(TRACKED | FrozenOrderedDict((path, CHANGED)))
+    rewritten = _listed(TRACKED | FrozenOrderedDict((path, regular("other"))))
     assert fingerprint(claim, snapshot=unrelated) == before
     assert fingerprint(claim, snapshot=present) != before
     assert fingerprint(claim, snapshot=present) == fingerprint(
@@ -473,9 +468,9 @@ def test_a_claim_can_read_a_file_before_it_exists() -> None:
 
 
 def test_file_order_does_not_change_the_key() -> None:
-    listed = FrozenList(FILES.items())
+    listed = FrozenList.of(FILES.items())
     backwards_items = reversed(listed)
-    files = FrozenOrderedDict[RepoPath, FileDigest](backwards_items)
+    files = FrozenOrderedDict[RepoPath, FileDigest].of_pairs(backwards_items)
     assert _fingerprint(_pure()) == _fingerprint(_pure(files))
 
 
@@ -496,4 +491,4 @@ def test_a_unit_key_hashes_one_canonical_document() -> None:
     pins = sha256(f"[{pinned},[]]".encode()).hexdigest()
     document = f'{{"check":{{"tool":"ruff","version":"1","rule":["tool","E501"],"reach":"local","invocation":null,"execution":null}},"subject":["whole"],"reads":["{read}"],"pins":"{pins}"}}'
     expected = sha256(document.encode()).hexdigest()
-    assert unit_key(UNIT, reads=FrozenList((Key(read),)), pins=PINS) == expected
+    assert unit_key(UNIT, reads=FrozenList(Key(read)), pins=PINS) == expected

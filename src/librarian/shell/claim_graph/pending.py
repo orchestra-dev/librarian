@@ -130,7 +130,7 @@ def pending_graph(
         commit=available.commit,
         parser=parser,
         fixtures=fixture_config(collection),
-        files=FrozenOrderedDict(
+        files=FrozenOrderedDict.of_pairs(
             (SyncedFilePath(path), digest)
             for path, digest in status.unchanged.items()
             if spec_for(path) is not None

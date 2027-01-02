@@ -34,7 +34,7 @@ def _retained(
 ) -> OrderedMapping[str, FrozenOrderedSet[WireObserved]]:
     trees = (
         repository.revparse_single(str(source)).peel(Tree)
-        for source in FrozenOrderedSet(sources)
+        for source in FrozenOrderedSet.of(sources)
     )
     entries = (
         pair for tree in trees for pair in found_notes(tree, abouts=keys)
@@ -53,11 +53,11 @@ def materialize(
     sources: Iterable[Oid],
     message: str = "Snapshot outcomes",
 ) -> Oid:
-    abouts = FrozenOrderedSet(about_key(key) for key in keys)
+    abouts = FrozenOrderedSet.of(about_key(key) for key in keys)
     retained = _retained(repository, keys=abouts, sources=sources)
     tree = notes_tree(
         repository,
-        blobs=FrozenOrderedDict(
+        blobs=FrozenOrderedDict.of_pairs(
             (
                 about,
                 repository.create_blob(
@@ -75,10 +75,10 @@ def rejected_reads(
     *,
     tree: Tree | None,
 ) -> OrderedSet[Key]:
-    rejected = FrozenOrderedSet(
+    rejected = FrozenOrderedSet.of(
         about for about, _ in found_notes(tree, abouts=wanted.values())
     )
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         key for key, about in wanted.items() if about in rejected
     )
 
@@ -90,13 +90,13 @@ def noted(
     sources: Iterable[Oid],
     rejections: Tree | None = None,
 ) -> OrderedMapping[Key, Noted | None]:
-    wanted = FrozenOrderedDict((key, about_key(key)) for key in keys)
+    wanted = FrozenOrderedDict.of_pairs((key, about_key(key)) for key in keys)
     rejected = rejected_reads(wanted, tree=rejections)
-    permitted = FrozenOrderedSet(
+    permitted = FrozenOrderedSet.of(
         about for key, about in wanted.items() if key not in rejected
     )
     retained = _retained(repository, keys=permitted, sources=sources)
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (key, agreed(each.observed for each in retained.get(about, ())))
         for key, about in wanted.items()
     )

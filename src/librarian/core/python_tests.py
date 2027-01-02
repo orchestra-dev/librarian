@@ -38,7 +38,7 @@ def _local(module: ParsedSource) -> Iterator[tuple[SymbolId, SymbolId]]:
     if module.path.name not in CONFTESTS:
         yield from ((top, symbol) for symbol in module.symbols if symbol != top)
     calls = references(module)
-    named = FrozenOrderedDict(
+    named = FrozenOrderedDict.of_pairs(
         (str(symbol.name), symbol)
         for symbol in calls
         if len(symbol.qualname.parts) == 1
@@ -57,10 +57,10 @@ def _imports(
     sources: OrderedMapping[RepoPath, str],
     targets: OrderedSet[RepoPath],
 ) -> Iterator[tuple[SymbolId, SymbolId]]:
-    included = FrozenOrderedDict(
+    included = FrozenOrderedDict.of_pairs(
         (str(path), _top(path)) for path in chain(modules, targets)
     )
-    sites = FrozenList(
+    sites = FrozenList.of(
         site for module in modules.values() for site in imported_paths(module)
     )
     matches = resolutions(sites, files=map(str, sources), packages=NO_PACKAGES)
@@ -100,14 +100,14 @@ def _fixtures(
     suites: OrderedSet[RepoPath],
     tree: FileTree,
 ) -> Iterator[tuple[SymbolId, SymbolId]]:
-    sites = FrozenOrderedDict(
+    sites = FrozenOrderedDict.of_pairs(
         (path, fixture_sites(module)) for path, module in modules.items()
     )
     requests = (request for site in sites.values() for request in site.requests)
     inherited = _inherited(suites, sites=sites, tree=tree)
     edges = fixture_edges(
-        FrozenList((*requests, *inherited)),
-        fixtures=FrozenList(
+        FrozenList(*requests, *inherited),
+        fixtures=FrozenList.of(
             fixture for site in sites.values() for fixture in site.fixtures
         ),
         tree=tree,
@@ -128,25 +128,25 @@ def suite_reach(
     targets: OrderedSet[RepoPath],
     excluded: OrderedSet[RepoPath],
 ) -> Iterator[SuiteReach]:
-    tree = file_tree(FrozenList(sources))
-    modules = FrozenOrderedDict(
+    tree = file_tree(FrozenList.of(sources))
+    modules = FrozenOrderedDict.of_pairs(
         (path, module)
         for path, text in sources.items()
         if (module := _parsed(path, text=text)) is not None
     )
-    suites = FrozenOrderedSet(
+    suites = FrozenOrderedSet.of(
         path for path in modules if DEFAULT_DISCOVERY.includes(classify(path))
     )
     fixtures = _fixtures(modules, suites=suites, tree=tree)
     imports = _imports(modules, sources=sources, targets=targets)
     local = (edge for module in modules.values() for edge in _local(module))
     links = chain(fixtures, imports, local) ^ related()
-    destinations = FrozenOrderedSet(map(_top, targets))
+    destinations = FrozenOrderedSet.of(map(_top, targets))
     for suite in suites:
         if suite not in excluded:
             yield SuiteReach(
                 suite=suite,
-                routes=FrozenList(
+                routes=FrozenList.of(
                     route
                     for target, route in routes(_top(suite), edges=links)
                     if target in destinations and target.path != suite

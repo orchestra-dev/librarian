@@ -122,7 +122,9 @@ def _decoded(
             meta=amend(
                 wire.meta, to(IndexMeta[SnapshotRef], commit=request.commit)
             ),
-            dependencies=FrozenList(each.indexed for each in wire.dependencies),
+            dependencies=FrozenList.of(
+                each.indexed for each in wire.dependencies
+            ),
         )
     )
 

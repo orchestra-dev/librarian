@@ -193,7 +193,7 @@ def test_reopening_keeps_only_snapshot_references_until_resolution(
     assert view.state.stamp == first.state.stamp
     with graph.updating() as writer:
         assert not writer.load_index(view.state.stamp, contents=view.load)
-    assert FrozenList(str(ref.path) for ref in published.files) == (
+    assert FrozenList.of(str(ref.path) for ref in published.files) == (
         "billing.py",
         "caller.py",
     )
@@ -245,12 +245,12 @@ def test_an_edit_skips_cached_payloads_and_keeps_them_for_later_reads(
     with graph.updating() as writer:
         assert writer.load_index(edited.state.stamp, contents=edited.load)
     added = call("decode", field_bytes(1, b"added.py"))
-    assert log.calls == FrozenList((added,))
+    assert log.calls == FrozenList(added)
     assert (
         edited.contents()
         == amend(files, to(IndexFiles, documents_db=None)).view().contents()
     )
-    assert log.calls == FrozenList((added, call("decode", skipped)))
+    assert log.calls == FrozenList(added, call("decode", skipped))
 
 
 @final
@@ -267,7 +267,7 @@ class EditingIndex:
         **_options: object,
     ) -> FrozenList[bytes]:
         _ = self.source.write_text(f"{BILLING}\nLATE = 1\n", encoding="utf-8")
-        return FrozenList((billing_index(),))
+        return FrozenList(billing_index())
 
     def index_dependency(
         self,
@@ -300,12 +300,11 @@ def test_a_build_records_the_sources_taken_before_it_ran(
     assert isinstance(meta, IndexMeta)
     expected = index_meta(
         "abc",
-        commands=FrozenList(("index",)),
+        commands=FrozenList("index"),
         data=billing_index(),
-        sources=FrozenOrderedDict((
-            ("billing.py", BILLING.encode()),
-            ("Cargo.toml", b"[workspace]"),
-        )),
+        sources=FrozenOrderedDict(
+            ("billing.py", BILLING.encode()), ("Cargo.toml", b"[workspace]")
+        ),
     )
     assert (
         amend(meta, to(IndexMeta, revision=None))
@@ -411,13 +410,13 @@ def test_scip_python_runs_in_the_synced_environment_named_by_the_project(
     package = recorded(package_files()).index
     uv = ("uv", "run", "--frozen", "--all-packages")
     environment = PythonEnvironment(
-        paths=FrozenList((PythonSearchPath(f"{root.resolve()}/src"),)),
+        paths=FrozenList(PythonSearchPath(f"{root.resolve()}/src")),
         packages=FrozenList(),
     )
     output = raised(ENVIRONMENT.render(environment))
     starter = index_builds.starter(
         tmp_path,
-        FrozenOrderedDict((
+        FrozenOrderedDict(
             (
                 index_builds.process(
                     root,
@@ -468,7 +467,7 @@ def test_scip_python_runs_in_the_synced_environment_named_by_the_project(
                 ),
                 Reply(output=package),
             ),
-        )),
+        ),
     )
     assert _built(tmp_path, root, chosen, starter) == package
 
@@ -511,17 +510,15 @@ def test_scip_typescript_reads_an_inferred_tsconfig_from_the_workdir(
     starter = index_builds.starter(
         tmp_path,
         FrozenOrderedDict((
-            (
-                index_builds.process(
-                    root,
-                    _tool(tmp_path, "scip-typescript", "0.6.2"),
-                    "index",
-                    OUTPUT,
-                    index_builds.part(0),
-                    f"{work}/tsconfig.json",
-                ),
-                Reply(output=TYPESCRIPT),
+            index_builds.process(
+                root,
+                _tool(tmp_path, "scip-typescript", "0.6.2"),
+                "index",
+                OUTPUT,
+                index_builds.part(0),
+                f"{work}/tsconfig.json",
             ),
+            Reply(output=TYPESCRIPT),
         )),
     )
     assert _built(tmp_path, root, chosen, starter) == TYPESCRIPT
@@ -529,9 +526,9 @@ def test_scip_typescript_reads_an_inferred_tsconfig_from_the_workdir(
     assert raised(TSCONFIG_FILE.parse(config)) == TsconfigFile(
         compiler_options=TsconfigOptions(
             allow_js=False,
-            type_roots=FrozenList((f"{root.resolve()}/node_modules/@types",)),
+            type_roots=FrozenList(f"{root.resolve()}/node_modules/@types"),
         ),
-        include=FrozenList((f"{root.resolve()}/**/*",)),
+        include=FrozenList(f"{root.resolve()}/**/*"),
     )
     assert not (root / "tsconfig.json").exists()
 
@@ -548,23 +545,21 @@ def _rust_probe(root: Path) -> Invocation:
         "--quiet",
         output="CAPTURE",
     )
-    settings = FrozenOrderedDict((("RUSTUP_AUTO_INSTALL", "0"),))
+    settings = FrozenOrderedDict(("RUSTUP_AUTO_INSTALL", "0"))
     return amend(query, to(Invocation, environment=IN_VENV | settings))
 
 
-@pytest.mark.parametrize(
-    ("status", "expected"), FrozenList(((1, 23), (-9, -9)))
-)
+@pytest.mark.parametrize(("status", "expected"), FrozenList((1, 23), (-9, -9)))
 def test_installation_follows_a_missing_toolchain_and_stops_on_a_signal(
     tmp_path: Path,
     status: int,
     expected: int,
 ) -> None:
     root = index_builds.project(tmp_path)
-    chosen = detected(FrozenList(("Cargo.toml",)), project="app")
+    chosen = detected(FrozenList("Cargo.toml"), project="app")
     probe = _rust_probe(root)
     [setup] = chosen.setup
-    install = FrozenList(split(setup))
+    install = FrozenList.of(split(setup))
 
     def unavailable(process: Process) -> str:
         if Invocation.capture(process) == probe:
@@ -596,19 +591,19 @@ def test_installation_follows_a_missing_toolchain_and_stops_on_a_signal(
 
 @pytest.mark.parametrize(
     "components",
-    FrozenList((
+    FrozenList(
         "",
         "rustc-host\ncargo-host\nrust-std-host\nrust-analyzer-host",
         "rustc-host\ncargo-host\nrust-std-host\nrust-src",
         "rustc-host\ncargo-host\nrust-std-other\nrust-analyzer-host\nrust-src",
-    )),
+    ),
 )
 def test_incomplete_rust_components_require_the_pinned_install(
     tmp_path: Path,
     components: str,
 ) -> None:
     root = index_builds.project(tmp_path)
-    chosen = detected(FrozenList(("Cargo.toml",)), project="app")
+    chosen = detected(FrozenList("Cargo.toml"), project="app")
     install = index_builds.process(
         root,
         "rustup",
@@ -625,10 +620,9 @@ def test_incomplete_rust_components_require_the_pinned_install(
     )
     starter = index_builds.starter(
         tmp_path,
-        FrozenOrderedDict((
-            (_rust_probe(root), Reply(stdout=components)),
-            (install, Reply()),
-        )),
+        FrozenOrderedDict(
+            (_rust_probe(root), Reply(stdout=components)), (install, Reply())
+        ),
     )
     indexer = _indexer(tmp_path, starter)
     assert indexer.prepare(root, plan=chosen) == NO_ENVIRONMENT
@@ -637,7 +631,7 @@ def test_incomplete_rust_components_require_the_pinned_install(
 
 @pytest.mark.parametrize(
     "version",
-    FrozenList(("1.100.0 (0ef1bc3 2026-11-09)", "1.100.0 (unrecognized)")),
+    FrozenList("1.100.0 (0ef1bc3 2026-11-09)", "1.100.0 (unrecognized)"),
 )
 def test_rust_analyzer_indexes_only_with_the_pinned_release(
     tmp_path: Path,
@@ -645,13 +639,13 @@ def test_rust_analyzer_indexes_only_with_the_pinned_release(
 ) -> None:
     root = index_builds.project(tmp_path)
     rust = index(doc("src/lib.rs"))
-    chosen = detected(FrozenList(("Cargo.toml",)), project="app")
+    chosen = detected(FrozenList("Cargo.toml"), project="app")
     installed = (
         "rustc-host\ncargo-host\nrust-std-host\nrust-analyzer-host\nrust-src\n"
     )
     starter = index_builds.starter(
         tmp_path,
-        FrozenOrderedDict((
+        FrozenOrderedDict(
             (_rust_probe(root), Reply(stdout=installed)),
             (
                 index_builds.process(
@@ -679,7 +673,7 @@ def test_rust_analyzer_indexes_only_with_the_pinned_release(
                 ),
                 Reply(output=rust),
             ),
-        )),
+        ),
     )
     if version == "1.100.0 (0ef1bc3 2026-11-09)":
         assert _built(tmp_path, root, chosen, starter) == rust
@@ -725,7 +719,7 @@ def test_a_build_joins_each_command_part_into_the_index(tmp_path: Path) -> None:
     root = index_builds.project(tmp_path)
     starter = index_builds.starter(
         tmp_path,
-        FrozenOrderedDict((
+        FrozenOrderedDict(
             (index_builds.process(root, "setup", "--fast"), Reply()),
             (
                 index_builds.process(
@@ -739,7 +733,7 @@ def test_a_build_joins_each_command_part_into_the_index(tmp_path: Path) -> None:
                 ),
                 Reply(output=TWO),
             ),
-        )),
+        ),
     )
     view = files.build(
         root,
@@ -770,21 +764,21 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
     root = index_builds.project(tmp_path)
     work = (tmp_path / "work").resolve()
     environment = PythonEnvironment(
-        paths=FrozenList((
+        paths=FrozenList(
             PythonSearchPath(f"{root.resolve()}/src"),
             PythonSearchPath("/elsewhere"),
-        )),
-        packages=FrozenList((
+        ),
+        packages=FrozenList(
             Package(
                 name="dep",
                 version="1.0",
-                files=FrozenList((DistributionFile("dep.py"),)),
-            ),
-        )),
+                files=FrozenList(DistributionFile("dep.py")),
+            )
+        ),
     )
     starter = index_builds.starter(
         tmp_path,
-        FrozenOrderedDict((
+        FrozenOrderedDict(
             (
                 index_builds.process(root, "environment", output="CAPTURE"),
                 Reply(stdout=raised(ENVIRONMENT.render(environment))),
@@ -795,18 +789,18 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
                 ),
                 Reply(output=b"index"),
             ),
-        )),
+        ),
     )
     chosen = IndexPlan(
         project="app",
         setup=FrozenList(),
-        commands=FrozenList(("index {workdir} --output {output}",)),
+        commands=FrozenList("index {workdir} --output {output}"),
         environment="environment",
-        python_roots=FrozenList((repo_path("custom"), repo_path("custom"))),
-        python_files=FrozenList((
+        python_roots=FrozenList(repo_path("custom"), repo_path("custom")),
+        python_files=FrozenList(
             PythonSourcePath("src/a.py"),
             PythonSourcePath(".github/tools/bootstrap.py"),
-        )),
+        ),
         tsconfig=None,
     )
     _ = files.build(
@@ -820,16 +814,15 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
     config = (work / "pyrightconfig.json").read_text()
     assert raised(CONFIG.parse(config)) == PyrightFile(
         python_version="3.12",
-        include=FrozenList((
-            "checkout/src/a.py",
-            "checkout/.github/tools/bootstrap.py",
-        )),
-        exclude=FrozenList(("**/__pycache__", "**/node_modules")),
-        extra_paths=FrozenList((
+        include=FrozenList(
+            "checkout/src/a.py", "checkout/.github/tools/bootstrap.py"
+        ),
+        exclude=FrozenList("**/__pycache__", "**/node_modules"),
+        extra_paths=FrozenList(
             PythonSearchPath("checkout/custom"),
             PythonSearchPath("checkout"),
             PythonSearchPath("checkout/src"),
-        )),
+        ),
     )
     packages = (work / "environment.json").read_text()
     assert raised(PACKAGES.parse(packages)) == environment.packages
@@ -846,12 +839,12 @@ def test_search_path_changes_rebuild_even_without_mounted_dependencies(
     )
     for directory, data in (("first", ONE), ("second", TWO)):
         environment = PythonEnvironment(
-            paths=FrozenList((PythonSearchPath(str(root / directory)),)),
+            paths=FrozenList(PythonSearchPath(str(root / directory))),
             packages=FrozenList(),
         )
         starter = index_builds.starter(
             tmp_path,
-            FrozenOrderedDict((
+            FrozenOrderedDict(
                 (
                     index_builds.process(root, "environment", output="CAPTURE"),
                     Reply(stdout=raised(ENVIRONMENT.render(environment))),
@@ -862,7 +855,7 @@ def test_search_path_changes_rebuild_even_without_mounted_dependencies(
                     ),
                     Reply(output=data),
                 ),
-            )),
+            ),
         )
         _ = files.build(
             root,
@@ -920,7 +913,7 @@ def test_a_failing_command_records_the_failed_build(
         snapshot=index_builds.no_sources,
     )
     failed = index_builds.outcome(view)
-    assert failed == FailedBuild(commit="abc", commands=FrozenList(("false",)))
+    assert failed == FailedBuild(commit="abc", commands=FrozenList("false"))
     assert view is not None
     assert view.state.failure == IndexFailure(stage=IndexStage.COMMAND)
     assert caplog.messages == [
@@ -941,9 +934,7 @@ def test_a_failing_command_records_the_failed_build(
 
 def test_a_mixed_build_reports_which_indexer_exited(tmp_path: Path) -> None:
     root = index_builds.project(tmp_path)
-    chosen = detected(
-        FrozenList(("a.py", "app.ts", "src/lib.rs")), project="app"
-    )
+    chosen = detected(FrozenList("a.py", "app.ts", "src/lib.rs"), project="app")
     inputs = amend(chosen, to(IndexPlan, setup=FrozenList()))
 
     def stop_after_python(process: Process) -> str:
@@ -1164,12 +1155,8 @@ def test_a_build_after_a_failure_clears_it(tmp_path: Path) -> None:
     starter = index_builds.starter(
         tmp_path,
         FrozenOrderedDict((
-            (
-                index_builds.process(
-                    root, "index", OUTPUT, index_builds.part(0)
-                ),
-                (Reply(output=ONE)),
-            ),
+            index_builds.process(root, "index", OUTPUT, index_builds.part(0)),
+            (Reply(output=ONE)),
         )),
     )
     view = files.build(
@@ -1192,7 +1179,7 @@ def test_an_incomplete_project_cannot_inherit_a_previous_runtime_proof(
 ) -> None:
     previously = projections.both(tmp_path)
     taken = previously.inputs.captured
-    names = FrozenList((*taken.sources, *taken.settings))
+    names = FrozenList(*taken.sources, *taken.settings)
     plan = detected(names, project="sample")
     indexer = ProcessIndexer.beside(
         tmp_path / "graph.db",
@@ -1208,7 +1195,7 @@ def test_an_incomplete_project_cannot_inherit_a_previous_runtime_proof(
         previously.root, plan=plan, taken=taken, environment=NO_ENVIRONMENT
     )
     assert current.projection is None
-    assert not FrozenList(
+    assert not FrozenList.of(
         current.projected_inputs(plan, environment=NO_ENVIRONMENT)
     )
 
@@ -1397,7 +1384,7 @@ def test_a_missing_linked_graph_is_left_alone_and_rebuilt_locally(
         assert two.release(AGENT_B) == 1
 
 
-@pytest.mark.parametrize("file_name", FrozenList((LIB, "untracked.rs")))
+@pytest.mark.parametrize("file_name", FrozenList(LIB, "untracked.rs"))
 def test_an_edit_while_the_linked_graph_opens_blocks_the_hold(
     tmp_path: Path,
     file_name: str,
@@ -1538,7 +1525,7 @@ def _partial_rust(tmp_path: Path, *, file_name: str) -> Librarian:
     )
 
 
-@pytest.mark.parametrize("file_name", FrozenList((LIB, "orphan.rs")))
+@pytest.mark.parametrize("file_name", FrozenList(LIB, "orphan.rs"))
 def test_uncovered_rust_calls_still_protect_both_claim_directions(
     tmp_path: Path,
     file_name: str,
@@ -1769,9 +1756,9 @@ def test_a_host_shares_only_matching_tracked_parses_between_worktrees(
     source = b"pub fn run() -> i32 { 1 }"
     path = "src/lib.rs"
     status = WorktreeStatus(
-        tracked=FrozenOrderedSet((path,)),
+        tracked=FrozenOrderedSet(path),
         untracked=FrozenOrderedSet(),
-        unchanged=FrozenOrderedDict(((path, blob_id(source)),)),
+        unchanged=FrozenOrderedDict((path, blob_id(source))),
     )
 
     def populate(
@@ -1782,7 +1769,7 @@ def test_a_host_shares_only_matching_tracked_parses_between_worktrees(
         parser: Digest | None = None,
     ) -> int:
         graph = GraphStore.open(tmp_path / name)
-        files = FrozenOrderedDict[str, bytes](((path, data),))
+        files = FrozenOrderedDict[str, bytes]((path, data))
         with graph.updating() as writer:
             current = (
                 amend(writer, to(GraphUpdate, parser=parser))
@@ -1805,7 +1792,7 @@ def test_a_host_shares_only_matching_tracked_parses_between_worktrees(
         assert populate("parser.db", parser=Digest("replacement")) == 1
         private = WorktreeStatus(
             tracked=FrozenOrderedSet(),
-            untracked=FrozenOrderedSet((path,)),
+            untracked=FrozenOrderedSet(path),
             unchanged=FrozenOrderedDict(),
         )
         assert populate("private.db", state=private) == 1
@@ -1844,7 +1831,7 @@ def _edit_while_waiting(
 
 
 @pytest.mark.parametrize(
-    "edits", FrozenList(((QUEUED,), (EDITED,), (EDITED, QUEUED)))
+    "edits", FrozenList((QUEUED,), (EDITED,), (EDITED, QUEUED))
 )
 def test_an_edit_while_queued_never_launches_rust_on_the_old_source(
     tmp_path: Path,
@@ -1858,7 +1845,7 @@ def test_an_edit_while_queued_never_launches_rust_on_the_old_source(
     if len(edits) > 1:
         assert prepared == IndexFailure(stage=IndexStage.INPUTS)
         assert worker.index_status() == IndexStatus()
-        assert observed.calls == FrozenList((call("prepare"), call("prepare")))
+        assert observed.calls == FrozenList(call("prepare"), call("prepare"))
         return
     assert isinstance(prepared, PreparedGraph)
     assert claim(worker, "a", Aspect.BODY, symbol("lib.rs::run")).ok
@@ -1868,7 +1855,7 @@ def test_an_edit_while_queued_never_launches_rust_on_the_old_source(
         if current == QUEUED
         else (call("prepare"), call("prepare"))
     )
-    assert observed.calls == FrozenList((*preparations, call("scip", current)))
+    assert observed.calls == FrozenList(*preparations, call("scip", current))
 
 
 def _rust_build(
@@ -1906,7 +1893,7 @@ def _decoded_paths(view: IndexView) -> OrderedSequence[str]:
     assert view.state.failure is None
     loaded = view.load()
     assert isinstance(loaded, IndexDocuments)
-    return FrozenList(
+    return FrozenList.of(
         item.relative_path for item in loaded.parsed.documents.values()
     )
 
@@ -2066,7 +2053,7 @@ def test_new_compiler_errors_cannot_inherit_a_clean_document(
     second = _rust_build(tmp_path, edit=b"fn main() { run(); }", data=data)
     assert _decoded_paths(second) == (MAIN, LIB)
     assert second.state.built is not None
-    assert FrozenList(map(str, second.state.built.syntax_errors)) == (LIB,)
+    assert FrozenList.of(map(str, second.state.built.syntax_errors)) == (LIB,)
     third = _rust_build(tmp_path, edit=b"fn main() { run(); }\n", data=data)
     assert _decoded_paths(third) == (MAIN, LIB)
 

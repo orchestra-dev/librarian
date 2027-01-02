@@ -87,51 +87,35 @@ USAGE: Final = (
 )
 
 
-SYNCED: Final[FrozenOrderedSet[int]] = FrozenOrderedSet((0,))
+SYNCED: Final[FrozenOrderedSet[int]] = FrozenOrderedSet(0)
 
 
 NO_EXTRA: Final = FrozenOrderedDict[str, str]()
 
 
-SUITE: Final = FrozenList((
-    "uv",
-    "run",
-    "--frozen",
-    "-q",
-    "pytest",
-    "-q",
-    "-p",
-    "no:cacheprovider",
-))
+SUITE: Final = FrozenList(
+    "uv", "run", "--frozen", "-q", "pytest", "-q", "-p", "no:cacheprovider"
+)
 
 
-PYTEST: Final = FrozenList((
-    *SUITE,
-    "-rfE",
-    "--durations=0",
-    "--durations-min=0",
-))
+PYTEST: Final = FrozenList(*SUITE, "-rfE", "--durations=0", "--durations-min=0")
 
 
 RESULT_PLUGIN: Final = ("-p", "replay_results", "-p", "xdist", "-n", "0")
 
 
-RECORDER: Final = FrozenList(("-p", "librarian.shell.interfaces.recorder"))
+RECORDER: Final = FrozenList("-p", "librarian.shell.interfaces.recorder")
 
 
 ALTERNATES: Final = Path("objects/info/alternates")
 
 
-SYNC: Final = FrozenList(("uv", "sync", "--frozen", "-q"))
+SYNC: Final = FrozenList("uv", "sync", "--frozen", "-q")
 
 
-DROPPED_ENV: Final = FrozenOrderedSet((
-    "VIRTUAL_ENV",
-    "PYTHONPATH",
-    DB_ENV,
-    "PYTEST_ADDOPTS",
-    "PYTEST_PLUGINS",
-))
+DROPPED_ENV: Final = FrozenOrderedSet(
+    "VIRTUAL_ENV", "PYTHONPATH", DB_ENV, "PYTEST_ADDOPTS", "PYTEST_PLUGINS"
+)
 
 
 PYTEST_CHECK: Final = Check(
@@ -268,7 +252,7 @@ async def _run_process(
 ) -> Ok[Finished | OutOfTime]:
     started = monotonic()
     program, *arguments = launch.command
-    command = FrozenList((_executable(program), *arguments))
+    command = FrozenList(_executable(program), *arguments)
     execution = Argv.of(*command) >> executed(
         cwd=launch.cwd,
         env=launch.environment,
@@ -291,7 +275,7 @@ async def _run_process(
 
 
 def replay_environment() -> OrderedMapping[str, str]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (name, value)
         for name, value in environ.items()
         if name not in DROPPED_ENV
@@ -310,7 +294,7 @@ def _in_tree(
     extra: OrderedMapping[str, str],
 ) -> Finished | OutOfTime:
     launch = Launch(
-        command=FrozenList(command),
+        command=FrozenList.of(command),
         cwd=context.scratch.tree,
         environment=FrozenOrderedDict.of(context.environment) | extra,
         log=context.scratch.logs / log,
@@ -356,7 +340,7 @@ def _file_units(
 
 
 def _units(keys: Keys, *, check: Check) -> OrderedMapping[str, Unit | None]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         pair
         for file in suite_files(keys.tree, collection=keys.session.collection)
         for pair in _file_units(file, keys=keys, check=check)
@@ -371,7 +355,7 @@ def _keys(
     found = keys.analysis.static_unit_keys(
         unit for unit in units.values() if unit is not None
     )
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (node, found.get(unit) if unit is not None else None)
         for node, unit in units.items()
     )
@@ -405,11 +389,11 @@ def _pytest(
         ),
         context=context,
         log=f"{label}.log",
-        extra=FrozenOrderedDict((
+        extra=FrozenOrderedDict(
             ("PYTHONPATH", str(context.project / "tools")),
             (RESULT_ENV, str(target)),
             ("PYTHONDONTWRITEBYTECODE", "1"),
-        )),
+        ),
     ):
         case OutOfTime():
             return result
@@ -456,11 +440,11 @@ def _replayed(
         keyed_status=keyed.process.status,
         full_status=full.process.status,
         tests=len(picked.keyed),
-        ran=FrozenOrderedSet(picked.selection.selected),
+        ran=FrozenOrderedSet.of(picked.selection.selected),
         keyed_seconds=keyed.process.seconds,
         full_seconds=full.process.seconds,
         timings=picked.timings,
-        failed=FrozenOrderedSet(
+        failed=FrozenOrderedSet.of(
             case.node
             for case in full.suite.cases
             if case.outcome in {Outcome.FAILED, Outcome.ERROR}
@@ -510,18 +494,18 @@ def _picked(context: Context, *, check: Check) -> Picked:
     units = _units(keys, check=check)
     keyed = _keys(keys, units=units)
     noted = keys.outcomes(key for key in keyed.values() if isinstance(key, str))
-    ready = FrozenOrderedDict(
+    ready = FrozenOrderedDict.of_pairs(
         (key, cases)
         for key, outcome in noted.items()
         if _passed_observation(outcome) and (cases := context.passes.get(key))
     )
-    reused = FrozenOrderedDict(
+    reused = FrozenOrderedDict.of_pairs(
         (node, cases)
         for node, key in keyed.items()
         if isinstance(key, str) and (cases := ready.get(key))
     )
-    selected = FrozenList(node for node in units if node not in reused)
-    uncertain = FrozenOrderedDict(
+    selected = FrozenList.of(node for node in units if node not in reused)
+    uncertain = FrozenOrderedDict.of_pairs(
         (node, reason)
         for node, key in keyed.items()
         if node not in reused
@@ -533,7 +517,7 @@ def _picked(context: Context, *, check: Check) -> Picked:
         keyed=keyed,
         selection=Selection(
             selected=selected,
-            reused=FrozenList(
+            reused=FrozenList.of(
                 case for cases in reused.values() for case in cases
             ),
             uncertain=uncertain,
@@ -552,7 +536,7 @@ def _passes(
     executed: Suite,
 ) -> OrderedMapping[Key, FrozenList[CaseResult]]:
     cases = passed_cases(executed)
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (key, seen)
         for node in picked.selection.selected
         if isinstance(key := picked.keyed.get(node), str)
@@ -572,7 +556,7 @@ def _remember(
         return
     passed = _passes(picked, executed=keyed.suite)
     picked.keys.observe_all(
-        FrozenOrderedDict(
+        FrozenOrderedDict.of_pairs(
             (key, Observed(outcome=Passed(), commit=Commit(commit)))
             for key in passed
         )
@@ -614,7 +598,7 @@ def _check(command: OrderedSequence[str], *, version: Version) -> Check:
             Check,
             tool=amend(PYTEST_CHECK.tool, to(Tool, version=version)),
             invocation=Invocation(
-                arguments=FrozenList((*command, *RESULT_PLUGIN))
+                arguments=FrozenList(*command, *RESULT_PLUGIN)
             ),
         ),
     )
@@ -652,11 +636,11 @@ def audit_baseline(
         ),
         context=context,
         log="audit.log",
-        extra=FrozenOrderedDict((
+        extra=FrozenOrderedDict(
             ("PYTHONPATH", str(context.project / "tools")),
             *request.environment.items(),
             ("PYTHONDONTWRITEBYTECODE", "1"),
-        )),
+        ),
     )
     match finished:
         case OutOfTime():
@@ -754,7 +738,7 @@ def _step(replay: Replay, *, context: Context, commit: str) -> Replay:
 
 
 def _then(replay: Replay, *, step: Step) -> Replay:
-    return amend(replay, to(Replay, steps=FrozenList((*replay.steps, step))))
+    return amend(replay, to(Replay, steps=FrozenList(*replay.steps, step)))
 
 
 @effect
@@ -810,7 +794,7 @@ def _replay(
     context: Context,
     commits: Iterable[str],
 ) -> Replay:
-    match FrozenList(commits):
+    match FrozenList.of(commits):
         case [commit, *rest] if replay.stopped is None:
             return _replay(
                 _timed(replay, context=context, commit=commit),
@@ -822,7 +806,7 @@ def _replay(
 
 
 def replay_librarian(scratch: Scratch) -> Librarian:
-    database = FrozenOrderedDict[str, str](((DB_ENV, str(scratch.database)),))
+    database = FrozenOrderedDict[str, str]((DB_ENV, str(scratch.database)))
     match Librarian.at(scratch.tree, environment=database):
         case None:
             raise SystemExit(USAGE)
@@ -833,7 +817,7 @@ def replay_librarian(scratch: Scratch) -> Librarian:
 def _commits(repository: Repository, *, count: int) -> Iterator[str]:
     walker = repository.walk(repository.head.target, SortMode.TOPOLOGICAL)
     walker.simplify_first_parent()
-    newest = FrozenList(str(commit.id) for commit in islice(walker, count))
+    newest = FrozenList.of(str(commit.id) for commit in islice(walker, count))
     return reversed(newest)
 
 
@@ -868,7 +852,7 @@ def _pairs(context: Context, *, runs: int) -> Iterator[RunPair]:
 
 def _measure(context: Context, *, chosen: Options) -> int:
     if chosen.runs:
-        pairs = FrozenList(_pairs(context, runs=chosen.runs))
+        pairs = FrozenList.of(_pairs(context, runs=chosen.runs))
         _ = stdout.write(cost_line(pairs))
         return int(len(pairs) != chosen.runs)
     _ = stdout.write(

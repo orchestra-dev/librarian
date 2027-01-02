@@ -42,10 +42,12 @@ lazy from librarian.core.units import Reach
 CALLER: Final = "invoice.rs"
 SAME_NAMED: Final = "elsewhere.rs"
 CALLING: Final = FrozenOrderedDict((
-    (CALLER, b"pub fn report() -> i32 {\n    total()\n}\n"),
+    CALLER,
+    b"pub fn report() -> i32 {\n    total()\n}\n",
 ))
 ADDED: Final = FrozenOrderedDict((
-    (SAME_NAMED, b"pub fn total() -> i32 {\n    1\n}\n"),
+    SAME_NAMED,
+    b"pub fn total() -> i32 {\n    1\n}\n",
 ))
 
 
@@ -90,7 +92,7 @@ def _snapshot(db: Path, sources: OrderedMapping[str, bytes]) -> Snapshot:
         )
     _ = stored(graph, sources)
     tree = file_tree(
-        FrozenList(
+        FrozenList.of(
             path
             for text in sources
             if isinstance(path := parse_path(text), RepoPath)
@@ -99,7 +101,7 @@ def _snapshot(db: Path, sources: OrderedMapping[str, bytes]) -> Snapshot:
     return without_names(
         Snapshot(
             tree=tree,
-            files=FrozenOrderedDict(
+            files=FrozenOrderedDict.of_pairs(
                 (repo_path(path), written(data.decode()))
                 for path, data in sources.items()
             ),
@@ -115,7 +117,7 @@ def _keys(
 ) -> FrozenOrderedDict[Unit, UnitKey]:
     snapshot = _snapshot(db, sources)
     return unit_keys(
-        FrozenList(
+        FrozenList.of(
             unit
             for node in snapshot.tree.nodes.values()
             if isinstance(node, File)
@@ -128,17 +130,16 @@ def _keys(
 def test_a_same_named_symbol_changes_no_key_outside_its_file(
     tmp_path: Path,
 ) -> None:
-    sources = FrozenOrderedDict((
-        *repo_sources(billing_files()).items(),
-        *CALLING.items(),
-    ))
+    sources = FrozenOrderedDict(
+        *repo_sources(billing_files()).items(), *CALLING.items()
+    )
     before = _keys(tmp_path / "before.db", sources)
     after = _keys(
         tmp_path / "after.db",
-        FrozenOrderedDict((*sources.items(), *ADDED.items())),
+        FrozenOrderedDict(*sources.items(), *ADDED.items()),
     )
     assert (
-        FrozenOrderedDict(
+        FrozenOrderedDict.of_pairs(
             (unit, key) for unit, key in after.items() if unit in before
         )
         == before
@@ -148,34 +149,30 @@ def test_a_same_named_symbol_changes_no_key_outside_its_file(
 def test_a_file_without_an_index_leaves_its_interface_unkeyable(
     tmp_path: Path,
 ) -> None:
-    sources = FrozenOrderedDict((
-        *repo_sources(billing_files()).items(),
-        *CALLING.items(),
-    ))
+    sources = FrozenOrderedDict(
+        *repo_sources(billing_files()).items(), *CALLING.items()
+    )
     snapshot = _snapshot(tmp_path / "graph.db", sources)
     file = snapshot.tree.file(repo_path(CALLER))
     assert isinstance(file, File)
     assert unit_keys(
         (Unit(check=INTERFACE, subject=InFile(file=file)),), snapshot=snapshot
     ) == FrozenOrderedDict((
-        (
-            Unit(check=INTERFACE, subject=InFile(file=file)),
-            Unindexed(path=repo_path(CALLER)),
-        ),
+        Unit(check=INTERFACE, subject=InFile(file=file)),
+        Unindexed(path=repo_path(CALLER)),
     ))
 
 
 def test_a_rust_file_in_the_index_has_an_interface_key(tmp_path: Path) -> None:
-    sources = FrozenOrderedDict((
-        *repo_sources(billing_files()).items(),
-        *CALLING.items(),
-    ))
+    sources = FrozenOrderedDict(
+        *repo_sources(billing_files()).items(), *CALLING.items()
+    )
     snapshot = _snapshot(tmp_path / "graph.db", sources)
     path = repo_path(CALLER)
     file = snapshot.tree.file(path)
     assert isinstance(file, File)
     indexed = amend(
-        snapshot, to(Snapshot, indexed_sources=FrozenOrderedSet((path,)))
+        snapshot, to(Snapshot, indexed_sources=FrozenOrderedSet(path))
     )
     unit = Unit(check=INTERFACE, subject=InFile(file=file))
     assert isinstance(unit_keys((unit,), snapshot=indexed).get(unit), str)

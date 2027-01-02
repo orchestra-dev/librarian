@@ -100,15 +100,15 @@ class Packages:
         modules = resolved(entry.parent.parent)
         program = resolved(entry)
         read = directory_entries(
-            modules, omit=FrozenOrderedSet((".bin",)), reads=reads
+            modules, omit=FrozenOrderedSet(".bin"), reads=reads
         )
         entries = raised(read > run)
-        directories = FrozenList(
+        directories = FrozenList.of(
             modules / name
             for name, kind in entries.items()
             if kind is FileKind.DIRECTORY
         )
-        files = FrozenList(
+        files = FrozenList.of(
             modules / name
             for name, kind in entries.items()
             if kind is FileKind.REGULAR
@@ -150,14 +150,14 @@ class Controls:
 
 
 def settings(search: str) -> FrozenOrderedDict[str, str]:
-    return FrozenOrderedDict((
+    return FrozenOrderedDict(
         ("HOME", "/scratch/home"),
         ("TMPDIR", "/scratch"),
         ("PATH", search),
         ("LANG", LOCALE),
         ("LC_ALL", LOCALE),
         ("TZ", "UTC"),
-    ))
+    )
 
 
 type ReadBinary = Callable[[Path, str], bytes]
@@ -207,7 +207,7 @@ class NodeRuntime:
         command = layout.prefix()
         if command is None:
             raise OSError(self.root)
-        invocation = FrozenList((*command, str(self.node), str(self.program)))
+        invocation = FrozenList(*command, str(self.node), str(self.program))
         yield (
             "runtime",
             invocation_digest(
@@ -253,7 +253,7 @@ class NodeRuntime:
         )
 
     def namespace(self, *, project: Path, controls: Path) -> Namespace:
-        mounts = FrozenOrderedDict(
+        mounts = FrozenOrderedDict.of_pairs(
             (PurePosixPath(guest), PurePosixPath(source))
             for guest, source in (
                 *((path, path) for path in self.directories),
@@ -281,10 +281,10 @@ def project_inputs(
     if scripts is None:
         return None
     python, *others = plan.commands
-    selection = FrozenOrderedDict((
-        (python, FrozenOrderedSet[str](plan.python_files)),
-        *((command, FrozenOrderedSet(scripts)) for command in others),
-    ))
+    selection = FrozenOrderedDict(
+        (python, FrozenOrderedSet[str].of(plan.python_files)),
+        *((command, FrozenOrderedSet.of(scripts)) for command in others),
+    )
     return read_project(root, taken=taken, selection=selection)
 
 
@@ -303,12 +303,12 @@ def claim_inputs(
     )
     if pins not in supported:
         return None
-    expected = detected(FrozenList(taken.tracked), project=plan.project)
+    expected = detected(FrozenList.of(taken.tracked), project=plan.project)
     if plan != amend(expected, to(IndexPlan, python_roots=plan.python_roots)):
         return None
     python, *others, _rust = plan.commands
     script_tool = next(tool for tool in INDEXERS if tool.pin == SCIP_TYPESCRIPT)
-    scripts = FrozenOrderedSet(
+    scripts = FrozenOrderedSet.of(
         path for path in taken.sources if script_tool.matches(path)
     )
     if (
@@ -320,10 +320,10 @@ def claim_inputs(
         or any(path not in taken.sources for path in plan.python_files)
     ):
         return None
-    selection = FrozenOrderedDict((
-        (python, FrozenOrderedSet[str](plan.python_files)),
+    selection = FrozenOrderedDict(
+        (python, FrozenOrderedSet[str].of(plan.python_files)),
         *((command, scripts) for command in others),
-    ))
+    )
     return read_project(root, taken=taken, selection=selection)
 
 
@@ -409,12 +409,9 @@ class CommandProjection:
         if prefix is None:
             raise OSError(staging)
         indexer = Process(
-            arguments=FrozenList((
-                *prefix,
-                str(context.node),
-                str(context.program),
-                *arguments,
-            )),
+            arguments=FrozenList(
+                *prefix, str(context.node), str(context.program), *arguments
+            ),
             cwd=context.root,
             environment=context.environment,
             inherit=Inherit.NONE,
@@ -423,19 +420,16 @@ class CommandProjection:
         if context.probe:
             yield amend(
                 indexer,
-                to(Process, arguments=FrozenList((*prefix, *context.probe))),
+                to(Process, arguments=FrozenList(*prefix, *context.probe)),
             )
         yield indexer
 
 
 def distinct(runtime: NodeRuntime) -> bool:
-    anchors = FrozenList((
-        runtime.root,
-        runtime.workdir,
-        *runtime.files,
-        *runtime.directories,
-    ))
-    roots = FrozenOrderedSet(map(PurePosixPath, anchors))
+    anchors = FrozenList(
+        runtime.root, runtime.workdir, *runtime.files, *runtime.directories
+    )
+    roots = FrozenOrderedSet.of(map(PurePosixPath, anchors))
     program = raised(FILE_LSTAT(runtime.program))
     return (
         len(roots) == len(anchors)
@@ -471,7 +465,7 @@ class ProjectedIndex:
         reads: DirectoryReads | None = None,
     ) -> ProjectedIndex | None:
         read = _reader(reads)
-        commands = FrozenOrderedDict(
+        commands = FrozenOrderedDict.of_pairs(
             (
                 command,
                 CommandProjection(

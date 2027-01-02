@@ -30,7 +30,7 @@ from tests.calls import CallLog, call
 
 
 def _expressions(tree: Module) -> OrderedSequence[expr]:
-    return FrozenList(
+    return FrozenList.of(
         statement.value
         for statement in walk(tree)
         if isinstance(statement, Expr)
@@ -69,7 +69,7 @@ os.environ
             ),
         ),
     )
-    assert FrozenList(mapped_kind) == (
+    assert FrozenList.of(mapped_kind) == (
         SymbolKind.CLASS,
         SymbolKind.CLASS,
         SymbolKind.CLASS,
@@ -119,7 +119,7 @@ def generic[lower]():
     assert via_module == exported
     assert local is not None
     assert local.name == "shadow.exported"
-    assert FrozenList(map(_kind, (via_module, local, parameter))) == (
+    assert FrozenList.of(map(_kind, (via_module, local, parameter))) == (
         SymbolKind.CLASS,
         SymbolKind.CONSTANT,
         SymbolKind.TYPE_PARAMETER,
@@ -151,10 +151,7 @@ class PhaseKind:
     phase = facts.bound("phase")
     other = facts.bound("PhaseKind")
     assert phase is not None
-    assert phase.enum_members == FrozenOrderedSet((
-        "ready",
-        "_member",
-    ))
+    assert phase.enum_members == FrozenOrderedSet("ready", "_member")
     assert other is not None
     assert other.enum_members is None
 
@@ -174,7 +171,7 @@ def test_installed_stub_takes_precedence_over_executable_source(
     first = kinds.bound("lower")
     assert first is not None
     assert first.file == stub
-    assert FrozenList(map(_kind, (first, kinds.bound("item")))) == (
+    assert FrozenList.of(map(_kind, (first, kinds.bound("item")))) == (
         SymbolKind.CLASS,
         SymbolKind.ALIAS,
     )
@@ -314,13 +311,13 @@ def test_package_imports_resolve_modules_and_keep_isolated_files(
     _ = (package / "db.py").write_text("raise RuntimeError\n")
     _ = (package / "unused.py").write_text("")
     graph = raised(package_imports(tmp_path, package="app") > runtime.run)
-    assert FrozenList(graph.modules) == (
+    assert FrozenList.of(graph.modules) == (
         "app",
         "app.db",
         "app.service",
         "app.unused",
     )
-    assert FrozenList(graph.links) == (
+    assert FrozenList.of(graph.links) == (
         ("app", "app.service"),
         ("app.service", "app.db"),
     )

@@ -34,24 +34,20 @@ def test_edges_of_kinds_filter_and_sort_by_source_target_and_kind() -> None:
         path=a,
     )
     edges = (late, typed, called, member)
-    assert of_kinds(FrozenList(edges), kinds=None) == FrozenList((
-        member,
-        called,
-        typed,
-        late,
-    ))
+    assert of_kinds(FrozenList.of(edges), kinds=None) == FrozenList(
+        member, called, typed, late
+    )
     assert of_kinds(
-        FrozenList(edges), kinds=FrozenList((EdgeKind.CALL,))
-    ) == FrozenList((called, late))
-    assert of_kinds(FrozenList(edges), kinds=FrozenList()) == FrozenList()
+        FrozenList.of(edges), kinds=FrozenList(EdgeKind.CALL)
+    ) == FrozenList(called, late)
+    assert of_kinds(FrozenList.of(edges), kinds=FrozenList()) == FrozenList()
 
 
 def test_group_keeps_first_seen_order_and_drops_repeats() -> None:
     pairs = (("b", 1), ("a", 2), ("b", 3), ("b", 1))
-    assert (FrozenList(pairs) ^ related()) == FrozenOrderedDict((
-        ("b", FrozenOrderedSet((1, 3))),
-        ("a", FrozenOrderedSet((2,))),
-    ))
+    assert (FrozenList.of(pairs) ^ related()) == FrozenOrderedDict(
+        ("b", FrozenOrderedSet(1, 3)), ("a", FrozenOrderedSet(2))
+    )
 
 
 def test_a_path_picks_the_language_of_its_suffix() -> None:
@@ -66,12 +62,12 @@ def test_a_path_picks_the_language_of_its_suffix() -> None:
 
 @pytest.mark.parametrize(
     ("spec", "source", "root"),
-    FrozenList((
+    FrozenList(
         (PYTHON, b"def f(): pass\n", "module"),
         (TYPESCRIPT, sample("data/web/assertion.ts").encode(), "program"),
         (TSX, sample("data/web/jsx.tsx").encode(), "program"),
         (RUST, b"fn f() {}\n", "source_file"),
-    )),
+    ),
 )
 def test_each_language_parses_its_own_grammar(
     spec: LanguageSpec,

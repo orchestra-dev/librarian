@@ -156,7 +156,7 @@ class Aspect(StrEnum):
         return (self, other) in CLASHES
 
 
-CLASHES: Final = FrozenOrderedSet((
+CLASHES: Final = FrozenOrderedSet(
     (Aspect.BODY, Aspect.BODY),
     (Aspect.BODY, Aspect.SIGNATURE),
     (Aspect.SIGNATURE, Aspect.BODY),
@@ -165,7 +165,7 @@ CLASHES: Final = FrozenOrderedSet((
     (Aspect.MEMBERS, Aspect.SIGNATURE),
     (Aspect.PRESENCE, Aspect.MEMBERS),
     (Aspect.MEMBERS, Aspect.PRESENCE),
-))
+)
 
 
 @final
@@ -258,16 +258,16 @@ def agent_claim(
     intent: Intent,
     tree: FileTree,
 ) -> Claim:
-    written = Union(parts=FrozenList(write.selection for write in writes))
+    written = Union(parts=FrozenList.of(write.selection for write in writes))
     uses = Uses(kinds=ALL_KINDS, of=written, within=all_symbols(tree))
-    reads = FrozenList((Read(selection=uses, aspect=Aspect.SIGNATURE),))
+    reads = FrozenList(Read(selection=uses, aspect=Aspect.SIGNATURE))
     return Claim(
-        holder=agent, writes=FrozenList(writes), reads=reads, intent=intent
+        holder=agent, writes=FrozenList.of(writes), reads=reads, intent=intent
     )
 
 
 def widened(claim: Claim, *, wider: OrderedSequence[Read]) -> Claim:
-    return amend(claim, to(Claim, reads=FrozenList((*claim.reads, *wider))))
+    return amend(claim, to(Claim, reads=FrozenList(*claim.reads, *wider)))
 
 
 def overlaps(subject: Subject, *, other: Subject) -> bool:
@@ -289,11 +289,11 @@ def _found(
 ) -> OrderedSet[Node]:
     match selection:
         case One(symbol=symbol):
-            return FrozenOrderedSet((symbol,))
+            return FrozenOrderedSet(symbol)
         case Settings(of=Exactly(file=file), under=under):
-            return FrozenOrderedSet((Setting(file=file, path=under),))
+            return FrozenOrderedSet(Setting(file=file, path=under))
         case Union(parts=parts):
-            return FrozenOrderedSet(
+            return FrozenOrderedSet.of(
                 node
                 for part in parts
                 for node in _found(part, tree=tree, graph=graph)
@@ -303,10 +303,9 @@ def _found(
 
 
 def _subjects(nodes: OrderedSet[Node]) -> FrozenOrderedSet[Subject]:
-    return FrozenOrderedSet((
-        *(symbol.id for symbol in symbols_of(nodes)),
-        *settings_of(nodes),
-    ))
+    return FrozenOrderedSet(
+        *(symbol.id for symbol in symbols_of(nodes)), *settings_of(nodes)
+    )
 
 
 def _written(write: Write, *, subject: Subject) -> Written:
@@ -324,10 +323,9 @@ def _targets(
     graph: Graph,
 ) -> FrozenOrderedSet[Subject]:
     nodes = _found(selection, tree=tree, graph=graph)
-    return FrozenOrderedSet((
-        *(module_id(file.path) for file in files_of(nodes)),
-        *_subjects(nodes),
-    ))
+    return FrozenOrderedSet(
+        *(module_id(file.path) for file in files_of(nodes)), *_subjects(nodes)
+    )
 
 
 def written(
@@ -336,7 +334,7 @@ def written(
     tree: FileTree,
     graph: Graph,
 ) -> OrderedSet[Written]:
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         _written(write, subject=subject)
         for write in claim.writes
         for subject in _targets(write.selection, tree=tree, graph=graph)
@@ -358,11 +356,11 @@ def touched(
     tree: FileTree,
     graph: Graph,
 ) -> OrderedSet[Written]:
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         write
         for read in claim.reads
         for write in _touching(
-            writes=FrozenOrderedSet(
+            writes=FrozenOrderedSet.of(
                 write
                 for write in writes
                 if _reaches(write.aspect, read=read.aspect)
@@ -381,9 +379,9 @@ def _touching(
     writes: OrderedSet[Written],
     nodes: OrderedSet[Node],
 ) -> OrderedSet[Written]:
-    files = FrozenOrderedSet(file.path for file in files_of(nodes))
+    files = FrozenOrderedSet.of(file.path for file in files_of(nodes))
     subjects = _subjects(nodes)
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         write
         for write in writes
         if _path_of(write.subject) in files
@@ -397,7 +395,7 @@ def read_subjects(
     tree: FileTree,
     graph: Graph,
 ) -> OrderedSet[Subject]:
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         subject
         for read in claim.reads
         for subject in _subjects(_found(read.selection, tree=tree, graph=graph))
@@ -409,7 +407,7 @@ def _under_reads(
     *,
     reads: OrderedSet[Subject],
 ) -> OrderedSet[Subject]:
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         write.subject
         for write in writes
         if write.aspect is Aspect.SIGNATURE
@@ -431,8 +429,8 @@ def claim_subjects(
     graph: Graph,
 ) -> ClaimSubjects:
     return ClaimSubjects(
-        writes=FrozenOrderedSet(written(claim, tree=tree, graph=graph)),
-        reads=FrozenOrderedSet(read_subjects(claim, tree=tree, graph=graph)),
+        writes=FrozenOrderedSet.of(written(claim, tree=tree, graph=graph)),
+        reads=FrozenOrderedSet.of(read_subjects(claim, tree=tree, graph=graph)),
     )
 
 
@@ -463,7 +461,7 @@ def _against(
         WriteUnderRead(hold=hold, subject=subject, writer=hold.claim.holder)
         for subject in _under_reads(theirs.writes, reads=mine.reads)
     )
-    return FrozenList((*both, *under_their_reads, *under_my_reads))
+    return FrozenList(*both, *under_their_reads, *under_my_reads)
 
 
 def conflicts(
@@ -472,7 +470,7 @@ def conflicts(
     subjects: ClaimSubjects,
     holds: OrderedMapping[Hold, ClaimSubjects],
 ) -> OrderedSequence[Conflict]:
-    return FrozenList(
+    return FrozenList.of(
         conflict
         for hold, theirs in holds.items()
         if hold.claim.holder != claim.holder
@@ -535,18 +533,17 @@ def _setting_order(document: _SettingDocument) -> tuple[str, str]:
 def _rule(rule: Rule) -> FrozenList[str]:
     match rule:
         case RuleFile(file=file):
-            return FrozenList(("file", str(file.path)))
+            return FrozenList("file", str(file.path))
         case RuleCode(symbol=symbol):
-            return FrozenList(("code", str(symbol.id)))
+            return FrozenList("code", str(symbol.id))
         case RuleTool(id=rule_id, arguments=arguments) if arguments:
-            return FrozenList(("configured", rule_id, _json(arguments)))
+            return FrozenList("configured", rule_id, _json(arguments))
         case RuleTool(id=rule_id):
-            return FrozenList(("tool", rule_id))
+            return FrozenList("tool", rule_id)
         case RuleGroup(rules=rules):
-            return FrozenList((
-                "group",
-                *(entry for each in rules for entry in _rule(each)),
-            ))
+            return FrozenList(
+                "group", *(entry for each in rules for entry in _rule(each))
+            )
         case _:
             assert_never(rule)
 
@@ -554,7 +551,7 @@ def _rule(rule: Rule) -> FrozenList[str]:
 def _reach(reach: Reach) -> str | _UnitCheckDocument:
     match reach:
         case Local(inputs=Included(paths=paths)):
-            return _json(("included", FrozenList(map(str, paths))))
+            return _json(("included", FrozenList.of(map(str, paths))))
         case Local(inputs=Projection(digest=digest)):
             return _json(("projection", digest))
         case Local():
@@ -588,10 +585,12 @@ def _execution(
         case RunnerProfile(recipe=recipe, inputs=inputs):
             return _RunnerDocument(
                 recipe=str(recipe),
-                inputs=FrozenList(
+                inputs=FrozenList.of(
                     (
                         name,
-                        FrozenList(sorted(str(file) for file in input_.files))
+                        FrozenList.of(
+                            sorted(str(file) for file in input_.files)
+                        )
                         if isinstance(input_, VersionedInput)
                         else None,
                     )
@@ -616,17 +615,17 @@ def _unit_check(check: Check) -> _UnitCheckDocument:
 def _unit_subject(subject: units.Subject) -> FrozenList[str]:
     match subject:
         case Whole():
-            return FrozenList(("whole",))
+            return FrozenList("whole")
         case InPart(part=part):
-            return FrozenList(("part", str(part.path)))
+            return FrozenList("part", str(part.path))
         case InFile(file=file):
-            return FrozenList(("file", str(file.path)))
+            return FrozenList("file", str(file.path))
         case TestCase(test=test):
-            return FrozenList(("test", str(test.id)))
+            return FrozenList("test", str(test.id))
         case NamedTest(file=file, name=name):
-            return FrozenList(("named", str(file.path), name))
+            return FrozenList("named", str(file.path), name)
         case Mutant(symbol=symbol, mutation=mutation):
-            return FrozenList(("mutant", str(symbol.id), *_mutation(mutation)))
+            return FrozenList("mutant", str(symbol.id), *_mutation(mutation))
         case _:
             assert_never(subject)
 
@@ -634,19 +633,17 @@ def _unit_subject(subject: units.Subject) -> FrozenList[str]:
 def _mutation(mutation: Mutation | EveryMutation) -> FrozenList[str]:
     match mutation:
         case EveryMutation():
-            return FrozenList((EVERY_MUTATION,))
+            return FrozenList(EVERY_MUTATION)
         case Mutation(change=change, occurrence=occurrence):
-            return FrozenList((
-                change.replaced,
-                change.replacement,
-                str(occurrence),
-            ))
+            return FrozenList(
+                change.replaced, change.replacement, str(occurrence)
+            )
         case _:
             assert_never(mutation)
 
 
 def _members(symbol: Symbol, *, graph: Graph) -> FrozenList[str]:
-    return FrozenList(
+    return FrozenList.of(
         sorted(
             str(member.id)
             for member in graph.defines.get(symbol.id.path, ())
@@ -662,13 +659,13 @@ def _bodied(symbol: Symbol) -> FrozenList[Digest]:
             | Class(signature=signature, body=body)
             | Constant(signature=signature, body=body)
         ):
-            return FrozenList((signature, body))
+            return FrozenList(signature, body)
         case Contract(signature=signature) | Alias(signature=signature):
-            return FrozenList((signature,))
+            return FrozenList(signature)
         case TopLevel(body=body):
-            return FrozenList((body,))
+            return FrozenList(body)
         case File(content=content):
-            return FrozenList((content,))
+            return FrozenList(content)
         case _:
             assert_never(symbol)
 
@@ -677,13 +674,13 @@ def _hashed(symbol: Symbol, *, aspect: Aspect, graph: Graph) -> FrozenList[str]:
     name = str(symbol.id)
     match aspect:
         case Aspect.SIGNATURE:
-            return FrozenList((name, signature_of(symbol)))
+            return FrozenList(name, signature_of(symbol))
         case Aspect.BODY:
-            return FrozenList((name, aspect, *_bodied(symbol)))
+            return FrozenList(name, aspect, *_bodied(symbol))
         case Aspect.MEMBERS:
-            return FrozenList((name, aspect, *_members(symbol, graph=graph)))
+            return FrozenList(name, aspect, *_members(symbol, graph=graph))
         case Aspect.PRESENCE:
-            return FrozenList((name, aspect))
+            return FrozenList(name, aspect)
         case _:
             assert_never(aspect)
 
@@ -716,18 +713,20 @@ def _flat(read: Read, *, snapshot: ReadScope) -> _FlatRead:
     presence = read.aspect is Aspect.PRESENCE
     files, settings = files_of(nodes), settings_of(nodes)
     return _FlatRead(
-        symbols=FrozenOrderedDict(
+        symbols=FrozenOrderedDict.of_pairs(
             (symbol, _hashed(symbol, aspect=read.aspect, graph=graph))
             for symbol in symbols_of(nodes)
         ),
-        files=FrozenOrderedDict(
+        files=FrozenOrderedDict.of_pairs(
             (file.path, digest)
             for file in (() if presence else files)
             if (digest := snapshot.files.get(file.path)) is not None
         ),
-        present_files=FrozenOrderedSet(file.path for file in files if presence),
-        present_settings=FrozenOrderedSet(settings if presence else ()),
-        settings=FrozenOrderedDict(
+        present_files=FrozenOrderedSet.of(
+            file.path for file in files if presence
+        ),
+        present_settings=FrozenOrderedSet.of(settings if presence else ()),
+        settings=FrozenOrderedDict.of_pairs(
             (setting, digest)
             for setting in (() if presence else settings)
             if (digest := graph.configs.digest_of(setting)) is not None
@@ -749,20 +748,20 @@ def _setting_document(
 
 def _flat_digest(read: Read, *, snapshot: ReadScope) -> Key:
     found = _flat(read, snapshot=snapshot)
-    present = FrozenOrderedSet(
+    present = FrozenOrderedSet.of(
         str(node) for node in (*found.present_files, *found.present_settings)
     )
-    settings = FrozenOrderedSet(
+    settings = FrozenOrderedSet.of(
         _setting_document(setting, digest=digest)
         for setting, digest in found.settings.items()
     )
-    unique_values = FrozenOrderedSet(found.symbols.values())
-    symbols = FrozenList(sorted(unique_values))
-    files = FrozenList(
+    unique_values = FrozenOrderedSet.of(found.symbols.values())
+    symbols = FrozenList.of(sorted(unique_values))
+    files = FrozenList.of(
         sorted((str(path), digest) for path, digest in found.files.items())
     )
-    new_present = FrozenList(sorted(present))
-    new_settings = FrozenList(sorted(settings, key=_setting_order))
+    new_present = FrozenList.of(sorted(present))
+    new_settings = FrozenList.of(sorted(settings, key=_setting_order))
     return _digest(
         _ReadDocument(
             symbols=symbols,
@@ -813,7 +812,7 @@ def _line_range(symbol: Symbol) -> FrozenList[int]:
         case File() | TopLevel():
             return FrozenList()
         case _:
-            return FrozenList((symbol.span.start.line, symbol.span.end.line))
+            return FrozenList(symbol.span.start.line, symbol.span.end.line)
 
 
 class _Position(StrEnum):
@@ -831,9 +830,9 @@ def _own(
 ) -> str:
     graph = snapshot.graph
     locks = locked_settings(
-        FrozenOrderedSet((symbol,)), tree=snapshot.tree, graph=graph
+        FrozenOrderedSet(symbol), tree=snapshot.tree, graph=graph
     )
-    documents = FrozenList(
+    documents = FrozenList.of(
         _lock_document(setting, aspect=aspect, graph=graph)
         for setting in settings_of(locks)
     )
@@ -841,7 +840,7 @@ def _own(
         (
             _hashed(symbol, aspect=aspect, graph=graph),
             sorted(map(str, targets)),
-            FrozenList(
+            FrozenList.of(
                 asdict(document)
                 for document in sorted(documents, key=_setting_order)
             ),
@@ -857,18 +856,18 @@ def _walked(
     snapshot: ReadScope,
 ) -> OrderedMapping[Read, _Walked]:
     tree, graph = snapshot.tree, snapshot.graph
-    rooted_reads = FrozenOrderedDict(
+    rooted_reads = FrozenOrderedDict.of_pairs(
         (read, found)
         for read in reads
         if (found := rooted(read.selection)) is not None
     )
-    linking = FrozenOrderedDict(
+    linking = FrozenOrderedDict.of_pairs(
         (relation, digest_links(relation, tree=tree, graph=graph))
-        for relation in FrozenOrderedSet(
+        for relation in FrozenOrderedSet.of(
             found.relation for found in rooted_reads.values()
         )
     )
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (
             read,
             _Walked(
@@ -893,7 +892,9 @@ def _reading_positions(
     aspect: Aspect,
     readers: OrderedSet[SymbolId],
 ) -> Iterator[SymbolId]:
-    reading = FrozenOrderedSet(reader for reader in readers if reader in edges)
+    reading = FrozenOrderedSet.of(
+        reader for reader in readers if reader in edges
+    )
     if aspect is not Aspect.BODY or not reading:
         return
     callers = callers_of(edges)
@@ -929,14 +930,18 @@ def _traverse(
     over: _Over,
     snapshot: ReadScope,
 ) -> _Traversal:
-    starts = FrozenOrderedSet(start for each in walks for start in each.starts)
+    starts = FrozenOrderedSet.of(
+        start for each in walks for start in each.starts
+    )
     first = next(iter(walks))
     input_reachable = reachable(starts, links=first.links)
-    edges = FrozenOrderedDict(input_reachable)
+    edges = FrozenOrderedDict.of_pairs(input_reachable)
     lined = _reading_positions(
         edges, aspect=over.aspect, readers=snapshot.position_readers
     )
-    return _Traversal(starts=starts, edges=edges, lined=FrozenOrderedSet(lined))
+    return _Traversal(
+        starts=starts, edges=edges, lined=FrozenOrderedSet.of(lined)
+    )
 
 
 type ReadVersions = FrozenOrderedDict[_Over, Versions[SymbolId]]
@@ -955,7 +960,7 @@ def _merkle(
     return versions(
         found.edges,
         previous=previous,
-        owns=FrozenOrderedDict(
+        owns=FrozenOrderedDict.of_pairs(
             (
                 node,
                 _own(
@@ -980,8 +985,8 @@ def _merkles(
     snapshot: ReadScope,
     previous: ReadVersions,
 ) -> ReadVersions:
-    by_over = FrozenList((each.over, each) for each in walked) ^ related()
-    return FrozenOrderedDict(
+    by_over = FrozenList.of((each.over, each) for each in walked) ^ related()
+    return FrozenOrderedDict.of_pairs(
         (
             over,
             _merkle(
@@ -998,13 +1003,13 @@ def _closure_digest(
     merkles: ReadVersions,
 ) -> Key:
     version = merkles.get(walked.over)
-    found = FrozenOrderedSet(
+    found = FrozenOrderedSet.of(
         (str(each), digest)
         for each in walked.starts
         if version is not None
         and (digest := version.digests.get(each)) is not None
     )
-    items = FrozenList(sorted(found))
+    items = FrozenList.of(sorted(found))
     return _sha(items)
 
 
@@ -1027,7 +1032,7 @@ type ReadFacts = FrozenOrderedDict[ReadFact | PositionFact, Key]
 def _flat_facts(read: Read, *, snapshot: Snapshot) -> ReadFacts:
     found = _flat(read, snapshot=snapshot)
     aspect = read.aspect
-    return FrozenOrderedDict((
+    return FrozenOrderedDict(
         *(
             (ReadFact(target=symbol.id, aspect=aspect), _sha(document))
             for symbol, document in found.symbols.items()
@@ -1044,7 +1049,7 @@ def _flat_facts(read: Read, *, snapshot: Snapshot) -> ReadFacts:
             (ReadFact(target=setting, aspect=aspect), _sha(digest))
             for setting, digest in found.settings.items()
         ),
-    ))
+    )
 
 
 type _Fact = tuple[ReadFact | PositionFact, Key]
@@ -1063,7 +1068,7 @@ def _symbol_facts(
         _sha(_hashed(symbol, aspect=aspect, graph=graph)),
     )
     settings = locked_settings(
-        FrozenOrderedSet[Node]((symbol,)), tree=snapshot.tree, graph=graph
+        FrozenOrderedSet[Node](symbol), tree=snapshot.tree, graph=graph
     )
     yield from (
         (
@@ -1087,7 +1092,7 @@ class ReadTrace:
 
     @property
     def references(self) -> _Adjacency:
-        return FrozenOrderedDict(self.links)
+        return FrozenOrderedDict.of_pairs(self.links)
 
 
 def _closure_facts(
@@ -1097,10 +1102,10 @@ def _closure_facts(
     snapshot: Snapshot,
 ) -> Iterator[tuple[_Walked, ReadTrace]]:
     found = _traverse(walks, over=over, snapshot=snapshot)
-    facts = FrozenOrderedDict(
+    facts = FrozenOrderedDict.of_pairs(
         (
             node,
-            FrozenList(
+            FrozenList.of(
                 _symbol_facts(
                     symbol,
                     aspect=over.aspect,
@@ -1112,7 +1117,7 @@ def _closure_facts(
         for node in found.edges
         if (symbol := snapshot.graph.by_id.get(node)) is not None
     )
-    outgoing = FrozenOrderedDict(
+    outgoing = FrozenOrderedDict.of_pairs(
         (source, (source, targets))
         for source, targets in sorted(found.edges.items())
         if targets
@@ -1121,11 +1126,11 @@ def _closure_facts(
         yield (
             next(iter(walks)),
             ReadTrace(
-                facts=FrozenOrderedDict(
+                facts=FrozenOrderedDict.of_pairs(
                     pair for rows in facts.values() for pair in rows
                 ),
                 starts=found.starts,
-                links=FrozenList(outgoing.values()),
+                links=FrozenList.of(outgoing.values()),
             ),
         )
         return
@@ -1140,11 +1145,11 @@ def _closure_facts(
         yield (
             walk,
             ReadTrace(
-                facts=FrozenOrderedDict(
+                facts=FrozenOrderedDict.of_pairs(
                     pair for node in nodes for pair in facts.get(node, ())
                 ),
-                starts=FrozenOrderedSet(walk.starts),
-                links=FrozenList(
+                starts=FrozenOrderedSet.of(walk.starts),
+                links=FrozenList.of(
                     link
                     for node in nodes
                     if (link := outgoing.get(node)) is not None
@@ -1158,7 +1163,7 @@ def read_facts(
     *,
     snapshot: Snapshot,
 ) -> OrderedMapping[Read, ReadFacts]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (read, trace.facts)
         for read, trace in read_traces(reads, snapshot=snapshot).items()
     )
@@ -1169,15 +1174,15 @@ def read_traces(
     *,
     snapshot: Snapshot,
 ) -> OrderedMapping[Read, ReadTrace]:
-    unique = FrozenOrderedSet(reads)
+    unique = FrozenOrderedSet.of(reads)
     walked = _walked(unique, snapshot=snapshot)
     by_over = ((each.over, each) for each in walked.values()) ^ related()
-    evidence = FrozenOrderedDict(
+    evidence = FrozenOrderedDict.of_pairs(
         pair
         for over, walks in by_over.items()
         for pair in _closure_facts(walks, over=over, snapshot=snapshot)
     )
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (
             read,
             found
@@ -1206,7 +1211,9 @@ def unit_keyer(pins: Pins) -> UnitKeyer:
         return _json(
             _sha((
                 asdict(scoped),
-                FrozenList(asdict(setting) for setting in analyzers.settings),
+                FrozenList.of(
+                    asdict(setting) for setting in analyzers.settings
+                ),
             ))
         )
 
@@ -1222,7 +1229,7 @@ def unit_keyer(pins: Pins) -> UnitKeyer:
         analyzers: AnalyzerInputs,
     ) -> Key:
         subject = _json(_unit_subject(unit.subject))
-        ordered = sorted(FrozenOrderedSet(reads))
+        ordered = sorted(FrozenOrderedSet.of(reads))
         digests = _json(ordered)
         inputs = analyzer_document(analyzers)
         document = (
@@ -1255,10 +1262,10 @@ def versioned_reads(
     snapshot: ReadScope,
     previous: ReadVersions,
 ) -> VersionedReads:
-    unique = FrozenOrderedSet(reads)
+    unique = FrozenOrderedSet.of(reads)
     walked = _walked(unique, snapshot=snapshot)
     merkles = _merkles(walked.values(), snapshot=snapshot, previous=previous)
-    digests = FrozenOrderedDict(
+    digests = FrozenOrderedDict.of_pairs(
         (
             read,
             _closure_digest(found, merkles=merkles)
@@ -1285,16 +1292,16 @@ def digested[R](
     *,
     digests: OrderedMapping[R, Key],
 ) -> OrderedSequence[Key]:
-    return FrozenList(
+    return FrozenList.of(
         digest for read in reads if (digest := digests.get(read)) is not None
     )
 
 
 def fingerprint(claim: Claim, *, snapshot: ReadScope) -> Key:
-    unique_values = FrozenOrderedSet(
+    unique_values = FrozenOrderedSet.of(
         read_digests(claim.reads, snapshot=snapshot).values()
     )
-    reads = FrozenList(sorted(unique_values))
+    reads = FrozenList.of(sorted(unique_values))
     return _digest(
         _Document(
             holder=_AgentDocument(agent=claim.holder.name),

@@ -89,14 +89,14 @@ def test_spawn():
 def test_plain():
     assert 1 == 1
 """
-TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict((
+TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict(
     ("pkg/__init__.py", ""),
     (LOAD, LOAD_TEXT),
     (WORKER, "def work():\n    return 1\n"),
     (TESTS, TESTS_TEXT),
     (RATES, '{"vat": 1.25}'),
     (OTHER, "{}"),
-))
+)
 TESTED: Final = (
     "test_rates",
     "test_listing",
@@ -105,12 +105,10 @@ TESTED: Final = (
     "test_plain",
 )
 DECLARED: Final = Declarations(
-    data=FrozenOrderedSet((repo_path("tests/fixtures"),)),
+    data=FrozenOrderedSet(repo_path("tests/fixtures")),
     reads=FrozenOrderedDict((
-        (
-            symbol(f"{LOAD}::spawn"),
-            FrozenOrderedSet((repo_path(WORKER),)),
-        ),
+        symbol(f"{LOAD}::spawn"),
+        FrozenOrderedSet(repo_path(WORKER)),
     )),
     always=FrozenOrderedSet(),
 )
@@ -137,15 +135,15 @@ def _snapshot(
     *edits: tuple[str, str],
     declarations: Declarations = DECLARED,
 ) -> Snapshot:
-    texts = FrozenOrderedDict((*TEXTS.items(), *edits))
-    items = FrozenList(map(repo_path, texts))
+    texts = FrozenOrderedDict(*TEXTS.items(), *edits)
+    items = FrozenList.of(map(repo_path, texts))
     tree = file_tree(items)
-    code = FrozenOrderedDict(
+    code = FrozenOrderedDict.of_pairs(
         (path, text.encode())
         for path, text in texts.items()
         if path.endswith(".py")
     )
-    found = FrozenList(
+    found = FrozenList.of(
         each
         for path, text in code.items()
         for each in extract(repo_path(path), source=text).values()
@@ -156,13 +154,13 @@ def _snapshot(
         graph=Graph.of(
             imports,
             symbols=found,
-            edges=FrozenList(EDGES),
+            edges=FrozenList.of(EDGES),
         ),
-        files=FrozenOrderedDict(
+        files=FrozenOrderedDict.of_pairs(
             (repo_path(path), written(text)) for path, text in texts.items()
         ),
         pins=PINS,
-        literals=FrozenOrderedDict(
+        literals=FrozenOrderedDict.of_pairs(
             each
             for path, text in code.items()
             for each in name_facts(
@@ -189,10 +187,12 @@ def _test(snapshot: Snapshot, name: str) -> Unit:
 
 
 def _keys(snapshot: Snapshot) -> OrderedMapping[str, UnitKey]:
-    wanted = FrozenOrderedDict((name, _test(snapshot, name)) for name in TESTED)
-    items_values = FrozenList(wanted.values())
+    wanted = FrozenOrderedDict.of_pairs(
+        (name, _test(snapshot, name)) for name in TESTED
+    )
+    items_values = FrozenList.of(wanted.values())
     found = unit_keys(items_values, snapshot=snapshot)
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (name, entry(found, unit)) for name, unit in wanted.items()
     )
 
@@ -203,7 +203,7 @@ def _rekeyed(
 ) -> OrderedSequence[str]:
     before = _keys(_snapshot(declarations=declarations))
     after = _keys(_snapshot(*edits, declarations=declarations))
-    return FrozenList(
+    return FrozenList.of(
         name for name in TESTED if entry(before, name) != entry(after, name)
     )
 
@@ -212,10 +212,10 @@ def test_literals_belong_to_their_innermost_symbol() -> None:
     source = b'A = "a/b.json"\n\n\ndef f():\n    return f"{A}.x", "c d", "e"\n'
     assert name_facts(
         source_of("m.py", source=source)
-    ).literals == FrozenOrderedDict((
-        (symbol("m.py::A"), FrozenOrderedSet(("a/b.json",))),
-        (symbol("m.py::f"), FrozenOrderedSet(("e",))),
-    ))
+    ).literals == FrozenOrderedDict(
+        (symbol("m.py::A"), FrozenOrderedSet("a/b.json")),
+        (symbol("m.py::f"), FrozenOrderedSet("e")),
+    )
 
 
 def test_a_data_file_edit_rekeys_the_tests_that_name_it() -> None:
@@ -231,7 +231,7 @@ def test_data_support_can_be_followed_in_both_directions_after_removal() -> (
         present,
         to(
             Snapshot,
-            files=FrozenOrderedDict(
+            files=FrozenOrderedDict.of_pairs(
                 (file, digest)
                 for file, digest in present.files.items()
                 if file != path
@@ -248,11 +248,11 @@ def test_data_support_can_be_followed_in_both_directions_after_removal() -> (
         == AspectLink(kind=DependencyKind.READ, aspect=Aspect.BODY)
         for edge in before.inputs(unit)
     )
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         edge.consumer
         for edge in before.consumers(path)
         if isinstance(edge.consumer, Unit)
-    ) == FrozenOrderedSet((unit,))
+    ) == FrozenOrderedSet(unit)
     assert any(
         edge.consumer == unit
         and edge.relationship == LookupLink(presence=Presence.ABSENT)
@@ -310,13 +310,13 @@ def test_an_added_data_path_rekeys_the_tests_whose_reads_probed_it() -> None:
     quoting = (TESTS, TESTS_TEXT.replace("1 == 1", f'"{added}"'))
     snapshot = _snapshot(quoting)
     before, after = _keys(snapshot), _keys(_snapshot(quoting, (added, "{}")))
-    rekeyed = FrozenList(
+    rekeyed = FrozenList.of(
         name for name in TESTED if entry(before, name) != entry(after, name)
     )
     assert rekeyed == ("test_listing", "test_plain")
     unit = _test(snapshot, "test_plain")
     analysis = ReadAnalysis(snapshot)
-    plan = analysis.plan(FrozenOrderedSet((unit,)))
+    plan = analysis.plan(FrozenOrderedSet(unit))
     reads = entry(plan.found, unit)
     assert isinstance(reads, FrozenList)
     assert any(
@@ -331,10 +331,10 @@ def test_a_test_probes_an_unseen_name_from_a_parent_directory() -> None:
     snapshot = _snapshot(quoting)
     unit = _test(snapshot, "test_plain")
     analysis = ReadAnalysis(snapshot)
-    plan = analysis.plan(FrozenOrderedSet((unit,)))
+    plan = analysis.plan(FrozenOrderedSet(unit))
     reads = entry(plan.found, unit)
     assert isinstance(reads, FrozenList)
-    assert repo_path(added) in FrozenOrderedSet(
+    assert repo_path(added) in FrozenOrderedSet.of(
         path for read in reads if isinstance(read, Probe) for path in read.paths
     )
     unrelated = _snapshot(quoting, ("tests/fixtures/sub/unseen.csv", ""))
@@ -377,7 +377,7 @@ def test_a_declared_read_makes_its_readers_tests_mutant_candidates() -> None:
 def test_a_test_declared_to_always_run_has_no_key() -> None:
     plain = symbol(f"{TESTS}::test_plain")
     declarations = amend(
-        DECLARED, to(Declarations, always=FrozenOrderedSet((plain,)))
+        DECLARED, to(Declarations, always=FrozenOrderedSet(plain))
     )
     snapshot = _snapshot(declarations=declarations)
     assert entry(_keys(snapshot), "test_plain") == AlwaysRuns(test=plain)
@@ -388,7 +388,7 @@ def test_a_test_declared_to_always_run_has_no_key() -> None:
 def test_a_mutant_whose_candidate_always_runs_has_no_key() -> None:
     spawn = symbol(f"{TESTS}::test_spawn")
     declarations = amend(
-        DECLARED, to(Declarations, always=FrozenOrderedSet((spawn,)))
+        DECLARED, to(Declarations, always=FrozenOrderedSet(spawn))
     )
     snapshot = _snapshot(declarations=declarations)
     work = entry(snapshot.graph.by_id, symbol(f"{WORKER}::work"))
@@ -401,9 +401,7 @@ def test_a_mutant_whose_candidate_always_runs_has_no_key() -> None:
 
 def test_a_declaration_naming_nothing_in_the_checkout_is_misdeclared() -> None:
     gone = symbol(f"{LOAD}::gone")
-    declared = amend(
-        DECLARED, to(Declarations, always=FrozenOrderedSet((gone,)))
-    )
+    declared = amend(DECLARED, to(Declarations, always=FrozenOrderedSet(gone)))
     assert misdeclared(_snapshot(declarations=declared)) == Misdeclared(
         entry=str(gone), reason="not in the checkout"
     )
@@ -426,7 +424,7 @@ def test_the_project_declares_its_data_reads_and_tests_in_its_config() -> None:
         DECLARED,
         to(
             Declarations,
-            always=FrozenOrderedSet((symbol(f"{TESTS}::test_plain"),)),
+            always=FrozenOrderedSet(symbol(f"{TESTS}::test_plain")),
         ),
     )
     assert _declarations("[project]\nname = 'x'\n") == NO_DECLARATIONS

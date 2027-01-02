@@ -13,8 +13,8 @@ def view(tmp_path: Path) -> ReadView:
     _ = program.write_bytes(b"program")
     program.chmod(0o755)
     return ReadView(
-        roots=FrozenOrderedDict(((PurePosixPath("/project"), tmp_path),)),
-        programs=FrozenOrderedSet((program,)),
+        roots=FrozenOrderedDict((PurePosixPath("/project"), tmp_path)),
+        programs=FrozenOrderedSet(program),
     )
 
 
@@ -23,7 +23,7 @@ def test_guest_mounts_are_absolute_disjoint_and_restricted(
     view: ReadView,
 ) -> None:
     for guest in ("relative", "/", "/guest/../elsewhere", "/project/child"):
-        extra = FrozenOrderedDict(((PurePosixPath(guest), tmp_path / "src"),))
+        extra = FrozenOrderedDict((PurePosixPath(guest), tmp_path / "src"))
         assert not amend(
             view, to(ReadView, roots=view.roots | extra)
         ).available()
@@ -77,7 +77,8 @@ def test_aliases_cannot_shadow_mounts_or_expose_undeclared_paths(
         ("/../entry", "/project"),
     ):
         aliases = FrozenOrderedDict((
-            (PurePosixPath(name), PurePosixPath(target)),
+            PurePosixPath(name),
+            PurePosixPath(target),
         ))
         assert (
             amend(namespace, to(type(namespace), aliases=aliases)).prefix()

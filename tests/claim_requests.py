@@ -18,10 +18,10 @@ def claim_request(
     intent: Intent,
 ) -> ClaimRequest:
     return ClaimRequest(
-        writes=FrozenList(
+        writes=FrozenList.of(
             SymbolAspect(symbol=symbol, aspect=aspect) for symbol in symbol_ids
         ),
-        reads=FrozenList(
+        reads=FrozenList.of(
             SymbolAspect(symbol=symbol, aspect=read_as) for symbol in reads
         ),
         intent=intent,

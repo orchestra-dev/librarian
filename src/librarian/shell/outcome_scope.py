@@ -44,7 +44,7 @@ def outcome_scope(environment: EnvironmentVariables) -> OutcomeScope | None:
                 name=scope, number=int(scope.removeprefix("pr/"))
             )
         case str() if fullmatch(r"merge/[1-9][0-9]*(,[1-9][0-9]*)*", scope):
-            included = FrozenOrderedSet(
+            included = FrozenOrderedSet.of(
                 int(part) for part in scope.removeprefix("merge/").split(",")
             )
             return OutcomeScope(name=scope, included=included)

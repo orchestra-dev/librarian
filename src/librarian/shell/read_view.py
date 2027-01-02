@@ -54,11 +54,11 @@ class ReadView:
     programs: FrozenOrderedSet[Path]
 
     def fingerprint(self) -> Digest:
-        pairs = FrozenList(
+        pairs = FrozenList.of(
             (str(name), str(root)) for name, root in self.roots.items()
         )
         return content_digest(
-            dumps((pairs, FrozenList(map(str, self.programs)))).encode()
+            dumps((pairs, FrozenList.of(map(str, self.programs)))).encode()
         )
 
     def _executable(self, path: Path) -> bool:
@@ -110,7 +110,7 @@ class ReadView:
             directory=directory,
             executable=program,
             request=request,
-            readonly=FrozenOrderedDict(
+            readonly=FrozenOrderedDict.of_pairs(
                 (name, mount / str(index))
                 for index, name in enumerate(self.roots)
             ),

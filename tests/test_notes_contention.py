@@ -33,7 +33,7 @@ def _log(path: Path) -> Log[str]:
 def _put_when_told(repo: Path, *, go: socket) -> None:
     go.settimeout(WAIT_SECONDS)
     assert go.recv(1) == b"+"
-    _log(repo).add(FrozenOrderedDict(((THEIRS, SEEN),)))
+    _log(repo).add(FrozenOrderedDict((THEIRS, SEEN)))
 
 
 def _overlapping(
@@ -62,8 +62,8 @@ def test_a_write_that_overlaps_another_computes_its_batch_once(
     with go, worker, ProcessPoolExecutor(1) as pool:
         theirs = pool.submit(_put_when_told, repo, go=worker)
         known = partial(_overlapping, signals=signals, theirs=theirs, go=go)
-        _log(repo).add(FrozenOrderedDict(((OURS, SEEN),)), known=known)
+        _log(repo).add(FrozenOrderedDict((OURS, SEEN)), known=known)
         theirs.result()
     assert (signals / COMPUTED).read_text() == ONCE
-    assert _log(repo).get(OURS) == FrozenList((SEEN,))
-    assert _log(repo).get(THEIRS) == FrozenList((SEEN,))
+    assert _log(repo).get(OURS) == FrozenList(SEEN)
+    assert _log(repo).get(THEIRS) == FrozenList(SEEN)

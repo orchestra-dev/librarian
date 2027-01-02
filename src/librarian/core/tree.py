@@ -62,12 +62,10 @@ class Role(StrEnum):
         return self not in {Role.DATA, Role.DEPENDENCY}
 
 
-FAULTS: Final = FrozenOrderedDict[str, Fault]((
-    ("", Fault.EMPTY),
-    (".", Fault.CURRENT),
-    ("..", Fault.PARENT),
-))
-LANGUAGES: Final = FrozenOrderedDict[str, Language]((
+FAULTS: Final = FrozenOrderedDict[str, Fault](
+    ("", Fault.EMPTY), (".", Fault.CURRENT), ("..", Fault.PARENT)
+)
+LANGUAGES: Final = FrozenOrderedDict[str, Language](
     (".py", Language.PYTHON),
     (".pyi", Language.PYTHON),
     (".rs", Language.RUST),
@@ -81,11 +79,11 @@ LANGUAGES: Final = FrozenOrderedDict[str, Language]((
     (".cjs", Language.JAVASCRIPT),
     (".md", Language.MARKDOWN),
     (".toml", Language.TOML),
-))
-CODE: Final = FrozenOrderedSet(
+)
+CODE: Final = FrozenOrderedSet.of(
     language for language in Language if language.code
 )
-TEST_NAMES: Final = FrozenList((
+TEST_NAMES: Final = FrozenList(
     "test_*.py",
     "*_test.py",
     "conftest.py",
@@ -98,18 +96,13 @@ TEST_NAMES: Final = FrozenList((
     "*.spec.tsx",
     "*.test.js",
     "*.spec.js",
-))
-TEST_DIRECTORIES: Final = FrozenOrderedSet((
-    Segment("tests"),
-    Segment("test"),
-    Segment("__tests__"),
-))
-DATA_DIRECTORIES: Final = FrozenOrderedSet((
-    Segment("data"),
-    Segment("fixtures"),
-))
-DOC_DIRECTORIES: Final = FrozenOrderedSet((Segment("docs"), Segment("doc")))
-SOURCE_DIRECTORIES: Final = FrozenOrderedSet((Segment("src"),))
+)
+TEST_DIRECTORIES: Final = FrozenOrderedSet(
+    Segment("tests"), Segment("test"), Segment("__tests__")
+)
+DATA_DIRECTORIES: Final = FrozenOrderedSet(Segment("data"), Segment("fixtures"))
+DOC_DIRECTORIES: Final = FrozenOrderedSet(Segment("docs"), Segment("doc"))
+SOURCE_DIRECTORIES: Final = FrozenOrderedSet(Segment("src"))
 
 
 @final
@@ -155,11 +148,11 @@ class RepoPath:
         return self.parts < other.parts
 
     def child(self, name: Segment) -> RepoPath:
-        return RepoPath(parts=FrozenList((*self.parts, name)))
+        return RepoPath(parts=FrozenList(*self.parts, name))
 
     @property
     def parent(self) -> RepoPath:
-        return RepoPath(parts=FrozenList(self.parts[:-1]))
+        return RepoPath(parts=FrozenList.of(self.parts[:-1]))
 
     @property
     def name(self) -> Segment | None:
@@ -176,13 +169,13 @@ ROOT: Final = RepoPath(parts=FrozenList())
 def _step(parts: OrderedSequence[str], part: str) -> FrozenList[str]:
     match (part, parts):
         case ("." | "", _):
-            return FrozenList(parts)
+            return FrozenList.of(parts)
         case ("..", [*parent, _]):
-            return FrozenList(parent)
+            return FrozenList.of(parent)
         case ("..", _):
-            return FrozenList(parts)
+            return FrozenList.of(parts)
         case _:
-            return FrozenList((*parts, part))
+            return FrozenList(*parts, part)
 
 
 def normalized(path_text: str) -> str:
@@ -263,15 +256,17 @@ def parse_segment(text: str) -> Segment | InvalidSegment:
 
 @lru_cache(maxsize=RECENT_PATHS)
 def parse_path(text: str) -> RepoPath | InvalidPath:
-    parsed = FrozenList(parse_segment(part) for part in text.split(SEPARATOR))
-    match FrozenList(
+    parsed = FrozenList.of(
+        parse_segment(part) for part in text.split(SEPARATOR)
+    )
+    match FrozenList.of(
         found for found in parsed if isinstance(found, InvalidSegment)
     ):
         case [first, *_]:
             return InvalidPath(text=text, segment=first)
         case _:
             return RepoPath(
-                parts=FrozenList(
+                parts=FrozenList.of(
                     found for found in parsed if isinstance(found, str)
                 )
             )
@@ -280,14 +275,14 @@ def parse_path(text: str) -> RepoPath | InvalidPath:
 def parse_paths(
     texts: Iterable[str],
 ) -> OrderedSequence[RepoPath] | InvalidPath:
-    parsed = FrozenList(parse_path(text) for text in texts)
-    match FrozenList(
+    parsed = FrozenList.of(parse_path(text) for text in texts)
+    match FrozenList.of(
         found for found in parsed if isinstance(found, InvalidPath)
     ):
         case [first, *_]:
             return first
         case _:
-            return FrozenList(
+            return FrozenList.of(
                 found for found in parsed if isinstance(found, RepoPath)
             )
 
@@ -353,15 +348,15 @@ def _node(path: RepoPath, *, files: OrderedSequence[File]) -> Directory | File:
 def _directory(path: RepoPath, *, files: OrderedSequence[File]) -> Directory:
     depth = len(path.parts)
     groups = (
-        FrozenList(
+        FrozenList.of(
             (next(islice(file.path.parts, depth, None)), file) for file in files
         )
         ^ related()
     )
     return Directory(
         path=path,
-        children=FrozenList(
-            _node(path.child(name), files=FrozenList(members))
+        children=FrozenList.of(
+            _node(path.child(name), files=FrozenList.of(members))
             for name, members in groups.items()
         ),
     )
@@ -370,12 +365,11 @@ def _directory(path: RepoPath, *, files: OrderedSequence[File]) -> Directory:
 def _nodes(node: Directory | File) -> FrozenList[Directory | File]:
     match node:
         case Directory(children=children):
-            return FrozenList((
-                node,
-                *(found for child in children for found in _nodes(child)),
-            ))
+            return FrozenList(
+                node, *(found for child in children for found in _nodes(child))
+            )
         case _:
-            return FrozenList((node,))
+            return FrozenList(node)
 
 
 def mounted_tree(
@@ -387,17 +381,19 @@ def mounted_tree(
         case InvalidPath() as invalid:
             return invalid
         case paths:
-            return file_tree(FrozenList((*paths, *mounted)))
+            return file_tree(FrozenList(*paths, *mounted))
 
 
 def file_tree(paths: OrderedSequence[RepoPath]) -> FileTree:
     root = _directory(
         ROOT,
-        files=FrozenList(
-            classify(path) for path in sorted(FrozenOrderedSet(paths))
+        files=FrozenList.of(
+            classify(path) for path in sorted(FrozenOrderedSet.of(paths))
         ),
     )
     return FileTree(
         root=root,
-        nodes=FrozenOrderedDict((node.path, node) for node in _nodes(root)),
+        nodes=FrozenOrderedDict.of_pairs(
+            (node.path, node) for node in _nodes(root)
+        ),
     )

@@ -145,14 +145,13 @@ class Recorder:
         window = self.window
         if window is None:
             return
-        match FrozenList(args):
+        match FrozenList.of(args):
             case [target, *_] if (text := _text(target)) is not None:
                 self.window = Window(
                     codes=window.codes,
-                    opened=FrozenOrderedSet((
-                        *window.opened,
-                        absolute(Path(text)),
-                    )),
+                    opened=FrozenOrderedSet(
+                        *window.opened, absolute(Path(text))
+                    ),
                 )
             case _:
                 return
@@ -186,7 +185,7 @@ class Recorder:
                 co_firstlineno=code.co_firstlineno,
             )
             self.window = Window(
-                codes=window.codes + FrozenList((location,)),
+                codes=window.codes + FrozenList(location),
                 opened=window.opened,
             )
         return monitoring.DISABLE
@@ -208,7 +207,7 @@ class Recorder:
             case pytest.Module(path=path):
                 self._open()
                 found = yield
-                self._collected |= FrozenOrderedDict(((path, self._close()),))
+                self._collected |= FrozenOrderedDict((path, self._close()))
                 return found
             case _:
                 return (yield)
@@ -225,7 +224,8 @@ class Recorder:
             codes=self._fixture_history.codes()[before:],
         )
         self.fixtures |= FrozenOrderedDict((
-            (name, FrozenList((*self.fixtures.get(name, ()), run))),
+            name,
+            FrozenList(*self.fixtures.get(name, ()), run),
         ))
         return found
 
@@ -239,19 +239,19 @@ class Recorder:
                     path=item.path,
                     test=_qualname(item),
                     case=_case(item),
-                    codes=FrozenList((
+                    codes=FrozenList(
                         *window.codes,
                         *self._fixture_history.fixture_codes(item),
-                    )),
+                    ),
                     opened=window.opened,
                 )
-                self._runs += FrozenList((run,))
+                self._runs += FrozenList(run)
             case _:
                 pass
         return found
 
     def _modules(self) -> Iterator[ModuleRun]:
-        ran = FrozenOrderedSet(run.path for run in self._runs)
+        ran = FrozenOrderedSet.of(run.path for run in self._runs)
         return (
             ModuleRun(path=path, codes=window.codes, opened=window.opened)
             for path, window in self._collected.items()
@@ -261,7 +261,7 @@ class Recorder:
     def finish(self) -> None:
         self.window = None
         self._stop()
-        modules = FrozenList(self._modules())
+        modules = FrozenList.of(self._modules())
         self._unrecorded = self._save(
             SessionRuns(modules=modules, cases=self._runs)
         )

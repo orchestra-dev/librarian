@@ -42,7 +42,7 @@ extern crate std;
 """
 APP: Final = "packages/app/a.ts"
 APP_SOURCE: Final = sample("data/web/workspace.ts")
-WORKSPACE: Final = FrozenOrderedDict((
+WORKSPACE: Final = FrozenOrderedDict(
     ("package.json", '{"name": "root", "workspaces": ["packages/*"]}'),
     (
         "packages/core/package.json",
@@ -66,7 +66,7 @@ WORKSPACE: Final = FrozenOrderedDict((
     ),
     ("packages/kit/lib/sub.js", ""),
     (APP, APP_SOURCE),
-))
+)
 
 
 def _reach(path_text: str, source: str) -> OrderedSet[str]:
@@ -77,29 +77,29 @@ def _reach(path_text: str, source: str) -> OrderedSet[str]:
         files=FILES,
         packages=NO_PACKAGES,
     ).files
-    return FrozenOrderedSet(row.target for row in found)
+    return FrozenOrderedSet.of(row.target for row in found)
 
 
 def test_absolute_python_imports_resolve_within_source_roots() -> None:
     assert _reach(
         "pkg/tests/test_a.py",
         "import types\nfrom pkg.sub import c\nfrom tests.support import x\n",
-    ) == FrozenOrderedSet((
+    ) == FrozenOrderedSet(
         "pkg/src/pkg/__init__.py",
         "pkg/src/pkg/sub/__init__.py",
         "pkg/src/pkg/sub/c.py",
         "pkg/tests/support.py",
-    ))
+    )
 
 
 def test_relative_python_imports_resolve_from_the_package() -> None:
     assert _reach(
         "pkg/src/pkg/sub/c.py", "from ..b import f\nfrom . import g\n"
-    ) == FrozenOrderedSet((
+    ) == FrozenOrderedSet(
         "pkg/src/pkg/__init__.py",
         "pkg/src/pkg/b.py",
         "pkg/src/pkg/sub/__init__.py",
-    ))
+    )
 
 
 def test_a_package_directory_is_not_a_source_root() -> None:
@@ -118,10 +118,8 @@ def test_relative_script_imports_resolve_with_or_without_an_extension() -> None:
     assert (
         ((row.owner, row.target) for row in found) ^ related()
     ) == FrozenOrderedDict((
-        (
-            symbol("web/a.ts::<toplevel>"),
-            FrozenOrderedSet(("web/b.ts", "web/lib/index.tsx", "c.ts")),
-        ),
+        symbol("web/a.ts::<toplevel>"),
+        FrozenOrderedSet("web/b.ts", "web/lib/index.tsx", "c.ts"),
     ))
 
 
@@ -145,27 +143,25 @@ def test_rust_uses_resolve_against_the_crate_and_its_modules() -> None:
     assert (
         ((row.owner, row.target) for row in found) ^ related()
     ) == FrozenOrderedDict((
-        (
-            symbol("core/src/a/b.rs::<toplevel>"),
-            FrozenOrderedSet((
-                "core/src/lib.rs",
-                "core/src/c.rs",
-                "core/src/a/d.rs",
-                "core/src/a/mod.rs",
-                "core/src/a/b.rs",
-                "util/src/lib.rs",
-                "util/src/e.rs",
-            )),
+        symbol("core/src/a/b.rs::<toplevel>"),
+        FrozenOrderedSet(
+            "core/src/lib.rs",
+            "core/src/c.rs",
+            "core/src/a/d.rs",
+            "core/src/a/mod.rs",
+            "core/src/a/b.rs",
+            "util/src/lib.rs",
+            "util/src/e.rs",
         ),
     ))
 
 
 def _workspace() -> PackageGraph:
     found = (manifest_of(path, text=text) for path, text in WORKSPACE.items())
-    items = FrozenList(map(repo_path, WORKSPACE))
+    items = FrozenList.of(map(repo_path, WORKSPACE))
     tree = file_tree(items)
     match package_graph(
-        FrozenList(manifest for manifest in found if manifest is not None),
+        FrozenList.of(manifest for manifest in found if manifest is not None),
         tree=tree,
     ):
         case PackageGraph() as packages:
@@ -179,21 +175,19 @@ def test_workspace_package_imports_resolve_to_their_entry_files() -> None:
     imports = imported_paths(source)
     found = resolved(
         imports,
-        files=FrozenList(WORKSPACE),
+        files=FrozenList.of(WORKSPACE),
         packages=_workspace(),
     ).files
     assert (
         ((row.owner, row.target) for row in found) ^ related()
     ) == FrozenOrderedDict((
-        (
-            symbol(f"{APP}::<toplevel>"),
-            FrozenOrderedSet((
-                "packages/core/src/index.ts",
-                "packages/shell/main.ts",
-                "packages/ui/src/index.ts",
-                "packages/ui/widgets/index.tsx",
-                "packages/kit/lib/sub.js",
-            )),
+        symbol(f"{APP}::<toplevel>"),
+        FrozenOrderedSet(
+            "packages/core/src/index.ts",
+            "packages/shell/main.ts",
+            "packages/ui/src/index.ts",
+            "packages/ui/widgets/index.tsx",
+            "packages/kit/lib/sub.js",
         ),
     ))
 
@@ -216,13 +210,13 @@ def test_a_name_links_only_to_its_own_file_or_what_it_can_import() -> None:
         SymbolImport(path=a, target=symbol("c.py::run")),
         SymbolImport(path=d, target=run),
     )
-    reach = FrozenOrderedSet((
-        FileImport(owner=symbol("a.py::<toplevel>"), target="b.py"),
-    ))
-    assert file_imports(FrozenList(names), imports=reach) == FrozenList((
+    reach = FrozenOrderedSet(
+        FileImport(owner=symbol("a.py::<toplevel>"), target="b.py")
+    )
+    assert file_imports(FrozenList.of(names), imports=reach) == FrozenList(
         FileImport(owner=symbol("a.py::<toplevel>"), target="a.py"),
         FileImport(owner=symbol("a.py::<toplevel>"), target="b.py"),
-    ))
+    )
 
 
 ALIASED: Final = """\
@@ -247,30 +241,27 @@ def test_aliased_module_imports_link_their_module_files() -> None:
     imports = file_imports(FrozenList(), imports=reach)
     assert (
         ((row.owner, row.target) for row in imports) ^ related()
-    ) == FrozenOrderedDict((
+    ) == FrozenOrderedDict(
         (
             symbol(f"{path}::<toplevel>"),
-            FrozenOrderedSet((
+            FrozenOrderedSet(
                 "pkg/src/pkg/__init__.py",
                 "pkg/src/pkg/a.py",
                 "pkg/src/pkg/sub/__init__.py",
                 "pkg/src/pkg/sub/c.py",
-            )),
+            ),
         ),
         (
             symbol(f"{path}::test_alias"),
-            FrozenOrderedSet((
-                "pkg/src/pkg/__init__.py",
-                "pkg/src/pkg/b.py",
-            )),
+            FrozenOrderedSet("pkg/src/pkg/__init__.py", "pkg/src/pkg/b.py"),
         ),
-    ))
+    )
 
 
 def test_imported_paths_name_each_candidate_once() -> None:
     found = imported_paths(source_of("a.py", source=b"import b\nimport b\n"))
-    users = UsedBy(symbols=FrozenOrderedSet((symbol("a.py::<toplevel>"),)))
-    assert found == FrozenList((
+    users = UsedBy(symbols=FrozenOrderedSet(symbol("a.py::<toplevel>")))
+    assert found == FrozenList(
         ImportedPath(
             owner=symbol("a.py::<toplevel>"),
             target="b.py",
@@ -283,7 +274,7 @@ def test_imported_paths_name_each_candidate_once() -> None:
             anchor=Anchor.SOURCES,
             users=users,
         ),
-    ))
+    )
 
 
 USERS: Final = """\
@@ -320,7 +311,7 @@ fn plain() {}
 def _users(path_text: str, source: str) -> OrderedMapping[str, ImportUsers]:
     module = symbol(f"{path_text}::<toplevel>")
     parsed = source_of(path_text, source=source.encode())
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (found.target, found.users)
         for found in imported_paths(parsed)
         if found.owner == module
@@ -328,7 +319,7 @@ def _users(path_text: str, source: str) -> OrderedMapping[str, ImportUsers]:
 
 
 def _used_by(*symbols: str) -> UsedBy:
-    return UsedBy(symbols=FrozenOrderedSet(map(symbol, symbols)))
+    return UsedBy(symbols=FrozenOrderedSet.of(map(symbol, symbols)))
 
 
 def test_an_import_is_used_by_the_symbols_naming_what_it_binds() -> None:

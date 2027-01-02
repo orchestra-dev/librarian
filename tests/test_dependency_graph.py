@@ -72,13 +72,13 @@ RATES: Final = "shop/rates.json"
 TEST: Final = symbol(f"{TESTS}::test_total")
 FIXTURE: Final = symbol(f"{SOURCE}::fixture")
 GUESSED: Final = symbol(f"{SOURCE}::other")
-TEST_SOURCES: Final = FrozenOrderedDict[str, str]((
+TEST_SOURCES: Final = FrozenOrderedDict[str, str](
     (TESTS, "def test_total():\n    return fixture()\n"),
     (SOURCE, "def fixture():\n    return 5\n\ndef other():\n    return 1\n"),
     (PROJECT, "[tool.pytest]\naddopts = ['-q']\n"),
     (LOCK, "[[package]]\nname = 'pytest'\nversion = '9.0.0'\n"),
     (RATES, "{}"),
-))
+)
 NO_EDGES: Final = FrozenList[Edge]()
 
 
@@ -87,8 +87,8 @@ def _snapshot(
     *,
     edges: OrderedSequence[Edge] = NO_EDGES,
 ) -> Snapshot:
-    tree = file_tree(FrozenList(repo_path(text) for text in sources))
-    files = FrozenOrderedDict(
+    tree = file_tree(FrozenList.of(repo_path(text) for text in sources))
+    files = FrozenOrderedDict.of_pairs(
         (repo_path(path), written(text)) for path, text in sources.items()
     )
     settings = (
@@ -101,7 +101,7 @@ def _snapshot(
         for path, digest, text in settings
     )
     configs = Configs.of(
-        FrozenOrderedDict(
+        FrozenOrderedDict.of_pairs(
             (
                 path,
                 config_settings(
@@ -119,7 +119,7 @@ def _snapshot(
         tree=tree,
         files=files,
         graph=Graph.of(
-            symbols=FrozenList(
+            symbols=FrozenList.of(
                 found
                 for path, text in sources.items()
                 if path.endswith(".py")
@@ -145,9 +145,7 @@ def _case(snapshot: Snapshot) -> Unit:
         check=Check(
             tool=Tool(name=ToolName("pytest"), version=Version("9.0.0")),
             rule=RuleTool(id=RuleId("pytest")),
-            config=FrozenList((
-                Settings(of=Exactly(file=file), under=setting),
-            )),
+            config=FrozenList(Settings(of=Exactly(file=file), under=setting)),
             reach=Recorded(),
         ),
         subject=units.TestCase(test=test, case=None),
@@ -158,13 +156,13 @@ def test_a_check_names_its_selected_setting_and_lock_entry() -> None:
     snapshot = _snapshot(TEST_SOURCES)
     unit = _case(snapshot)
     graph = dependency_graph((unit,), snapshot=snapshot)
-    entries = FrozenOrderedSet(
+    entries = FrozenOrderedSet.of(
         (str(edge.input), edge.kind, edge.aspect)
         for edge in graph.inputs(unit)
         if isinstance(edge.input, Setting)
         and isinstance(edge.evidence, KeyInput)
     )
-    assert entries == FrozenOrderedSet((
+    assert entries == FrozenOrderedSet(
         (
             "pyproject.toml::tool.pytest.addopts",
             DependencyKind.READ,
@@ -172,15 +170,15 @@ def test_a_check_names_its_selected_setting_and_lock_entry() -> None:
         ),
         ("uv.lock::package[pytest].name", DependencyKind.LOCK, Aspect.BODY),
         ("uv.lock::package[pytest].version", DependencyKind.LOCK, Aspect.BODY),
-    ))
+    )
 
 
 def test_python_analyzer_reads_only_the_resolution_settings_of_the_manifest() -> (
     None
 ):
     text = entry(TEST_SOURCES, PROJECT) + "[project]\nname = 'shop'\n"
-    sources = TEST_SOURCES | FrozenOrderedDict(((PROJECT, text),))
-    plan = detected(FrozenList(sources), project="shop")
+    sources = TEST_SOURCES | FrozenOrderedDict((PROJECT, text))
+    plan = detected(FrozenList.of(sources), project="shop")
     pins = amend(
         PINS,
         to(
@@ -189,7 +187,7 @@ def test_python_analyzer_reads_only_the_resolution_settings_of_the_manifest() ->
             indexers=indexer_pins(plan.commands),
         ),
     )
-    indexed_sources = FrozenOrderedSet(map(repo_path, (TESTS, SOURCE)))
+    indexed_sources = FrozenOrderedSet.of(map(repo_path, (TESTS, SOURCE)))
     snapshot = amend(
         _snapshot(sources),
         to(
@@ -201,12 +199,12 @@ def test_python_analyzer_reads_only_the_resolution_settings_of_the_manifest() ->
     unit = _case(snapshot)
     graph = dependency_graph((unit,), snapshot=snapshot)
     assert isinstance(graph.keys.get(unit), str)
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         str(edge.input)
         for edge in graph.inputs(unit)
         if edge.relationship
         == AspectLink(kind=DependencyKind.ANALYZER_SETTING, aspect=Aspect.BODY)
-    ) == FrozenOrderedSet(("pyproject.toml::project.name",))
+    ) == FrozenOrderedSet("pyproject.toml::project.name")
 
 
 def test_discovery_paths_keep_both_reasons_for_the_same_lookup() -> None:
@@ -214,29 +212,26 @@ def test_discovery_paths_keep_both_reasons_for_the_same_lookup() -> None:
     case = _case(snapshot)
     listing = Listing(directory=TEST.path.parent)
     beside = Beside(name=Segment("test_billing.py"))
-    tool = amend(case.check.tool, to(Tool, scans=FrozenList((listing, beside))))
+    tool = amend(case.check.tool, to(Tool, scans=FrozenList(listing, beside)))
     unit = amend(case, to(Unit, check=amend(case.check, to(Check, tool=tool))))
     graph = dependency_graph((unit,), snapshot=snapshot)
     links = graph.inputs(unit) & graph.consumers(TEST.path)
-    evidence = FrozenOrderedSet(
+    evidence = FrozenOrderedSet.of(
         edge.evidence
         for edge in links
         if isinstance(edge.relationship, LookupLink)
         and isinstance(edge.evidence, KeyInput)
     )
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         found.request for found in evidence
-    ) == FrozenOrderedSet((
-        listing,
-        Probe(paths=FrozenOrderedSet((TEST.path,))),
-    ))
-    assert len(FrozenOrderedSet(found.digest for found in evidence)) == 1
+    ) == FrozenOrderedSet(listing, Probe(paths=FrozenOrderedSet(TEST.path)))
+    assert len(FrozenOrderedSet.of(found.digest for found in evidence)) == 1
 
 
 def test_a_check_can_read_the_source_position_of_its_test() -> None:
     snapshot = amend(
         _snapshot(TEST_SOURCES),
-        to(Snapshot, position_readers=FrozenOrderedSet((TEST,))),
+        to(Snapshot, position_readers=FrozenOrderedSet(TEST)),
     )
     unit = _case(snapshot)
     graph = dependency_graph((unit,), snapshot=snapshot)
@@ -268,30 +263,28 @@ def test_a_guessed_call_is_navigable_without_entering_the_check_support() -> (
         evidence=Evidence.NAME,
         site=Site.BODY,
     )
-    snapshot = _snapshot(TEST_SOURCES, edges=FrozenList((fixture, guess)))
+    snapshot = _snapshot(TEST_SOURCES, edges=FrozenList(fixture, guess))
     unit = _case(snapshot)
     graph = dependency_graph((unit,), snapshot=snapshot)
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         (edge.evidence, edge.resolution, edge.aspect)
         for edge in graph.inputs(TEST)
         if isinstance(edge.evidence, Edge)
-    ) == FrozenOrderedSet((
+    ) == FrozenOrderedSet(
         (fixture, Resolution.RESOLVED, Aspect.BODY),
         (guess, Resolution.UNRESOLVED, Aspect.BODY),
-    ))
-    assert FrozenOrderedSet(
+    )
+    assert FrozenOrderedSet.of(
         edge.input
         for edge in graph.inputs(unit)
         if isinstance(edge.input, SymbolId) and edge.input.qualname != TOPLEVEL
-    ) == FrozenOrderedSet((TEST, FIXTURE))
+    ) == FrozenOrderedSet(TEST, FIXTURE)
 
 
 def test_an_unreusable_check_names_its_refusal() -> None:
     sources = TEST_SOURCES | FrozenOrderedDict((
-        (
-            PROJECT,
-            '[tool.librarian]\nalways = ["tests/test_billing.py::test_total"]\n',
-        ),
+        PROJECT,
+        '[tool.librarian]\nalways = ["tests/test_billing.py::test_total"]\n',
     ))
     snapshot = _snapshot(sources)
     unit = _case(snapshot)
@@ -314,7 +307,7 @@ def test_a_malformed_product_declaration_leaves_unit_support_available() -> (
     before = dependency_graph((unit,), snapshot=snapshot)
     setting = entry(TEST_SOURCES, PROJECT)
     broken = f"{setting}\n[tool.librarian-products]\nbundle = true\n"
-    sources = TEST_SOURCES | FrozenOrderedDict(((PROJECT, broken),))
+    sources = TEST_SOURCES | FrozenOrderedDict((PROJECT, broken))
     after = dependency_graph((unit,), snapshot=_snapshot(sources))
     assert after.keys == before.keys
     assert after.declaration_error is not None
@@ -337,24 +330,25 @@ def _annotations(
     claim = Claim(
         holder=Agent(name=AgentName("jim")),
         writes=FrozenList(),
-        reads=FrozenList((
-            Read(selection=Exactly(file=file), aspect=Aspect.BODY),
-        )),
+        reads=FrozenList(
+            Read(selection=Exactly(file=file), aspect=Aspect.BODY)
+        ),
         intent=Stated(text="hold rates"),
     )
     return Annotations(
         outcomes=FrozenOrderedDict((
-            (key, Observed(outcome=Passed(), commit=commit)),
+            key,
+            Observed(outcome=Passed(), commit=commit),
         )),
-        holds=FrozenList((
+        holds=FrozenList(
             Hold(
                 id=HoldId(1),
                 claim=claim,
                 fingerprint=fingerprint(claim, snapshot=snapshot),
                 base=commit,
-            ),
-        )),
-        recordings=FrozenList((
+            )
+        ),
+        recordings=FrozenList(
             Recording(
                 test=TEST.path,
                 content=digest,
@@ -365,17 +359,17 @@ def _annotations(
                     opened=FrozenOrderedSet(),
                     symbols=FrozenOrderedSet(),
                 ),
-                cases=FrozenList((
+                cases=FrozenList(
                     CaseRecording(
                         test=TEST,
                         case=None,
                         body=digest,
-                        opened=FrozenOrderedSet((file.path,)),
+                        opened=FrozenOrderedSet(file.path),
                         symbols=FrozenOrderedSet(),
-                    ),
-                )),
-            ),
-        )),
+                    )
+                ),
+            )
+        ),
     )
 
 
@@ -395,12 +389,12 @@ def test_outcomes_holds_and_opened_paths_leave_static_keys_and_hold_fingerprints
         hold.fingerprint == fingerprint(hold.claim, snapshot=snapshot)
         for hold in graph.annotations.holds
     )
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         (edge.consumer, edge.kind) for edge in graph.consumers(repo_path(RATES))
-    ) == FrozenOrderedSet((
+    ) == FrozenOrderedSet(
         (TEST, DependencyKind.OBSERVED_READ),
         (HoldId(1), DependencyKind.HOLD_READ),
-    ))
+    )
     assert any(
         edge.evidence == Execution(commit=Commit("baseline"), case=None)
         for edge in graph.inputs(TEST)
@@ -409,7 +403,7 @@ def test_outcomes_holds_and_opened_paths_leave_static_keys_and_hold_fingerprints
 
 def _viewer_sources() -> FrozenOrderedDict[str, str]:
     root = Path(__file__).parent.parent
-    return FrozenOrderedDict[str, str](
+    return FrozenOrderedDict[str, str].of_pairs(
         (path, (root / path).read_text())
         for path in (
             PROJECT,
@@ -424,7 +418,8 @@ def _viewer_sources() -> FrozenOrderedDict[str, str]:
             "src/librarian/shell/interfaces/map/render.py",
         )
     ) | FrozenOrderedDict((
-        ("src/librarian/shell/interfaces/map/viewer.js.gz", "generated"),
+        "src/librarian/shell/interfaces/map/viewer.js.gz",
+        "generated",
     ))
 
 
@@ -436,7 +431,7 @@ def test_the_viewer_bundle_connects_its_typescript_source_renderer_and_freshness
     source = repo_path("viewer/src/main.ts")
     asset = repo_path("src/librarian/shell/interfaces/map/viewer.js.gz")
     renderer = symbol("src/librarian/shell/interfaces/map/render.py::page")
-    incoming = FrozenList(graph.walk(source, direction=Direction.CONSUMERS))
+    incoming = FrozenList.of(graph.walk(source, direction=Direction.CONSUMERS))
     assert any(
         edge.consumer == renderer
         and edge.relationship
@@ -467,27 +462,28 @@ def test_the_viewer_bundle_connects_its_typescript_source_renderer_and_freshness
 def test_a_missing_verification_setting_keeps_its_declared_relationship() -> (
     None
 ):
-    sources = FrozenOrderedDict(
+    sources = FrozenOrderedDict.of_pairs(
         (path, text)
         for path, text in _viewer_sources().items()
         if path != CHECKS
     )
     graph = dependency_graph((), snapshot=_snapshot(sources))
     asset = repo_path("src/librarian/shell/interfaces/map/viewer.js.gz")
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         (str(edge.consumer), edge.resolution)
         for edge in graph.consumers(asset)
         if edge.relationship
         == AspectLink(kind=DependencyKind.VERIFIES, aspect=Aspect.BODY)
     ) == FrozenOrderedSet((
-        ("checks.toml::check[map-viewer].command", Resolution.UNRESOLVED),
+        "checks.toml::check[map-viewer].command",
+        Resolution.UNRESOLVED,
     ))
 
 
 def _recursive_call(target: SymbolId) -> Snapshot:
     return _snapshot(
         TEST_SOURCES,
-        edges=FrozenList(
+        edges=FrozenList.of(
             Edge(src=owner, dst=callee, path=owner.path, kind=EdgeKind.CALL)
             for owner, callee in (
                 (TEST, target),
@@ -536,8 +532,8 @@ def test_redirecting_a_call_inside_one_recursive_group_rekeys_the_caller() -> (
     calls = entry(redirect.targets, TEST)
     assert calls.before is not None
     assert calls.after is not None
-    assert calls.before - calls.after == FrozenOrderedSet((FIXTURE,))
-    assert calls.after - calls.before == FrozenOrderedSet((GUESSED,))
+    assert calls.before - calls.after == FrozenOrderedSet(FIXTURE)
+    assert calls.after - calls.before == FrozenOrderedSet(GUESSED)
 
 
 def test_a_rule_reports_a_new_entry_to_the_same_recursive_group() -> None:
@@ -554,8 +550,8 @@ def test_a_rule_reports_a_new_entry_to_the_same_recursive_group() -> None:
     unit = Unit(check=check, subject=units.Whole())
     redirect = _redirect(unit, before=before, after=after)
     assert not redirect.targets
-    assert redirect.starts.before == FrozenOrderedSet((FIXTURE,))
-    assert redirect.starts.after == FrozenOrderedSet((GUESSED,))
+    assert redirect.starts.before == FrozenOrderedSet(FIXTURE)
+    assert redirect.starts.after == FrozenOrderedSet(GUESSED)
 
 
 def _inspecting(snapshot: Snapshot, path_text: str) -> Unit:
@@ -579,4 +575,4 @@ def test_a_parsed_lock_file_is_resolved_without_a_language_index() -> None:
     assert Limit.LANGUAGE_RESOLUTION not in locked.limits
     assert not locked.unresolved_sources
     assert Limit.LANGUAGE_RESOLUTION in data.limits
-    assert data.unresolved_sources == FrozenOrderedSet((repo_path(RATES),))
+    assert data.unresolved_sources == FrozenOrderedSet(repo_path(RATES))

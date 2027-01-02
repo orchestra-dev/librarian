@@ -110,7 +110,7 @@ async def _serve(
 
         connection = _Connection(
             channel=channel,
-            environment=FrozenOrderedDict(_settings(attachment)),
+            environment=FrozenOrderedDict.of_pairs(_settings(attachment)),
             schedule=schedule,
         )
         server = connection.server(attachment)

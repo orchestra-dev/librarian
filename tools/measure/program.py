@@ -139,10 +139,10 @@ def row(
         reached=len(reached),
         executed=len(executed),
         never_run=len(reached - executed),
-        misses=FrozenList(
+        misses=FrozenList.of(
             Miss(
                 function=str(missed),
-                called_from=FrozenList(callers.get(missed, ())),
+                called_from=FrozenList.of(callers.get(missed, ())),
             )
             for missed in executed - reached
         ),
@@ -150,7 +150,7 @@ def row(
 
 
 def _union[T](sets: Iterable[OrderedSet[T]]) -> OrderedSet[T]:
-    return FrozenOrderedSet(item for found in sets for item in found)
+    return FrozenOrderedSet.of(item for found in sets for item in found)
 
 
 def _pairs(callers: Callers) -> Iterator[tuple[SymbolId, str]]:
@@ -165,13 +165,13 @@ def _merged(
     callers: Iterable[Callers],
 ) -> Callers:
     return (
-        FrozenList(pair for found in callers for pair in _pairs(found))
+        FrozenList.of(pair for found in callers for pair in _pairs(found))
         ^ related()
     )
 
 
 def file_row(path: RepoPath, *, runs: OrderedCollection[Run]) -> Row:
-    seeds = FrozenOrderedSet(run.test for run in runs)
+    seeds = FrozenOrderedSet.of(run.test for run in runs)
     return row(
         str(path),
         reached=_union(run.reached for run in runs) - seeds,
@@ -213,8 +213,8 @@ def _misses(report: Report) -> Iterator[Missed]:
 
 
 def new_misses(before: Report, *, after: Report) -> OrderedSequence[str]:
-    known = FrozenOrderedSet(missed.where for missed in _misses(before))
-    return FrozenList(
+    known = FrozenOrderedSet.of(missed.where for missed in _misses(before))
+    return FrozenList.of(
         missed.line for missed in _misses(after) if missed.where not in known
     )
 
@@ -234,7 +234,7 @@ def _pytest(into: Path) -> int:
 
 
 def _index(root: Path, *, into: Path) -> Librarian:
-    database = FrozenOrderedDict[str, str](((DB_ENV, str(into / "graph.db")),))
+    database = FrozenOrderedDict[str, str]((DB_ENV, str(into / "graph.db")))
     match Librarian.at(root, environment=database):
         case None:
             raise SystemExit(USAGE)
@@ -248,7 +248,7 @@ def _functions(
     symbols: Iterable[Symbol],
 ) -> OrderedMapping[RepoPath, FrozenOrderedSet[Function]]:
     return (
-        FrozenList(
+        FrozenList.of(
             (symbol.id.path, symbol)
             for symbol in symbols
             if isinstance(symbol, Function)
@@ -332,8 +332,10 @@ def _resolved(
 @effect
 async def _calls(into: Path) -> Ok[OrderedSequence[Call]]:
     paths = value(await glob_paths(into, f"{CALLS}*.jsonl"))
-    records = FrozenList([raised(await (path >> read(str))) for path in paths])
-    calls = FrozenList(
+    records = FrozenList.of([
+        raised(await (path >> read(str))) for path in paths
+    ])
+    calls = FrozenList.of(
         raised(CALL.parse(line))
         for document in records
         for line in document.splitlines()
@@ -347,14 +349,14 @@ def _callers(
     root: Path,
     functions: OrderedMapping[RepoPath, FrozenOrderedSet[Function]],
 ) -> OrderedMapping[str, Callers]:
-    resolved = FrozenList(
+    resolved = FrozenList.of(
         found
         for call in value(_calls(into) > run)
         if (found := _resolved(call, root=root, functions=functions))
         is not None
     )
-    return FrozenOrderedDict(
-        (context, (FrozenList(pairs) ^ related()))
+    return FrozenOrderedDict.of_pairs(
+        (context, (FrozenList.of(pairs) ^ related()))
         for context, pairs in (resolved ^ related()).items()
     )
 
@@ -367,7 +369,7 @@ def _reached(seed: Symbol, *, snapshot: Snapshot) -> OrderedSet[SymbolId]:
             within=all_symbols(snapshot.tree),
         )
     )
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         found.id
         for found in select(walk, tree=snapshot.tree, graph=snapshot.graph)
         if isinstance(found, Function) and found.id != seed.id
@@ -382,12 +384,12 @@ def _run(
     executed: OrderedMapping[str, FrozenOrderedSet[SymbolId]],
     callers: OrderedMapping[str, Callers],
 ) -> Run:
-    ran = FrozenList(contexts)
+    ran = FrozenList.of(contexts)
     return Run(
         test=seed.id,
-        reached=FrozenOrderedSet(_reached(seed, snapshot=snapshot)),
+        reached=FrozenOrderedSet.of(_reached(seed, snapshot=snapshot)),
         executed=_union(executed.get(context, NO_IDS) for context in ran)
-        - FrozenOrderedSet((seed.id,)),
+        - FrozenOrderedSet(seed.id),
         callers=FrozenOrderedDict.of(
             _merged(callers.get(context, NO_CALLERS) for context in ran)
         ),
@@ -401,14 +403,14 @@ def _runs(
     callers: OrderedMapping[str, Callers],
 ) -> OrderedSequence[Run]:
     tests = (
-        FrozenList(
+        FrozenList.of(
             (test, context)
             for context in executed
             if (test := node_symbol(context)) is not None
         )
         ^ related()
     )
-    return FrozenList(
+    return FrozenList.of(
         _run(
             seed,
             snapshot=snapshot,
@@ -446,9 +448,9 @@ def measure(root: Path) -> Report:
             executed=_executed(paths, root=root, functions=functions),
             callers=_callers(into, root=root, functions=functions),
         )
-    by_file = FrozenList((run.test.path, run) for run in runs) ^ related()
+    by_file = FrozenList.of((run.test.path, run) for run in runs) ^ related()
     return Report(
-        tests=FrozenList(
+        tests=FrozenList.of(
             row(
                 str(run.test),
                 reached=run.reached,
@@ -457,7 +459,7 @@ def measure(root: Path) -> Report:
             )
             for run in runs
         ),
-        files=FrozenList(
+        files=FrozenList.of(
             file_row(path, runs=found) for path, found in by_file.items()
         ),
     )
@@ -473,7 +475,7 @@ async def _write_report(target: Path, *, report: Report) -> Ok[None]:
 def main(arguments: Iterable[str] | None = None) -> int:
     if arguments is None:
         return main(argv[1:])
-    match FrozenList(arguments):
+    match FrozenList.of(arguments):
         case ["run", *rest] if len(rest) <= 1:
             started = monotonic()
             destination = next(iter(rest), DEFAULT_REPORT)

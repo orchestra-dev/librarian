@@ -57,10 +57,9 @@ TWO: Final = index(doc("two.py"))
 VENV: Final = "/trees/venv"
 
 
-IN_VENV: Final = FrozenOrderedDict[str, str]((
-    ("UV_PROJECT_ENVIRONMENT", VENV),
-    ("UV_LINK_MODE", "copy"),
-))
+IN_VENV: Final = FrozenOrderedDict[str, str](
+    ("UV_PROJECT_ENVIRONMENT", VENV), ("UV_LINK_MODE", "copy")
+)
 
 
 def no_sources() -> BuildSources:
@@ -90,7 +89,7 @@ class FakeStarter:
     def __call__(self, process: Command) -> str:
         arguments = process.arguments
         target = output(arguments)
-        normalized = FrozenList(
+        normalized = FrozenList.of(
             target.name if target is not None and item == str(target) else item
             for item in arguments
         )
@@ -130,7 +129,7 @@ def starter(
 def all_started(starter: FakeStarter) -> bool:
     journal = starter.journal
     started = journal.read_text(encoding="utf-8") if journal.exists() else ""
-    return FrozenList(started.splitlines()) == FrozenList(
+    return FrozenList.of(started.splitlines()) == FrozenList.of(
         join(process.arguments) for process in starter.replies
     )
 
@@ -144,8 +143,8 @@ def project(tmp_path: Path) -> Path:
 def plan(*commands: str, setup: Iterable[str] = ()) -> IndexPlan:
     return IndexPlan(
         project="app",
-        setup=FrozenList(setup),
-        commands=FrozenList(commands),
+        setup=FrozenList.of(setup),
+        commands=FrozenList.of(commands),
         environment=None,
         tsconfig=None,
     )
@@ -158,7 +157,7 @@ def process(
     inherit: str = "CALLER",
 ) -> Invocation:
     return Invocation(
-        arguments=FrozenList(arguments),
+        arguments=FrozenList.of(arguments),
         cwd=root,
         environment=IN_VENV,
         output=output,
@@ -180,10 +179,9 @@ def publication(files: IndexFiles, data: bytes) -> Published:
     meta = index_meta(
         "abc",
         commands=FrozenList(),
-        sources=FrozenOrderedDict((
-            ("billing.py", BILLING.encode()),
-            ("caller.py", CALLER.encode()),
-        )),
+        sources=FrozenOrderedDict(
+            ("billing.py", BILLING.encode()), ("caller.py", CALLER.encode())
+        ),
         data=data,
     )
     staging = files.store.path.with_suffix(".tmp")
@@ -215,16 +213,14 @@ def at_commit(root: Path, *path_names: str, commit: str) -> BuildSources:
 def taken(root: Path, *path_names: str) -> BuildSources:
     return BuildSources(
         commit="abc",
-        sources=FrozenOrderedDict(
+        sources=FrozenOrderedDict.of_pairs(
             (path, (root / path).read_bytes()) for path in path_names
         ),
     )
 
 
-SHOP: Final = detected(
-    FrozenList(("item.py", "use.py", "ui.ts")), project="shop"
-)
-PYTHON_SHOP: Final = detected(FrozenList(("item.py", "use.py")), project="shop")
+SHOP: Final = detected(FrozenList("item.py", "use.py", "ui.ts"), project="shop")
+PYTHON_SHOP: Final = detected(FrozenList("item.py", "use.py"), project="shop")
 
 
 USE: Final = doc("use.py")
@@ -259,11 +255,11 @@ class ShopIndex:
         )
         if plan.python_files == SHOP.python_files:
             if plan.commands == PYTHON_SHOP.commands:
-                return FrozenList((index(USE, item),))
-            return FrozenList((index(USE, item), index(UI)))
+                return FrozenList(index(USE, item))
+            return FrozenList(index(USE, item), index(UI))
         if self.partial_output is not None:
-            return FrozenList((self.partial_output,))
-        return FrozenList((index(item, USE),))
+            return FrozenList(self.partial_output)
+        return FrozenList(index(item, USE))
 
     def index_dependency(
         self,

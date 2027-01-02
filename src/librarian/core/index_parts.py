@@ -45,9 +45,9 @@ class CheckedProducts:
     def distinct_paths(self) -> bool:
         paths = (doc.relative_path for doc in self.products.documents())
         names = chain(self.retained.values(), paths)
-        return len(FrozenOrderedSet(names)) == len(self.products.decoded) + len(
-            self.retained
-        )
+        return len(FrozenOrderedSet.of(names)) == len(
+            self.products.decoded
+        ) + len(self.retained)
 
     @classmethod
     def of(
@@ -82,12 +82,12 @@ class CheckedProducts:
                 payloads = chain.from_iterable(parts)
             case _:
                 return None
-        blobs = FrozenOrderedDict(
+        blobs = FrozenOrderedDict.of_pairs(
             (content_digest(blob), blob) for blob in payloads
         )
         if len(blobs) != sum(map(len, parts)):
             return None
-        retained = FrozenOrderedDict(
+        retained = FrozenOrderedDict.of_pairs(
             (key, path)
             for key in blobs
             if (path := verified.get(key)) is not None
@@ -101,7 +101,7 @@ class CheckedProducts:
             case Ok(decoded):
                 products = IndexProducts(
                     decoded=decoded,
-                    outputs=FrozenList(
+                    outputs=FrozenList.of(
                         IndexOutput(size=len(data), complete=None)
                         for data in outputs
                     ),
@@ -114,14 +114,14 @@ class CheckedProducts:
 def _complete(data: bytes, *, expected: OrderedSet[str]) -> bool:
     match index_fields(data):
         case Ok(fields):
-            paths = FrozenList(
+            paths = FrozenList.of(
                 str(doc.path)
                 for doc in fields
                 if isinstance(doc, EncodedDocument)
             )
             return (
                 len(paths) == len(expected)
-                and FrozenOrderedSet(paths) == expected
+                and FrozenOrderedSet.of(paths) == expected
             )
         case _:
             return False
@@ -170,7 +170,7 @@ class CommandProofs:
             or not compatible_index(recorded)
         ):
             return NO_VALIDATIONS
-        return FrozenOrderedDict(
+        return FrozenOrderedDict.of_pairs(
             (key, name)
             for key, name in self.documents.items()
             if (source := sources.get(name)) is not None
@@ -211,7 +211,7 @@ class CommandProofs:
                 return None
             case revision:
                 pass
-        distinct = FrozenOrderedSet(inputs.values())
+        distinct = FrozenOrderedSet.of(inputs.values())
         if revision.context.parser is None or product.meta.syntax_errors:
             return None
         if (
@@ -225,7 +225,7 @@ class CommandProofs:
             product, revision=revision, selection=selection, inputs=inputs
         )
         snapshots = product.meta.snapshots()
-        validated = FrozenList(
+        validated = FrozenList.of(
             (key, name)
             for key, name in chain(
                 retained.items(),
@@ -236,15 +236,15 @@ class CommandProofs:
             )
             if name in snapshots and name in revision.sources
         )
-        paths = FrozenOrderedSet(name for _, name in validated)
+        paths = FrozenOrderedSet.of(name for _, name in validated)
         documents = (
-            FrozenOrderedDict(validated)
+            FrozenOrderedDict.of_pairs(validated)
             if len(paths) == len(validated)
             else NO_VALIDATIONS
         )
         return cls(
             generation=generation,
-            regions=FrozenOrderedDict(regions),
+            regions=FrozenOrderedDict.of_pairs(regions),
             documents=documents,
         )
 

@@ -38,7 +38,7 @@ from tests.support import repo_path
 
 def test_keying_ignores_untracked_librarian_settings_until_staged() -> None:
     worktree = FakeWorktree(
-        Path("/repo"), FrozenOrderedDict((("a.py", "x = 1\n"),))
+        Path("/repo"), FrozenOrderedDict(("a.py", "x = 1\n"))
     )
     librarian = configured_workspace.librarian(worktree)
     before = configured_workspace.opened(librarian)
@@ -59,7 +59,7 @@ def test_a_leftover_tree_interpreter_without_a_tracked_lock_cannot_change_keys()
 ):
     worktree = FakeWorktree(
         Path("/repo"),
-        FrozenOrderedDict(((".python-version", "3.15.2\n"), ("a.md", ""))),
+        FrozenOrderedDict((".python-version", "3.15.2\n"), ("a.md", "")),
     )
     fresh = configured_workspace.librarian(worktree)
     before = configured_workspace.opened(fresh)
@@ -75,13 +75,11 @@ def test_a_leftover_tree_interpreter_without_a_tracked_lock_cannot_change_keys()
 def test_a_tree_whose_interpreter_lags_the_python_pin_refuses_to_key() -> None:
     worktree = FakeWorktree(
         Path("/repo"),
-        FrozenOrderedDict((
-            (".python-version", "3.15\n"),
-            ("uv.lock", ""),
-            ("a.md", ""),
-        )),
+        FrozenOrderedDict(
+            (".python-version", "3.15\n"), ("uv.lock", ""), ("a.md", "")
+        ),
     )
-    commands = FrozenList(("scip-python index",))
+    commands = FrozenList("scip-python index")
     built = amend(
         NO_CONTENTS,
         to(
@@ -111,7 +109,7 @@ def test_a_tree_whose_interpreter_lags_the_python_pin_refuses_to_key() -> None:
 
 
 def test_a_checkout_without_an_index_refuses_to_key() -> None:
-    worktree = FakeWorktree(Path("/repo"), FrozenOrderedDict((("a.md", ""),)))
+    worktree = FakeWorktree(Path("/repo"), FrozenOrderedDict(("a.md", "")))
     unindexed = amend(
         configured_workspace.librarian(worktree),
         to(
@@ -129,7 +127,7 @@ def test_keying_refuses_an_installed_package_the_lock_doesnt_list(
     _ = settings_inputs.installed(tmp_path, "extra", top_level="extra\n")
     worktree = FakeWorktree(
         tmp_path,
-        FrozenOrderedDict((("a.py", "import ruff\n"), ("uv.lock", LOCKED))),
+        FrozenOrderedDict(("a.py", "import ruff\n"), ("uv.lock", LOCKED)),
     )
     refused = configured_workspace.librarian(worktree).keys()
     assert isinstance(refused, Unlocked)
@@ -142,7 +140,7 @@ def test_a_second_snapshot_rechecks_the_installation_in_the_same_view(
     info = settings_inputs.installed(tmp_path, "six", top_level="six\n")
     worktree = FakeWorktree(
         tmp_path,
-        FrozenOrderedDict((("a.py", "import six\n"), ("uv.lock", LOCKED))),
+        FrozenOrderedDict(("a.py", "import six\n"), ("uv.lock", LOCKED)),
     )
     app = configured_workspace.librarian(worktree)
     path = info / "RECORD"
@@ -157,11 +155,11 @@ def test_a_second_snapshot_rechecks_the_installation_in_the_same_view(
 
 
 def test_keying_refuses_an_index_built_from_older_files() -> None:
-    worktree = FakeWorktree(Path("/repo"), FrozenOrderedDict((("a.py", ""),)))
+    worktree = FakeWorktree(Path("/repo"), FrozenOrderedDict(("a.py", "")))
     meta = index_meta(
         None,
-        commands=FrozenList(("scip-python index",)),
-        sources=FrozenOrderedDict((("a.py", b"old = 1\n"),)),
+        commands=FrozenList("scip-python index"),
+        sources=FrozenOrderedDict(("a.py", b"old = 1\n")),
     )
     built = amend(
         NO_CONTENTS,
@@ -178,13 +176,11 @@ def test_keying_refuses_an_index_built_from_older_files() -> None:
             indexers=Commands(steps=built.meta.commands),
         ),
     )
-    assert librarian.keys() == IndexBehind(
-        paths=FrozenList((repo_path("a.py"),))
-    )
+    assert librarian.keys() == IndexBehind(paths=FrozenList(repo_path("a.py")))
     new_meta = index_meta(
         None,
-        commands=FrozenList(("scip-python index",)),
-        sources=FrozenOrderedDict((("a.py", b""),)),
+        commands=FrozenList("scip-python index"),
+        sources=FrozenOrderedDict(("a.py", b"")),
     )
     current = amend(
         built,
@@ -201,7 +197,7 @@ def test_keying_refuses_an_index_built_from_older_files() -> None:
 
 @pytest.mark.parametrize(
     ("file", "contents"),
-    FrozenList((
+    FrozenList(
         ("pytest.ini", "[section\n"),
         ("pytest.ini", "[pytest]\npythonpath = ../outside\n"),
         ("pytest.ini", "[pytest]\naddopts = -o pythonpath=vendor\n"),
@@ -216,15 +212,13 @@ def test_keying_refuses_an_index_built_from_older_files() -> None:
             '[tool.pytest]\naddopts = "-q"\n[tool.pytest.ini_options]\ntestpaths = ["tests"]\n',
         ),
         ("spec/pyproject.toml", "[tool.pytest]\naddopts = 2\n"),
-    )),
+    ),
 )
 def test_invalid_collection_sources_refuse_keying(
     file: str,
     contents: str,
 ) -> None:
-    worktree = FakeWorktree(
-        Path("/repo"), FrozenOrderedDict(((file, contents),))
-    )
+    worktree = FakeWorktree(Path("/repo"), FrozenOrderedDict((file, contents)))
     assert isinstance(
         configured_workspace.librarian(worktree).keys(), Miscollected
     )
@@ -232,7 +226,7 @@ def test_invalid_collection_sources_refuse_keying(
 
 @pytest.mark.parametrize(
     "path_text",
-    FrozenList((
+    FrozenList(
         "../../shared",
         "/shared",
         "D:/shared",
@@ -240,17 +234,17 @@ def test_invalid_collection_sources_refuse_keying(
         "missing/../../shared",
         "pytest.ini/../../shared",
         "../shared/basket.py/..",
-    )),
+    ),
 )
 def test_a_package_cannot_name_an_outside_or_untracked_python_root(
     path_text: str,
 ) -> None:
     worktree = FakeWorktree(
         Path("/repo"),
-        FrozenOrderedDict((
+        FrozenOrderedDict(
             ("part/pytest.ini", f"[pytest]\npythonpath = {path_text}\n"),
             ("shared/basket.py", ""),
-        )),
+        ),
     )
     assert isinstance(
         configured_workspace.librarian(worktree).keys(), Miscollected

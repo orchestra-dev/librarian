@@ -107,7 +107,7 @@ class Workers:
                     )
             return
         with ExitStack() as stack:
-            started = FrozenOrderedDict(
+            started = FrozenOrderedDict.of_pairs(
                 (
                     name,
                     workers.started(
@@ -129,21 +129,21 @@ class Workers:
         output: Output,
         last: OrderedSet[str],
     ) -> OrderedMapping[str, int]:
-        statuses = FrozenOrderedDict(
+        statuses = FrozenOrderedDict.of_pairs(
             result
             for group in (
-                FrozenOrderedDict(
+                FrozenOrderedDict.of_pairs(
                     (name, task)
                     for name, task in tasks.items()
                     if name not in last
                 ),
-                FrozenOrderedDict(
+                FrozenOrderedDict.of_pairs(
                     (name, task) for name, task in tasks.items() if name in last
                 ),
             )
             for result in self._group(group, stage=stage, output=output)
         )
-        return FrozenOrderedDict(
+        return FrozenOrderedDict.of_pairs(
             (name, statuses.get(name, workers.UNFINISHED)) for name in tasks
         )
 
@@ -159,7 +159,7 @@ class Workers:
             statuses = self._stage(tasks, stage=stage, output=output, last=last)
             if any(statuses.values()):
                 return statuses
-        return FrozenOrderedDict((name, 0) for name in tasks if stages)
+        return FrozenOrderedDict.of_pairs((name, 0) for name in tasks if stages)
 
 
 @final

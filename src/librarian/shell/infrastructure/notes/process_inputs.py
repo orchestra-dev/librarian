@@ -32,7 +32,7 @@ class _Group:
     processes: FrozenList[ExecutionEvidence]
 
     def results(self) -> OrderedSequence[tuple[Digest, CallOutcome]]:
-        return FrozenList(
+        return FrozenList.of(
             entry
             for process in self.processes
             if isinstance(process, Evaluated)
@@ -47,10 +47,10 @@ class _Group:
         ):
             return None
         answers = self.results()
-        known = FrozenOrderedDict(answers)
+        known = FrozenOrderedDict.of_pairs(answers)
         if any(known.get(key) != outcome for key, outcome in answers):
             return None
-        fingerprints = FrozenList(
+        fingerprints = FrozenList.of(
             process.fingerprint() for process in self.processes
         )
         return LocalBinding(
@@ -58,7 +58,7 @@ class _Group:
         )
 
     def inputs(self) -> OrderedSequence[Digest]:
-        return FrozenList(
+        return FrozenList.of(
             (
                 process.calls if isinstance(process, Evaluated) else process
             ).fingerprint()
@@ -96,7 +96,7 @@ class ProcessStore:
         stored = self._load()
         if stored is None:
             return FrozenList()
-        return FrozenList(
+        return FrozenList.of(
             item
             for item in stored.group.processes
             if isinstance(item, Evaluated)
@@ -119,7 +119,7 @@ class ProcessStore:
     ) -> LocalBinding | None:
         group = _Group(
             identity=self.location.identity,
-            processes=FrozenList(
+            processes=FrozenList.of(
                 process for process in evidence if process is not None
             )
             if None not in evidence
@@ -141,7 +141,7 @@ class ProcessStore:
         stored = self._load()
         if stored is None or None in evidence:
             return None
-        current = FrozenList(
+        current = FrozenList.of(
             item.fingerprint() for item in evidence if item is not None
         )
         if stored.group.inputs() != current:

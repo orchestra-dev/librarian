@@ -98,22 +98,22 @@ def _digest(data: bytes | None) -> Digest | None:
 class _WorkingCopy(ABC):
     def __init__(self, root: Path, files: OrderedMapping[str, str]) -> None:
         self.root: Path = root
-        encoded = FrozenOrderedDict(
+        encoded = FrozenOrderedDict.of_pairs(
             (path, text.encode()) for path, text in files.items()
         )
         self._files: FrozenOrderedDict[str, bytes] = encoded
         self._staged: FrozenOrderedDict[str, bytes] = encoded
-        self._commits: FrozenList[FrozenOrderedDict[str, bytes]] = FrozenList((
-            encoded,
-        ))
+        self._commits: FrozenList[FrozenOrderedDict[str, bytes]] = FrozenList(
+            encoded
+        )
         self.read_paths: FrozenList[str] = FrozenList[str]()
         self.after_digests: Callable[[], None] | None = None
 
     def write(self, path_text: str, data: bytes | None) -> None:
         self._files = (
-            FrozenOrderedDict((*self._files.items(), (path_text, data)))
+            FrozenOrderedDict(*self._files.items(), (path_text, data))
             if data is not None
-            else FrozenOrderedDict(
+            else FrozenOrderedDict.of_pairs(
                 (name, kept)
                 for name, kept in self._files.items()
                 if name != path_text
@@ -124,7 +124,7 @@ class _WorkingCopy(ABC):
         self._staged = self._files
 
     def commit(self) -> None:
-        self._commits = FrozenList((*self._commits, self._staged))
+        self._commits = FrozenList(*self._commits, self._staged)
 
     def _revision(self, revision: str) -> FrozenOrderedDict[str, bytes]:
         found, *_ = self._commits[-1 if revision == HEAD else int(revision) :]
@@ -154,9 +154,9 @@ class _WorkingCopy(ABC):
     def changed_paths(self, base: str) -> OrderedSequence[str]:
         old = self._revision(base)
         new = self._revision(HEAD)
-        return FrozenList(
+        return FrozenList.of(
             path
-            for path in FrozenOrderedSet((*old, *new))
+            for path in FrozenOrderedSet(*old, *new)
             if old.get(path) != new.get(path)
         )
 
@@ -177,18 +177,18 @@ class FakeWorktree(_WorkingCopy):
         )
 
     def read(self, path_text: str) -> bytes | None:
-        self.read_paths = FrozenList((*self.read_paths, path_text))
+        self.read_paths = FrozenList(*self.read_paths, path_text)
         return self._files.get(path_text)
 
     @override
     def status(self) -> WorktreeStatus:
         staged = self._staged
         return WorktreeStatus(
-            tracked=FrozenOrderedSet(staged),
-            untracked=FrozenOrderedSet(
+            tracked=FrozenOrderedSet.of(staged),
+            untracked=FrozenOrderedSet.of(
                 path for path in self._files if path not in staged
             ),
-            unchanged=FrozenOrderedDict(
+            unchanged=FrozenOrderedDict.of_pairs(
                 (path, blob_id(data))
                 for path, data in staged.items()
                 if self._files.get(path) == data
@@ -200,19 +200,21 @@ class FakeWorktree(_WorkingCopy):
         *,
         status: WorktreeStatus | None = None,
     ) -> FrozenList[str]:
-        return FrozenList(self._files if status is not None else self._staged)
+        return FrozenList.of(
+            self._files if status is not None else self._staged
+        )
 
     def contents(self, path_names: Iterable[str]) -> OrderedMapping[str, bytes]:
-        wanted = FrozenList(path_names)
-        self.read_paths = FrozenList((*self.read_paths, *wanted))
-        return FrozenOrderedDict(
+        wanted = FrozenList.of(path_names)
+        self.read_paths = FrozenList(*self.read_paths, *wanted)
+        return FrozenOrderedDict.of_pairs(
             (path, data)
             for path in wanted
             if (data := self._files.get(path)) is not None
         )
 
     def stats(self, path_names: Iterable[str]) -> OrderedMapping[str, FileStat]:
-        return FrozenOrderedDict(
+        return FrozenOrderedDict.of_pairs(
             (path, FileStat(mtime_ns=_stamp(data), size=len(data)))
             for path, data in self.contents(path_names).items()
         )
@@ -235,7 +237,7 @@ class FakeWorktree(_WorkingCopy):
             source = self._staged if name in status.unchanged else self._files
             return _digest(source.get(name))
 
-        found = FrozenOrderedDict(
+        found = FrozenOrderedDict.of_pairs(
             (node.path, FileDigest(content=digest, mode=Mode.REGULAR))
             for node in tree.nodes.values()
             if isinstance(node, File)
@@ -283,9 +285,9 @@ class FakeHolds:
                     worktree=worktree,
                     expires_at=DEFAULT_TTL,
                 )
-                self._holds = FrozenList((*self._holds, held))
+                self._holds = FrozenList(*self._holds, held)
                 return ClaimResult(
-                    granted=FrozenList((held,)),
+                    granted=FrozenList(held),
                     conflicts=FrozenList(),
                     error=None,
                 )
@@ -297,7 +299,7 @@ class FakeHolds:
         renewable: Callable[[Held], bool],
     ) -> int:
         matching_renewable = filter(renewable, self.holds_for(agent))
-        items = FrozenList(matching_renewable)
+        items = FrozenList.of(matching_renewable)
         return len(items)
 
     def release(
@@ -306,7 +308,7 @@ class FakeHolds:
         *,
         revise: Callable[[Held], Held | None],
     ) -> int:
-        kept = FrozenList(
+        kept = FrozenList.of(
             revised
             for held in self._holds
             if (revised := revise(held) if held.agent == agent else held)
@@ -317,15 +319,19 @@ class FakeHolds:
         return released
 
     def holds_for(self, agent: AgentName) -> OrderedSequence[Held]:
-        return FrozenList(held for held in self._holds if held.agent == agent)
+        return FrozenList.of(
+            held for held in self._holds if held.agent == agent
+        )
 
     def active(self) -> FrozenList[Held]:
         return self._holds
 
     def drift(self, plan: Callable[[FrozenList[Held]], Drift]) -> int:
         found = plan(self._holds)
-        rebased = FrozenOrderedDict((each.hold, each) for each in found.rebased)
-        self._holds = FrozenList(
+        rebased = FrozenOrderedDict.of_pairs(
+            (each.hold, each) for each in found.rebased
+        )
+        self._holds = FrozenList.of(
             amend(
                 held, to(Held, fingerprint=moved.fingerprint, base=moved.base)
             )
@@ -333,7 +339,7 @@ class FakeHolds:
             else held
             for held in self._holds
         )
-        self._notices = FrozenList((
+        self._notices = FrozenList(
             *self._notices,
             *(
                 Notice(
@@ -344,14 +350,14 @@ class FakeHolds:
                 )
                 for number, message in enumerate(found.messages, 1)
             ),
-        ))
+        )
         return len(found.messages)
 
     def notices(self, agent: AgentName) -> FrozenList[Notice]:
-        found = FrozenList(
+        found = FrozenList.of(
             notice for notice in self._notices if notice.agent == agent
         )
-        self._notices = FrozenList(
+        self._notices = FrozenList.of(
             notice for notice in self._notices if notice.agent != agent
         )
         return found
@@ -367,12 +373,12 @@ class _GraphRead:
     indexed: FrozenOrderedSet[SymbolId] = FrozenOrderedSet()
 
     def stored_symbols(self) -> OrderedSequence[Symbol]:
-        return FrozenList(
+        return FrozenList.of(
             symbol for file in self.files.values() for symbol in file.symbols
         )
 
     def definitions(self, targets: EditSources) -> OrderedSequence[Symbol]:
-        return FrozenList(
+        return FrozenList.of(
             symbol
             for symbol in self.stored_symbols()
             if symbol.id in targets.symbols or symbol.id.path in targets.modules
@@ -383,13 +389,13 @@ class _GraphRead:
 
     def direct_uses(self, sources: EditSources) -> Graph:
         current = self.definitions(sources)
-        seeds = FrozenOrderedSet(symbol.id for symbol in current)
-        edges = FrozenList(
+        seeds = FrozenOrderedSet.of(symbol.id for symbol in current)
+        edges = FrozenList.of(
             edge for edge in self.symbol_edges() if edge.src in seeds
         )
-        visible = seeds | FrozenOrderedSet(edge.dst for edge in edges)
+        visible = seeds | FrozenOrderedSet.of(edge.dst for edge in edges)
         return Graph.of(
-            symbols=FrozenList(
+            symbols=FrozenList.of(
                 symbol
                 for symbol in self.stored_symbols()
                 if symbol.id in visible
@@ -399,27 +405,29 @@ class _GraphRead:
 
     def _fixtures(self) -> FrozenList[Edge]:
         sites = self.files.values()
-        tree = file_tree(FrozenList(self.files))
+        tree = file_tree(FrozenList.of(self.files))
         input_fixture_edges = fixture_edges(
-            FrozenList(req for site in sites for req in site.requests),
-            fixtures=FrozenList(
+            FrozenList.of(req for site in sites for req in site.requests),
+            fixtures=FrozenList.of(
                 each for site in sites for each in site.fixtures
             ),
             tree=tree,
             collection=self.collection,
             inherited=self.edges,
         )
-        return FrozenList(input_fixture_edges)
+        return FrozenList.of(input_fixture_edges)
 
     def symbol_edges(self) -> FrozenList[Edge]:
-        return FrozenList((*self.edges, *self._fixtures()))
+        return FrozenList(*self.edges, *self._fixtures())
 
     def caller_ids(
         self,
         targets: OrderedSequence[SymbolId],
     ) -> OrderedSequence[SymbolId]:
-        known = FrozenOrderedSet(symbol.id for symbol in self.stored_symbols())
-        return FrozenList(
+        known = FrozenOrderedSet.of(
+            symbol.id for symbol in self.stored_symbols()
+        )
+        return FrozenList.of(
             edge.src
             for edge in self.symbol_edges()
             if edge.dst in targets and edge.src in known
@@ -427,12 +435,12 @@ class _GraphRead:
 
     def mentions(self) -> Mentions:
         return Mentions(
-            literals=FrozenOrderedDict(
+            literals=FrozenOrderedDict.of_pairs(
                 found
                 for each in self.files.values()
                 for found in each.literals.items()
             ),
-            position_readers=FrozenOrderedSet(
+            position_readers=FrozenOrderedSet.of(
                 reader
                 for each in self.files.values()
                 for reader in each.position_readers
@@ -459,8 +467,8 @@ class _GraphRead:
         )
 
     def file_imports(self, packages: PackageGraph) -> ImportRows:
-        items_imports = FrozenList(self._imports())
-        files = FrozenList(map(str, self.files))
+        items_imports = FrozenList.of(self._imports())
+        files = FrozenList.of(map(str, self.files))
         return import_rows(
             items_imports,
             names=FrozenList(),
@@ -474,39 +482,39 @@ class _GraphRead:
         *,
         packages: PackageGraph,
     ) -> ChangedRows:
-        named = FrozenOrderedSet(str(path) for path in paths)
+        named = FrozenOrderedSet.of(str(path) for path in paths)
         rows = self.file_imports(packages)
         mentions = self.mentions()
         return ChangedRows(
-            paths=FrozenOrderedSet(paths),
+            paths=FrozenOrderedSet.of(paths),
             imports=ImportRows(
-                files=FrozenList(
+                files=FrozenList.of(
                     each for each in rows.files if each.owner.path in paths
                 ),
-                third_party=FrozenOrderedDict(
+                third_party=FrozenOrderedDict.of_pairs(
                     (path, parties)
                     for path, parties in rows.third_party.items()
                     if path in named
                 ),
             ),
-            symbols=FrozenList(
+            symbols=FrozenList.of(
                 symbol
                 for symbol in self.stored_symbols()
                 if symbol.id.path in paths
             ),
             mentions=Mentions(
-                literals=FrozenOrderedDict(
+                literals=FrozenOrderedDict.of_pairs(
                     (src, found)
                     for src, found in mentions.literals.items()
                     if src.path in paths
                 ),
-                position_readers=FrozenOrderedSet(
+                position_readers=FrozenOrderedSet.of(
                     reader
                     for reader in mentions.position_readers
                     if reader.path in paths
                 ),
             ),
-            touching=FrozenList(
+            touching=FrozenList.of(
                 edge
                 for edge in self.edges
                 if edge.src.path in paths or edge.dst.path in paths
@@ -561,8 +569,10 @@ class _GraphState(ABC):
     ) -> SyncReport:
         self._collection = collection
         stale = to_read(self._files, present=present, status=status)
-        fresh = FrozenOrderedDict((file.path, file) for file in read(stale))
-        self._files = FrozenOrderedDict(
+        fresh = FrozenOrderedDict.of_pairs(
+            (file.path, file) for file in read(stale)
+        )
+        self._files = FrozenOrderedDict.of_pairs(
             (path, file)
             for path, file in (self._files | fresh).items()
             if path in present
@@ -575,21 +585,19 @@ class _GraphState(ABC):
         return SyncReport(files=len(present), parsed=missing, removed=0)
 
     def record(self, _run: str, /, *, recordings: Iterable[Recording]) -> None:
-        self._recordings = FrozenOrderedDict((
+        self._recordings = FrozenOrderedDict(
             *self._recordings.items(),
             *((each.test, each) for each in recordings),
-        ))
+        )
 
     def shared_of(self, run: str | RepoPath, /) -> FrozenList[Recording]:
         match run:
             case RepoPath():
                 found = self._recordings.get(run)
-                return (
-                    FrozenList((found,)) if found is not None else FrozenList()
-                )
+                return FrozenList(found) if found is not None else FrozenList()
             case _:
                 pass
-        return FrozenList(self._recordings.values())
+        return FrozenList.of(self._recordings.values())
 
     def recorded_tests(
         self,
@@ -607,7 +615,7 @@ class _GraphState(ABC):
     ) -> Environment:
         match self._environment:
             case (kept, found) if (
-                kept == digest and found.listing == FrozenList(listing)
+                kept == digest and found.listing == FrozenList.of(listing)
             ):
                 return found
             case _:
@@ -624,7 +632,7 @@ class FakeGraph(_GraphState):
     def _reader(self) -> _GraphRead:
         return _GraphRead(
             root=self.synced(),
-            files=FrozenOrderedDict(
+            files=FrozenOrderedDict.of_pairs(
                 (path, parsed(path, data=file.data, parsers=parser_for))
                 for file in self._files.values()
                 if isinstance(path := parse_path(file.path), RepoPath)
@@ -640,8 +648,8 @@ class FakeGraph(_GraphState):
         self,
         symbol_ids: Iterable[SymbolId],
     ) -> OrderedMapping[SymbolId, Symbol]:
-        wanted = FrozenOrderedSet(symbol_ids)
-        return FrozenOrderedDict(
+        wanted = FrozenOrderedSet.of(symbol_ids)
+        return FrozenOrderedDict.of_pairs(
             (symbol.id, symbol)
             for symbol in self.stored_symbols()
             if symbol.id in wanted
@@ -661,7 +669,7 @@ class FakeGraph(_GraphState):
             parser=Digest("parser"),
             projection=Digest(self._stamp) if self._stamp is not None else None,
             fixture_config=fixture_config(self._collection),
-            files=FrozenOrderedDict(
+            files=FrozenOrderedDict.of_pairs(
                 (SyncedFilePath(path), Digest(file.hash))
                 for path, file in self._files.items()
             ),
@@ -673,8 +681,8 @@ class FakeGraph(_GraphState):
         *,
         kinds: Iterable[EdgeKind] | None = None,
     ) -> OrderedSequence[Edge]:
-        allowed = FrozenOrderedSet(kinds) if kinds is not None else None
-        return FrozenList(
+        allowed = FrozenOrderedSet.of(kinds) if kinds is not None else None
+        return FrozenList.of(
             edge
             for edge in self._edges
             if edge.dst == symbol_id
@@ -687,8 +695,8 @@ class FakeGraph(_GraphState):
         *,
         kinds: Iterable[EdgeKind] | None = None,
     ) -> OrderedSequence[Edge]:
-        allowed = FrozenOrderedSet(kinds) if kinds is not None else None
-        return FrozenList(
+        allowed = FrozenOrderedSet.of(kinds) if kinds is not None else None
+        return FrozenList.of(
             edge
             for edge in self._edges
             if edge.src == symbol_id

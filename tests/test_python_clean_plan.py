@@ -39,7 +39,7 @@ def test_clean_plan_rechecks_missing_imports(tmp_path: Path) -> None:
     _ = init_repository(tmp_path)
     caller = PurePosixPath("caller.py")
     _ = (tmp_path / caller).write_text("import provider")
-    files = FrozenOrderedDict[PurePosixPath, str](((caller, "runtime"),))
+    files = FrozenOrderedDict[PurePosixPath, str]((caller, "runtime"))
     first = python_clean_plan(
         tmp_path,
         files=files,
@@ -82,10 +82,7 @@ def test_clean_plan_tracks_stub_precedence_and_unrelated_files(
     _ = (tmp_path / "provider.py").write_text("Flag = int")
     plan = python_clean_plan(
         tmp_path,
-        files=FrozenOrderedDict((
-            (caller, "runtime"),
-            (unrelated, "runtime"),
-        )),
+        files=FrozenOrderedDict((caller, "runtime"), (unrelated, "runtime")),
         policy=DEFAULT,
         local=BOOLEAN,
     )
@@ -100,10 +97,7 @@ def test_clean_plan_tracks_stub_precedence_and_unrelated_files(
     _ = (tmp_path / "provider.pyi").write_text("Flag = bool")
     next_plan = python_clean_plan(
         tmp_path,
-        files=FrozenOrderedDict((
-            (caller, "runtime"),
-            (unrelated, "runtime"),
-        )),
+        files=FrozenOrderedDict((caller, "runtime"), (unrelated, "runtime")),
         policy=DEFAULT,
         local=BOOLEAN,
     )
@@ -120,10 +114,9 @@ def test_clean_plan_rejects_unknown_lookups_and_raw_findings(
     _ = (tmp_path / unknown).write_text("import broken")
     _ = (tmp_path / finding).write_text("Flag = bool")
     _ = (tmp_path / "broken.py").write_text("Flag =")
-    files = FrozenOrderedDict[PurePosixPath, str]((
-        (unknown, "runtime"),
-        (finding, "runtime"),
-    ))
+    files = FrozenOrderedDict[PurePosixPath, str](
+        (unknown, "runtime"), (finding, "runtime")
+    )
     first = python_clean_plan(
         tmp_path,
         files=files,
@@ -153,7 +146,7 @@ def test_clean_plan_requires_same_role_policy_and_enforcement(
     _ = init_repository(root)
     caller = PurePosixPath("caller.py")
     _ = (root / caller).write_text("Flag = int")
-    files = FrozenOrderedDict[PurePosixPath, str](((caller, "runtime"),))
+    files = FrozenOrderedDict[PurePosixPath, str]((caller, "runtime"))
     first = python_clean_plan(
         root,
         files=files,
@@ -167,7 +160,7 @@ def test_clean_plan_requires_same_role_policy_and_enforcement(
 
     role_changed = python_clean_plan(
         root,
-        files=FrozenOrderedDict(((caller, "test"),)),
+        files=FrozenOrderedDict((caller, "test")),
         policy=DEFAULT,
         local=BOOLEAN,
     )
@@ -197,7 +190,7 @@ def test_clean_plan_rejects_foreign_evidence(tmp_path: Path) -> None:
     caller = PurePosixPath("caller.py")
     _ = (root / caller).write_text("Flag = int")
     _ = (peer / caller).write_text("Flag = int")
-    files = FrozenOrderedDict[PurePosixPath, str](((caller, "runtime"),))
+    files = FrozenOrderedDict[PurePosixPath, str]((caller, "runtime"))
     first = python_clean_plan(
         root,
         files=files,
@@ -232,7 +225,7 @@ def test_clean_plan_discards_corrupt_evidence(tmp_path: Path) -> None:
     _ = init_repository(tmp_path)
     caller = PurePosixPath("caller.py")
     _ = (tmp_path / caller).write_text("Flag = int")
-    files = FrozenOrderedDict[PurePosixPath, str](((caller, "runtime"),))
+    files = FrozenOrderedDict[PurePosixPath, str]((caller, "runtime"))
     first = python_clean_plan(
         tmp_path,
         files=files,
@@ -268,7 +261,7 @@ def test_each_check_binds_its_own_verified_files(tmp_path: Path) -> None:
     def plan(check: LocalCheck) -> PythonCleanPlan:
         return python_clean_plan(
             tmp_path,
-            files=FrozenOrderedDict(((caller, "runtime"),)),
+            files=FrozenOrderedDict((caller, "runtime")),
             policy=DEFAULT,
             local=check,
         )
@@ -300,7 +293,7 @@ def test_parser_changes_invalidate_reuse_and_publication(
     def plan() -> PythonCleanPlan:
         return python_clean_plan(
             tmp_path,
-            files=FrozenOrderedDict(((caller, "runtime"),)),
+            files=FrozenOrderedDict((caller, "runtime")),
             policy=DEFAULT,
             local=BOOLEAN,
         )
@@ -332,10 +325,8 @@ def test_rule_edits_and_drift_invalidate_clean_results(tmp_path: Path) -> None:
     def plan() -> PythonCleanPlan:
         return python_clean_plan(
             tmp_path,
-            files=FrozenOrderedDict(((caller, "runtime"),)),
-            policy=PythonScanPolicy(
-                key="", implementations=FrozenList((rule,))
-            ),
+            files=FrozenOrderedDict((caller, "runtime")),
+            policy=PythonScanPolicy(key="", implementations=FrozenList(rule)),
             local=BOOLEAN,
         )
 
@@ -366,9 +357,9 @@ def test_new_helper_in_a_scanner_package_invalidates_its_proofs(
     def plan() -> PythonCleanPlan:
         return python_clean_plan(
             tmp_path,
-            files=FrozenOrderedDict(((caller, "ordinary"),)),
+            files=FrozenOrderedDict((caller, "ordinary")),
             policy=PythonScanPolicy(
-                key="", implementations=FrozenList((package,))
+                key="", implementations=FrozenList(package)
             ),
             local=SYMBOLS,
         )
@@ -412,9 +403,9 @@ def test_replay_requires_unchanged_parsed_parents_and_native_rules(
     def plan() -> PythonCleanPlan:
         return python_clean_plan(
             tmp_path,
-            files=FrozenOrderedDict(((caller, "runtime"),)),
+            files=FrozenOrderedDict((caller, "runtime")),
             policy=PythonScanPolicy(
-                key="", implementations=FrozenList((native.parent,))
+                key="", implementations=FrozenList(native.parent)
             ),
             local=SYMBOLS,
         )
@@ -449,7 +440,7 @@ PROVIDER: Final = (
 def _caller_plan(tmp_path: Path) -> PythonCleanPlan:
     return python_clean_plan(
         tmp_path,
-        files=FrozenOrderedDict(((CALLER, "runtime"),)),
+        files=FrozenOrderedDict((CALLER, "runtime")),
         policy=DEFAULT,
         local=SYMBOLS,
     )
@@ -557,18 +548,20 @@ def test_each_caller_proves_only_the_interface_it_observed(
     _ = init_repository(tmp_path)
     provider = tmp_path / "provider.py"
     _ = provider.write_text("def run():\n    return value\n")
-    readers = FrozenList(
+    readers = FrozenList.of(
         PurePosixPath(f"{kind}.py")
         for kind in ("body", "raw", "module", "search", "site", "source")
     )
-    paths = FrozenList((CALLER, *readers))
+    paths = FrozenList(CALLER, *readers)
     for file in paths:
         _ = (tmp_path / file).write_text("from provider import run\n")
 
     def plan() -> PythonCleanPlan:
         return python_clean_plan(
             tmp_path,
-            files=FrozenOrderedDict((path, "runtime") for path in paths),
+            files=FrozenOrderedDict.of_pairs(
+                (path, "runtime") for path in paths
+            ),
             policy=DEFAULT,
             local=BOOLEAN,
         )
@@ -579,7 +572,7 @@ def test_each_caller_proves_only_the_interface_it_observed(
         _inspect(first, path=path, source=source)
         first.report(path, completion=PythonScanCompletion.COMPLETE, findings=0)
     assert first.finish()
-    assert FrozenList(first.recorded) == paths
+    assert FrozenList.of(first.recorded) == paths
     _ = provider.write_text("def run():\n    return other\n")
     changed = plan()
     assert _decision(changed, CALLER).reuse
@@ -598,14 +591,14 @@ def _feature_plan(
         calls.add("evaluate", request)
         source = read("library").source
         return (
-            FrozenOrderedSet((request,))
+            FrozenOrderedSet(request)
             if source is not None
             else FrozenOrderedSet()
         )
 
     return python_clean_plan(
         root,
-        files=FrozenOrderedDict(((CALLER, "runtime"),)),
+        files=FrozenOrderedDict((CALLER, "runtime")),
         policy=PythonScanPolicy(
             key="",
             implementations=FrozenList(),

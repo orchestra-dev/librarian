@@ -95,9 +95,9 @@ def test_a_share_reads_the_named_whole() -> None:
 def test_a_category_requires_every_selector_it_names() -> None:
     category = Category(
         name="tables",
-        paths=FrozenList((Glob("data/**"), Glob("*.rs"))),
-        kinds=FrozenList(("constant",)),
-        roles=FrozenList(("code",)),
+        paths=FrozenList(Glob("data/**"), Glob("*.rs")),
+        kinds=FrozenList("constant"),
+        roles=FrozenList("code"),
         share=Share(measure="literals", at_least=0.25),
     )
     table = _subject("data/a/b.py", kind="constant", counts=TABLE)
@@ -117,17 +117,17 @@ def test_a_category_requires_every_selector_it_names() -> None:
 
 def test_the_first_matching_category_names_the_subject() -> None:
     profile = Profile(
-        categories=FrozenList((
-            Category(name="first", kinds=FrozenList(("function",))),
+        categories=FrozenList(
+            Category(name="first", kinds=FrozenList("function")),
             Category(name="second"),
-        ))
+        )
     )
     assert profile.category(_subject()) == "first"
     assert profile.category(_subject(kind="class")) == "second"
 
 
 def test_a_glob_matches_whole_paths() -> None:
-    globs = FrozenList((Glob("@deps/**"),))
+    globs = FrozenList(Glob("@deps/**"))
     assert matches(PurePosixPath("@deps/a/b.py"), globs=globs)
     assert not matches(PurePosixPath("src/@deps/b.py"), globs=globs)
     assert not matches(PurePosixPath("a.py"), globs=FrozenList[Glob]())
@@ -157,7 +157,7 @@ def test_a_profile_adds_measures_to_the_built_in_ones() -> None:
     parsed = Toml(Profile).parse(PROFILE_TEXT)
     assert isinstance(parsed, Ok)
     profile = parsed.value
-    assert FrozenList(measure_names(profile)) == (
+    assert FrozenList.of(measure_names(profile)) == (
         TOKENS,
         LINES,
         *BUILT_IN,
@@ -167,16 +167,16 @@ def test_a_profile_adds_measures_to_the_built_in_ones() -> None:
     assert profile.syntax.get("unwraps") == Syntax(
         queries=FrozenOrderedDict.of({Grammar.RUST: "(identifier) @count"})
     )
-    assert profile.ignore == FrozenList((Glob("vendor/**"),))
-    assert profile.categories == FrozenList((
+    assert profile.ignore == FrozenList(Glob("vendor/**"))
+    assert profile.categories == FrozenList(
         Category(
             name="generated",
-            paths=FrozenList((Glob("**/generated/**"),)),
-            kinds=FrozenList(("constant",)),
-            roles=FrozenList(("code",)),
+            paths=FrozenList(Glob("**/generated/**")),
+            kinds=FrozenList("constant"),
+            roles=FrozenList("code"),
             share=Share(measure="literals", at_least=0.5, of=LINES, over=4),
-        ),
-    ))
+        )
+    )
     assert profile.scales == FrozenOrderedDict.of({
         "size": Scale(
             measures=FrozenOrderedDict.of({TOKENS: 1.0, "unwraps": 2.5}),

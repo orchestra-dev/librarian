@@ -27,11 +27,9 @@ from tests.fakes import FakeCallers
 from tests.note_repositories import Clones, repositories
 from tests.support import BILLING, FakeClock, commit, init, stage
 
-SPAWNS: Final = FrozenOrderedSet((
-    "subprocess.Popen",
-    "os.posix_spawn",
-    "os.exec",
-))
+SPAWNS: Final = FrozenOrderedSet(
+    "subprocess.Popen", "os.posix_spawn", "os.exec"
+)
 CURRENT: Final = "PYTEST_CURRENT_TEST"
 PR_AUTHORIZATION: Final = (
     "tests/test_outcome_publication.py::test_github_state_authorizes"
@@ -39,14 +37,14 @@ PR_AUTHORIZATION: Final = (
 BACKUPS: Final = "tests/test_outcome_transport.py::test_fresh_backups"
 INDEXING: Final = "tests/test_own_key_determinism.py::"
 PROFILE_RUN: Final = "tests/test_key_determinism.py::test_shop_quotes_use_the_tracked_tree_in_both_caller_environments"
-QUOTE_RUN: Final = FrozenList((
-    support.PYTHON,
-    *PYTEST,
-    *NO_CACHE,
-    "tests/test_billing.py::test_quote",
-))
+QUOTE_RUN: Final = FrozenList(
+    support.PYTHON, *PYTEST, *NO_CACHE, "tests/test_billing.py::test_quote"
+)
 INDEXER_COMMANDS: Final = (UV_SYNC, UV_RUN)
-PYTHON_BUILD: Final = (FrozenList(split(NPM_CI)), FrozenList(split(WEBPACK)))
+PYTHON_BUILD: Final = (
+    FrozenList.of(split(NPM_CI)),
+    FrozenList.of(split(WEBPACK)),
+)
 
 
 def _records(arguments: OrderedSequence[object]) -> bool:
@@ -66,13 +64,13 @@ def _records(arguments: OrderedSequence[object]) -> bool:
         case (_, command, *_) if isinstance(command, Iterable) and environ.get(
             CURRENT, ""
         ).startswith(PROFILE_RUN):
-            return FrozenList(command) == QUOTE_RUN
+            return FrozenList.of(command) == QUOTE_RUN
         case _:
             return False
 
 
 def _launches(command: Iterable[object]) -> bool:
-    words = FrozenList(map(str, command))
+    words = FrozenList.of(map(str, command))
     first = next(iter(words), "")
     program = Path(first).resolve()
     pinned = program.is_relative_to(indexer_cache(environ).resolve())
@@ -84,7 +82,7 @@ def _launches(command: Iterable[object]) -> bool:
 
 
 def _installs(command: Iterable[object], *, cwd: Path) -> bool:
-    words = FrozenList(map(str, command))
+    words = FrozenList.of(map(str, command))
     cache = indexer_cache(environ).resolve()
     folder = cwd.resolve()
     return words in PYTHON_BUILD and folder.is_relative_to(
@@ -138,7 +136,7 @@ def _transports_outcomes(arguments: OrderedSequence[object]) -> bool:
     current = environ.get(CURRENT, "")
     match arguments:
         case (str(program), command, *_) if isinstance(command, Iterable):
-            words = FrozenList(map(str, command))
+            words = FrozenList.of(map(str, command))
         case _:
             return False
     executable = Path(program).name
@@ -174,7 +172,7 @@ def _transports_outcomes(arguments: OrderedSequence[object]) -> bool:
 def _refuse(event: str, arguments: Iterable[object]) -> None:
     if event not in SPAWNS:
         return
-    args = FrozenList(arguments)
+    args = FrozenList.of(arguments)
     if not (_records(args) or _indexes(args) or _transports_outcomes(args)):
         pytest.fail(f"a test started a process: {event}", pytrace=False)
 

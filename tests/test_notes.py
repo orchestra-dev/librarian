@@ -77,8 +77,8 @@ def test_a_session_keeps_all_its_recordings_in_one_snapshot(
         module=module_ran("tests/test_rates.py", body=Digest("6f")),
         cases=FrozenList(),
     )
-    store.put(FrozenList((NOTED_RECORDING,)))
-    store.put(FrozenList((other, NOTED_RECORDING)))
+    store.put(FrozenList(NOTED_RECORDING))
+    store.put(FrozenList(other, NOTED_RECORDING))
     assert note_repositories.history(clones.ours) == 1
     modules = Log(repository=clones.ours, ref=RUNS_REF, wire=MODULE)
     first_module = about_run(module_name(NOTED_RECORDING.module))
@@ -137,7 +137,7 @@ def test_sync_shares_the_closure_but_keeps_distinct_opened_paths(
     RecordingNotes(repository=clones.ours).put((SHOP_RECORDING,))
     other = amend(SHOP_CASE, to(CaseRecording, opened=CENTS.opened))
     RecordingNotes(repository=clones.theirs).put((
-        amend(SHOP_RECORDING, to(Recording, cases=FrozenList((other,)))),
+        amend(SHOP_RECORDING, to(Recording, cases=FrozenList(other))),
     ))
     for repository in (clones.ours, clones.theirs):
         assert sync(
@@ -215,7 +215,7 @@ def _from_source(data: bytes) -> Recording:
     body = body_of(entry(defined, CENTS.test))
     ran = amend(CENTS, to(CaseRecording, body=body))
     return amend(
-        NOTED_RECORDING, to(Recording, module=module, cases=FrozenList((ran,)))
+        NOTED_RECORDING, to(Recording, module=module, cases=FrozenList(ran))
     )
 
 
@@ -284,7 +284,7 @@ def test_pruning_keeps_recent_bodies_young_runs_and_opaque_entries(
         young,
     ))
     other = note_repositories.about(clones.ours, "opaque")
-    note_repositories.runs(clones.ours).add(FrozenOrderedDict(((other, 7),)))
+    note_repositories.runs(clones.ours).add(FrozenOrderedDict((other, 7)))
     assert isinstance(_prune(clones.ours), Synced)
     cases = Log(repository=clones.remote, ref=RUNS_REF, wire=CASE)
     assert cases.get(_case_id(recent))
@@ -369,7 +369,7 @@ def test_duplicate_runs_from_another_clone_keep_the_newer_date(
 
 
 def test_the_notes_sync_command_shares_the_recordings(clones: Clones) -> None:
-    RecordingNotes(repository=clones.ours).put(FrozenList((NOTED_RECORDING,)))
+    RecordingNotes(repository=clones.ours).put(FrozenList(NOTED_RECORDING))
     assert (
         main(
             ("--repo", clones.ours.workdir, "notes", "sync"),
@@ -395,10 +395,8 @@ def test_runs_snapshot_retries_after_a_concurrent_publication(
     clones: Clones,
 ) -> None:
     shared = note_repositories.about(clones.ours, "test")
-    note_repositories.runs(clones.ours).add(FrozenOrderedDict(((shared, 1),)))
-    note_repositories.runs(clones.theirs).add(
-        FrozenOrderedDict(((shared, TWO),))
-    )
+    note_repositories.runs(clones.ours).add(FrozenOrderedDict((shared, 1)))
+    note_repositories.runs(clones.theirs).add(FrozenOrderedDict((shared, TWO)))
 
     def publish_concurrent_runs(
         remote: SnapshotRemote,
@@ -426,39 +424,39 @@ def test_runs_snapshot_retries_after_a_concurrent_publication(
     assert note_repositories.history(clones.remote) == 1
 
 
-@pytest.mark.parametrize("invalid", FrozenList((b"1\n", b"\xff\n")))
+@pytest.mark.parametrize("invalid", FrozenList(b"1\n", b"\xff\n"))
 def test_unreadable_evidence_prevents_reuse_until_a_new_run(
     clones: Clones,
     invalid: bytes,
 ) -> None:
     repository = clones.ours
     outcomes = Outcomes(repository=repository)
-    outcomes.put(FrozenOrderedDict(((UNIT, PASSED),)))
+    outcomes.put(FrozenOrderedDict((UNIT, PASSED)))
     current = repository.lookup_reference(LOCAL_OUTCOMES).peel(Commit)
     key = about_key(UNIT)
     [bucket] = current.tree
     [note] = bucket.peel(Tree)
     unreadable = repository.create_blob(note.peel(Blob).data + invalid)
-    tree = notes_tree(repository, blobs=FrozenOrderedDict(((key, unreadable),)))
+    tree = notes_tree(repository, blobs=FrozenOrderedDict((key, unreadable)))
     damaged = note_repositories.detached(repository, tree, message="unreadable")
     repository.lookup_reference(LOCAL_OUTCOMES).set_target(damaged)
     assert note_repositories.outcome(repository) is None
     snapshot = materialize(repository, keys=(UNIT,), sources=(damaged,))
     assert not repository.revparse_single(str(snapshot)).peel(Tree)
-    outcomes.put(FrozenOrderedDict(((UNIT, FAILED),)))
+    outcomes.put(FrozenOrderedDict((UNIT, FAILED)))
     assert note_repositories.outcome(repository) == FAILED
 
 
-@pytest.mark.parametrize("other", FrozenList((FAILED, PASSED)))
+@pytest.mark.parametrize("other", FrozenList(FAILED, PASSED))
 def test_local_and_published_evidence_must_agree(
     clones: Clones,
     other: Observed,
 ) -> None:
-    Outcomes(repository=clones.remote).put(FrozenOrderedDict(((UNIT, FAILED),)))
+    Outcomes(repository=clones.remote).put(FrozenOrderedDict((UNIT, FAILED)))
     tip = clones.remote.lookup_reference(LOCAL_OUTCOMES).peel(Commit).id
     _ = clones.remote.references.create(MAIN_REF, tip)
     later = amend(other, to(Observed, commit=holds.Commit("c9")))
-    Outcomes(repository=clones.ours).put(FrozenOrderedDict(((UNIT, later),)))
+    Outcomes(repository=clones.ours).put(FrozenOrderedDict((UNIT, later)))
     assert isinstance(
         fetched(
             clones.ours,
@@ -471,6 +469,6 @@ def test_local_and_published_evidence_must_agree(
     expected = (
         FAILED
         if other == FAILED
-        else NonDeterministic(observed=FrozenList((FAILED, later)))
+        else NonDeterministic(observed=FrozenList(FAILED, later))
     )
     assert note_repositories.outcome(clones.ours) == expected

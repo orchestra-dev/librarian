@@ -101,8 +101,8 @@ async def project_address(session: Attachment) -> bytes:
 
 
 async def _launch(activation: str) -> None:
-    direct = FrozenList((executable, "-I", "-B", "-m", HOST, activation))
-    scope = FrozenList((
+    direct = FrozenList(executable, "-I", "-B", "-m", HOST, activation)
+    scope = FrozenList(
         SYSTEMD,
         "--user",
         "--scope",
@@ -110,7 +110,7 @@ async def _launch(activation: str) -> None:
         "--quiet",
         "--collect",
         "--",
-    ))
+    )
     home = Path.home()
     env = FrozenOrderedDict.of({
         "PATH": defpath,
