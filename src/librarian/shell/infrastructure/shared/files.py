@@ -108,8 +108,31 @@ async def _worktree_state(
     return Ok(None)
 
 
-def worktree_state(workdir: Path, *, git_dir: Path, path: Path) -> None:
-    value(_worktree_state(workdir, git_dir=git_dir, path=path) > run)
+@do
+def shared_git_dir(git_dir: Path) -> Steps[Path, OSError]:
+    reading = (git_dir / "commondir") >> read(bytes)
+    common = yield from (reading | Ok(None))
+    if not common:
+        return git_dir
+    found = yield from ((git_dir / common.decode().strip()) >> resolved_path)
+    return found
+
+
+@do
+def state_file(
+    workdir: Path,
+    *,
+    git_dir: Path,
+    override: str | None,
+    name: str,
+) -> Steps[Path, OSError]:
+    if override:
+        path = Path(override)
+        _ = yield from (path.parent >> ensured_directory)
+        return path
+    state = git_dir / STATE_DIR
+    _ = yield from _worktree_state(workdir, git_dir=git_dir, path=state)
+    return state / name
 
 
 @do

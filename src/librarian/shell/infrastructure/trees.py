@@ -451,6 +451,10 @@ class ProjectionMode(Enum):
     UPDATE = "update"
 
 
+def tree_under(repository: Repository, *, git_dir: Path) -> TrackedTree:
+    return TrackedTree(repository=repository, path=git_dir / STATE_DIR / TREE)
+
+
 @final
 @stateful
 class _Projection:
@@ -770,10 +774,8 @@ class TrackedTree:
 
     @classmethod
     def of(cls, repository: Repository) -> TrackedTree:
-        return cls(
-            repository=repository,
-            path=resolved(Path(repository.path)) / STATE_DIR / TREE,
-        )
+        git_dir = resolved(Path(repository.path))
+        return tree_under(repository, git_dir=git_dir)
 
     @property
     def root(self) -> Path:
