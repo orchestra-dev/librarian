@@ -29,11 +29,14 @@ from librarian.core.digests import (
 )
 from librarian.core.index_view import ordered_files
 from librarian.core.indexers import IndexPlan
+from librarian.core.sync import FileStat
 from librarian.core.tree import RepoPath, parse_path
 from librarian.shell.file_reads import (
     FILE_BYTES,
     FILE_LSTAT,
+    FILE_STAT,
     file_stamp,
+    observed,
     observed_below,
     read_values,
 )
@@ -128,6 +131,28 @@ def mounted_digests(
         (path, content)
         for path, name in mounts.items()
         if (content := digests.get(name)) is not None
+    )
+
+
+@do
+def mounted_digested(
+    dependencies: Iterable[Dependency],
+) -> Steps[OrderedMapping[RepoPath, Digest], Never]:
+    located = FrozenOrderedDict.of_pairs(
+        (path, Path(dependency.location) / name)
+        for dependency in dependencies
+        for path, name in dependency.mounts().items()
+    )
+    digests = yield from observed(
+        FrozenOrderedDict.of_pairs(
+            (str(path), file) for path, file in located.items()
+        ),
+        read=_file,
+    )
+    return FrozenOrderedDict.of_pairs(
+        (path, content)
+        for path in located
+        if (content := digests.get(str(path))) is not None
     )
 
 
@@ -290,3 +315,25 @@ def tracked_digests(
     indexed: OrderedMapping[str, Digest] = NO_BLOBS,
 ) -> FrozenOrderedDict[RepoPath, FileDigest]:
     return value(digests_of(root, paths, indexed=indexed) > run)
+
+
+def _file_stats(
+    found: OrderedMapping[str, stat_result],
+) -> OrderedMapping[str, FileStat]:
+    return FrozenOrderedDict.of_pairs(
+        (path, FileStat(mtime_ns=each.st_mtime_ns, size=each.st_size))
+        for path, each in found.items()
+    )
+
+
+def file_stats(
+    locations: OrderedMapping[str, Path],
+) -> Effect[OrderedMapping[str, FileStat]]:
+    return observed(locations, read=FILE_STAT) >> _file_stats
+
+
+def file_stats_below(
+    root: Path,
+    path_names: Iterable[str],
+) -> Effect[OrderedMapping[str, FileStat]]:
+    return observed_below(root, path_names, read=FILE_STAT) >> _file_stats

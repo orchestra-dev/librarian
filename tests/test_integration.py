@@ -36,7 +36,7 @@ from librarian.shell.application import callers_at, committed_by, worktrees
 from librarian.shell.index_progress import IndexProgress, observing, tracking
 from librarian.shell.index_worker import INCOMPLETE, MESSAGES, PreparationReader
 from librarian.shell.infrastructure.callers import STATE_ENV, CallerStore
-from librarian.shell.infrastructure.graph import SCHEMA, GraphStore
+from librarian.shell.infrastructure.graph import SCHEMA, GraphStore, updating
 from librarian.shell.infrastructure.shared.database import connect, transaction
 from librarian.shell.interfaces import hook
 from librarian.shell.interfaces.cli import OK, main
@@ -150,7 +150,7 @@ def test_an_indexer_can_open_the_workspace_during_a_graph_update(
 ) -> None:
     found = librarian_at(make_repo(repo))
     assert isinstance(found.graph, GraphStore)
-    with transaction(holds_path(found)), found.graph.updating():
+    with transaction(holds_path(found)), updating(found.graph):
         other = librarian_at(repo)
         assert other.graph == found.graph
         assert holds_path(other) == holds_path(found)
