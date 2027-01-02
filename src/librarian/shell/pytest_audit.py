@@ -1,7 +1,7 @@
 from enum import StrEnum, auto
 from itertools import chain
 from secrets import token_hex
-from typing import final, override
+from typing import override
 lazy from collections.abc import Iterable, Iterator
 lazy from pathlib import Path
 

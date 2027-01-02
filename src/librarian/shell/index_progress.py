@@ -4,7 +4,7 @@ from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from functools import partial
 from threading import get_ident
-from typing import Final, Literal, Never, final
+from typing import Final, Literal, Never
 lazy from collections.abc import Generator
 
 from anyio import from_thread

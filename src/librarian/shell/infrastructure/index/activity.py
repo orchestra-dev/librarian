@@ -1,5 +1,5 @@
 from time import time
-from typing import Final, Never, final
+from typing import Final, Never
 lazy from collections.abc import Callable
 lazy from pathlib import Path
 

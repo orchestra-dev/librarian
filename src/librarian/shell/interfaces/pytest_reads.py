@@ -105,7 +105,6 @@ class Shared:
     fixture: str
 
 
-@final
 @record
 class Imported:
     module: RepoPath
