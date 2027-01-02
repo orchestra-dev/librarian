@@ -201,7 +201,7 @@ from librarian.shell.environment import (
     ProjectLock,
     Providers,
 )
-from librarian.shell.index_progress import check_request, report
+from librarian.shell.index_progress import check_request, followed, report
 from librarian.shell.infrastructure.checkout import Checkout
 from librarian.shell.infrastructure.graph import GraphStore, parser_changed
 from librarian.shell.infrastructure.holds import HoldStore
@@ -211,6 +211,7 @@ from librarian.shell.infrastructure.index.commands import (
     indexer_cache,
 )
 from librarian.shell.infrastructure.index.store import (
+    BuildRequest,
     IndexFiles,
     dependency_cache,
     first_compilation,
@@ -317,7 +318,6 @@ lazy from librarian.shell.infrastructure.callers import (
     callers_path,
 )
 lazy from librarian.shell.infrastructure.inventory import save_inventory
-lazy from librarian.shell.infrastructure.trees import PrepareTree
 lazy from librarian.shell.outcome_request import Publication
 lazy from librarian.shell.process_environment import (
     EnvironmentVariables,
@@ -670,15 +670,13 @@ class Index(Protocol):
 
     def rebuild(self, root: Path, /) -> bool: ...
 
-    def build(
+    def building[E](
         self,
-        root: Path,
+        request: BuildRequest,
         /,
         *,
-        plan: IndexPlan,
-        indexer: Indexer,
-        snapshot: Callable[[], BuildSources],
-    ) -> IndexView | None: ...
+        sourcing: Effect[BuildSources, E],
+    ) -> Effect[IndexView | None, E | OSError | Malformed]: ...
 
 
 class Tree(Protocol):
@@ -688,11 +686,19 @@ class Tree(Protocol):
         self,
     ) -> Effect[TreeSync | EnvironmentFailed, OSError | Malformed]: ...
 
-    def indexing(
+    def preparing(
         self,
+        policy: IndexPolicy,
+        /,
+    ) -> Effect[TreeSync | EnvironmentFailed, OSError | Malformed]: ...
+
+    def admitted[T, E](
+        self,
+        work: Effect[T, E],
+        /,
         *,
         policy: IndexPolicy,
-    ) -> AbstractContextManager[PrepareTree]: ...
+    ) -> Effect[T, E | OSError]: ...
 
     def run(
         self,
@@ -2934,6 +2940,122 @@ class _IndexNeeds:
 
 
 @final
+class _Captured:
+    def __init__(
+        self,
+        sourcing: Effect[BuildSources, InstallationError],
+    ) -> None:
+        self._sourcing: Final = sourcing
+        self.taken: BuildSources | None = None
+
+    def _keep(self, taken: BuildSources) -> BuildSources:
+        self.taken = taken
+        return taken
+
+    def capturing(self) -> Effect[BuildSources, InstallationError]:
+        return self._sourcing >> self._keep
+
+    def recheck(self, check: Callable[[BuildSources], None]) -> None:
+        report("Rechecking compiler inputs after waiting")
+        if self.taken is not None:
+            check(self.taken)
+
+
+@final
+@stateful
+class _Unviewed:
+    selected: _PreparedIndex
+
+
+type _Unbuilt = InstallationError | OSError | Malformed
+
+
+def _building(
+    indexes: _Indexes,
+    root: Path,
+    *,
+    selected: _PreparedIndex,
+    policy: IndexPolicy,
+) -> Effect[IndexView | None, _Unbuilt]:
+    sourcing = indexes.needs.sourcing(selected.reads)
+    if indexes.recheck is None:
+        capture, resumed = sourcing, None
+    else:
+        sources = _Captured(sourcing)
+        capture = sources.capturing()
+        resumed = partial(sources.recheck, indexes.recheck)
+    match indexes.repo.indexer:
+        case ProcessIndexer() as process:
+            indexer = amend(
+                process,
+                to(
+                    ProcessIndexer,
+                    policy=policy,
+                    directories=indexes.directories,
+                    resumed=resumed,
+                ),
+            )
+        case other:
+            indexer = other
+    request = BuildRequest(root=root, plan=selected.plan, indexer=indexer)
+    return indexes.repo.index.building(request, sourcing=capture)
+
+
+@do
+def _locked_rebuild(
+    indexes: _Indexes,
+    initial: _PreparedIndex,
+    *,
+    policy: IndexPolicy,
+) -> Steps[_PreparedIndex | EnvironmentFailed | _Unviewed, _Unbuilt]:
+    check_request()
+    needs = indexes.needs
+    if (yield from initial.view.superseding()):
+        selected = yield from needs.selecting(initial.check)
+        if not (yield from needs.needing(selected)):
+            return selected
+    else:
+        selected = initial
+    match (yield from indexes.repo.tree.preparing(policy)):
+        case EnvironmentFailed() as failure:
+            return failure
+        case synced:
+            updated = yield from _building(
+                indexes, synced.root, selected=selected, policy=policy
+            )
+    if updated is None:
+        return _Unviewed(selected=selected)
+    return amend(
+        selected,
+        to(_PreparedIndex, view=updated, check=DependencyCheck.BEFORE_BUILD),
+    )
+
+
+@do
+def _rebuilding(
+    indexes: _Indexes,
+    initial: _PreparedIndex,
+    *,
+    policy: IndexPolicy,
+) -> Steps[_PreparedIndex | EnvironmentFailed, _Unbuilt]:
+    report("Preparing the tracked worktree for compiler indexing")
+    work = _locked_rebuild(indexes, initial, policy=policy)
+    match (yield from indexes.repo.tree.admitted(work, policy=policy)):
+        case _Unviewed(selected=selected):
+            view = yield from indexes.repo.index.viewing()
+            return amend(
+                selected,
+                to(
+                    _PreparedIndex,
+                    view=view,
+                    check=DependencyCheck.BEFORE_BUILD,
+                ),
+            )
+        case done:
+            return done
+
+
+@final
 @stateful
 class _Indexes:
     repo: _Repository
@@ -2953,12 +3075,6 @@ class _Indexes:
     def dependencies(self, reads: ConfigReads) -> OrderedSequence[Dependency]:
         return raised(self.needs.depending(reads) > run)
 
-    def build_sources(
-        self,
-        reads: ConfigReads,
-    ) -> BuildSources:
-        return raised(self.needs.sourcing(reads) > run)
-
     def needed(
         self,
         selected: _PreparedIndex,
@@ -2969,42 +3085,6 @@ class _Indexes:
 
     def selection(self, check: DependencyCheck) -> _PreparedIndex:
         return value(self.needs.selecting(check) > run)
-
-    def _build(
-        self,
-        root: Path,
-        *,
-        selected: _PreparedIndex,
-        policy: IndexPolicy,
-    ) -> IndexView | None:
-        capture = partial(self.build_sources, selected.reads)
-        snapshot = cache(capture) if self.recheck is not None else capture
-
-        def resumed() -> None:
-            if self.recheck is None:
-                return
-            report("Rechecking compiler inputs after waiting")
-            self.recheck(snapshot())
-
-        match self.repo.indexer:
-            case ProcessIndexer() as process:
-                indexer = amend(
-                    process,
-                    to(
-                        ProcessIndexer,
-                        policy=policy,
-                        directories=self.directories,
-                        resumed=resumed if self.recheck is not None else None,
-                    ),
-                )
-            case other:
-                indexer = other
-        return self.repo.index.build(
-            root,
-            plan=selected.plan,
-            indexer=indexer,
-            snapshot=snapshot,
-        )
 
     @catching(InstallationError)
     def build_index(
@@ -3028,30 +3108,8 @@ class _Indexes:
         *,
         policy: IndexPolicy,
     ) -> _PreparedIndex | EnvironmentFailed:
-        report("Preparing the tracked worktree for compiler indexing")
-        with self.repo.tree.indexing(policy=policy) as prepare:
-            check_request()
-            if initial.view.superseded():
-                selected = self.selection(initial.check)
-                if not self.needed(selected):
-                    return selected
-            else:
-                selected = initial
-            match prepare():
-                case EnvironmentFailed() as failure:
-                    return failure
-                case synced:
-                    updated = self._build(
-                        synced.root, selected=selected, policy=policy
-                    )
-        return amend(
-            selected,
-            to(
-                _PreparedIndex,
-                view=updated if updated is not None else self.repo.index.view(),
-                check=DependencyCheck.BEFORE_BUILD,
-            ),
-        )
+        rebuilding = _rebuilding(self, initial, policy=policy)
+        return raised(followed(rebuilding) > run)
 
     @catching(InstallationError)
     def reopened(

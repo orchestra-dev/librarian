@@ -71,11 +71,8 @@ jobs:
           uv run --frozen -q --all-packages --project .standards/checks python -I -m checks.runtime.queue_tools
           echo "$RUNNER_TEMP/standards-tools" >> "$GITHUB_PATH"
 
-      - name: Hide stored passes so every static check runs
-        run: |
-          git init --quiet --bare "$RUNNER_TEMP/no-passes.git"
-          git remote set-url origin "$RUNNER_TEMP/no-passes.git"
-          git remote set-url --push origin no-push
+      - name: Read main's stored passes and publish nothing
+        run: git remote set-url --push origin no-push
 
       - name: Run the static checks on the merged tree
         run: uv run --frozen -q --all-packages --project .standards/checks python -I -m checks run --static

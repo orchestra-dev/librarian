@@ -4,7 +4,8 @@ lazy from pathlib import Path
 from std.collections import FrozenOrderedDict
 
 from librarian.core.indexers import BuildSources, IndexPlan
-from librarian.shell.infrastructure.index.store import IndexFiles
+from librarian.shell.infrastructure.index.store import BuildRequest, IndexFiles
+from tests import index_builds
 from tests.indexer import RecordedIndex
 from tests.scip_fixtures import index
 from tests.test_scip_edges import DEFINITION, document, occurrence
@@ -49,7 +50,9 @@ def build(
         )
 
     files = IndexFiles.beside(root / "graph.db", override=None, cache=root)
-    _ = files.build(
-        root, plan=plan, indexer=RecordedIndex(data=data), snapshot=taken
+    _ = index_builds.build(
+        files,
+        BuildRequest(root=root, plan=plan, indexer=RecordedIndex(data=data)),
+        snapshot=taken,
     )
     return files
