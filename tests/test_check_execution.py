@@ -528,10 +528,36 @@ def test_a_rejected_audit_completes_the_run_without_a_reusable_pass(
     rejected = session.execute(
         program, initial=FrozenList[str](), driver=driver, store=store
     )
-    settled = program.plan.demoted(FrozenOrderedSet(key))
+    coverage = rejected.coverage
     assert not rejected.refusals
-    assert rejected.coverage == settled.coverage()
-    assert rejected.coverage != program.plan.coverage()
+    assert not rejected.written
+    assert coverage == program.plan.coverage()
+    assert coverage == program.plan.demoted(FrozenOrderedSet(key)).coverage()
+
+
+def test_a_run_proves_a_test_to_a_checkout_that_knows_no_rejection() -> None:
+    keys = _running()
+    profile = unit_plans.runner_profile()
+    requests = unit_plans.pytest_requests(keys, profile)
+    program = Checks(keys=keys).prepare(
+        _definitions(requests), part=CHECK_PART, enforced=(profile,)
+    )
+    [key] = program.plan.keys()
+    coverage = program.plan.demoted(FrozenOrderedSet(key)).coverage()
+    proof = verification.Verify(
+        executions=FrozenOrderedSet.of(coverage.executions)
+    )
+    (unproven, *_) = unit_plans.decisions(
+        keys, program.plan, verification.Verify()
+    )
+    assert unproven.result == verification.Unproven()
+    (proven, *_) = unit_plans.decisions(keys, program.plan, proof)
+    assert proven.result == Passed()
+    passed = Observed(outcome=Passed(), commit=Commit("before"))
+    keys.observe_all(FrozenOrderedDict((key, passed)))
+    keys.observe_all(FrozenOrderedDict((key, unit_plans.failed())))
+    (contradicted, *_) = unit_plans.decisions(keys, program.plan, proof)
+    assert contradicted.result == verification.Unproven()
 
 
 LOCK: Final = "uv.lock"
