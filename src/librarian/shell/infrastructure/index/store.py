@@ -966,8 +966,10 @@ class _Job:
         ):
             case IndexFailure() as failure:
                 return failure
-            case [patch]:
+            case [patch, *rest] if update.confirmed(FrozenList.of(rest)):
                 result = update.apply(patch, taken=self.taken)
+            case [_, *_] if isinstance(update, PythonPatch):
+                return self.complete(staging)
             case _:
                 return IndexFailure(stage=IndexStage.OUTPUT)
         match result, update:

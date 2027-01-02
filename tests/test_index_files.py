@@ -890,18 +890,49 @@ def test_new_resolution_inputs_prevent_reusing_a_typed_body(
     assert indexer.log.calls == FrozenList(full, full)
 
 
-def test_a_body_edit_alone_cannot_keep_an_unisolated_typescript_output(
+def _edited_beside_typescript(
     tmp_path: Path,
-) -> None:
+    *,
+    companion: bytes,
+) -> ShopIndex:
     root = index_builds.project(tmp_path)
     index_builds.shop(root)
     files = index_builds.files(tmp_path)
-    indexer = ShopIndex()
+    indexer = ShopIndex(companion=companion)
     _ = index_builds.shop_build(root, files=files, indexer=indexer)
     _ = (root / "item.py").write_text(DISCOUNTED)
     _ = index_builds.shop_build(root, files=files, indexer=indexer)
+    fresh = index_builds.files(root)
+    _ = index_builds.shop_build(root, files=fresh, indexer=ShopIndex())
+    assert files.view().contents() == fresh.view().contents()
+    assert (
+        index_builds.published(files).read_bytes()
+        == index_builds.published(fresh).read_bytes()
+    )
+    return indexer
+
+
+def test_a_body_edit_runs_typescript_again_to_confirm_its_output(
+    tmp_path: Path,
+) -> None:
+    indexer = _edited_beside_typescript(tmp_path, companion=index(UI))
+    item = FrozenList(PythonSourcePath("item.py"))
+    assert indexer.log.calls == FrozenList(
+        call("index", SHOP.python_files, SHOP.commands),
+        call("index", item, SHOP.commands),
+    )
+
+
+def test_a_typescript_output_that_moved_with_python_requires_a_full_index(
+    tmp_path: Path,
+) -> None:
+    moved = index(UI) + field_bytes(3, b"moved")
+    indexer = _edited_beside_typescript(tmp_path, companion=moved)
     full = call("index", SHOP.python_files, SHOP.commands)
-    assert indexer.log.calls == FrozenList(full, full)
+    item = FrozenList(PythonSourcePath("item.py"))
+    assert indexer.log.calls == FrozenList(
+        full, call("index", item, SHOP.commands), full
+    )
 
 
 def test_a_simultaneous_typescript_change_keeps_both_indexers(

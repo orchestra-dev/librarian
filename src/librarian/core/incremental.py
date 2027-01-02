@@ -525,6 +525,11 @@ class PythonPatch:
     plan: IndexPlan
     previous: _Previous
 
+    def confirmed(self, companions: OrderedSequence[bytes]) -> bool:
+        _, *others = self.previous.outputs
+        expected = others[: len(self.plan.commands) - 1]
+        return FrozenList.of(companions) == FrozenList.of(expected)
+
     def apply(
         self,
         output: bytes,
@@ -567,6 +572,10 @@ class CommandRefresh:
     coverage: FrozenList[ScipPath]
     commands: FrozenList[str]
     previous: _Previous
+
+    @staticmethod
+    def confirmed(companions: OrderedSequence[bytes]) -> bool:
+        return not companions
 
     def assembled(
         self,
@@ -834,8 +843,6 @@ def _python_change(
     previous: _Previous,
 ) -> PythonPatch | CommandRefresh | IndexChange | None:
     language = previous.refresh(plan, requested=SCIP_PYTHON, changed=changed)
-    if len(plan.commands) > 1 and language is None:
-        return None
     documents = previous.documents(plan)
     decoded = FrozenOrderedDict.of_pairs(
         (str(name), found.value)
@@ -882,16 +889,15 @@ def _python_change(
     reached = affected(edits, documents=stored, sources=taken.sources)
     if reached is None:
         return language
+    selected = language.plan if language is not None else plan
     return PythonPatch(
         plan=amend(
-            plan,
+            selected,
             to(
                 IndexPlan,
-                commands=plan.commands[:1],
                 python_files=FrozenList.of(
                     path for path in plan.python_files if path in reached
                 ),
-                tsconfig=None,
             ),
         ),
         previous=previous,
