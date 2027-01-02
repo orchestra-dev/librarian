@@ -14,15 +14,14 @@ from librarian.shell.infrastructure.notes.store import (
     READ_REJECTIONS,
     RUNS,
     Outcomes,
-    fetched,
     note_ref,
     outcomes_at,
     staged_tip,
-    sync,
 )
 from librarian.shell.infrastructure.notes.transport import MAIN_REF, pr_ref
 from librarian.shell.results import Results
 from tests import outcome_commits
+from tests.note_exchanges import fetched, sync
 from tests.outcome_commits import (
     CONFLICT,
     FAILED,

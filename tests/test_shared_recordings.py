@@ -22,8 +22,9 @@ from librarian.core.units import (
     Unit,
 )
 from librarian.shell.application import record_run, recorded
-from librarian.shell.infrastructure.notes.store import KINDS, sync
+from librarian.shell.infrastructure.notes.store import KINDS
 from librarian.shell.interfaces.library import Keys
+from tests.note_exchanges import sync
 from tests.program import RepoIndex, librarian_at, make_repo, write_index
 from tests.scip_fixtures import billing_index
 from tests.support import commit, entry, symbol

@@ -1,4 +1,3 @@
-from functools import partial
 from os import environ
 from pathlib import Path
 from re import fullmatch
@@ -6,11 +5,14 @@ from shutil import which
 from typing import Final, Literal, final
 
 from pygit2 import Commit, Oid, Repository
-from std.codec import Json, Tags, Utf8
+from std.codec import Json, Tags, decode
 from std.collections import FrozenList, FrozenOrderedDict
 from std.command import Argv, executed
+from std.effect import do
 from std.record import record
-from std.result import Err, raised
+from std.result import Ok
+from std.schema import Malformed
+lazy from std.effect import Effect, Environment, Steps
 
 from librarian.core.keys import Key
 from librarian.shell.infrastructure.notes.data import outcome_oid
@@ -40,7 +42,6 @@ from librarian.shell.outcome_request import (
     PullPublication,
 )
 from librarian.shell.outcome_scope import OUTCOME_SCOPE
-from librarian.shell.runtime import run
 
 
 @final
@@ -105,7 +106,12 @@ def _project(repository: Repository) -> str:
             return found.group(1)
 
 
-def _pull(remote: SnapshotRemote, *, number: int) -> PullRequest:
+@do
+def _pull(
+    remote: SnapshotRemote,
+    *,
+    number: int,
+) -> Steps[PullRequest, OSError, Environment]:
     if number < 1:
         raise InvalidPlanError(reason="expected a positive pull request number")
     environment = FrozenOrderedDict.of(environ) | FrozenOrderedDict.of_pairs(
@@ -116,58 +122,80 @@ def _pull(remote: SnapshotRemote, *, number: int) -> PullRequest:
         raise InvalidPlanError(
             reason="GitHub CLI is required for PR publication"
         )
-    result = raised(
-        Argv(
-            executable,
-            "api",
-            "--hostname",
-            "github.com",
-            "--jq",
-            PULL_FIELDS,
-            f"repos/{_project(remote.repository)}/pulls/{number}",
-        )
-        >> executed(env=environment)
-        > run
+    asking = Argv(
+        executable,
+        "api",
+        "--hostname",
+        "github.com",
+        "--jq",
+        PULL_FIELDS,
+        f"repos/{_project(remote.repository)}/pulls/{number}",
     )
+    result = yield from asking >> executed(env=environment)
     if result.status:
         raise InvalidPlanError(
             reason=f"GitHub could not confirm the state of PR {number}"
         )
-    decoded = Utf8.parse(result.stdout) >> PULL.parse > run
-    match decoded:
-        case Err():
+    match (yield from (Ok(result.stdout) >> decode(PULL)).merged()):
+        case Malformed():
             raise InvalidPlanError(
                 reason="GitHub returned an invalid pull request"
-            ) from None
-        case _:
+            )
+        case pull:
             pass
-    pull = decoded.value
     if pull.base != "main":
         raise InvalidPlanError(reason=f"PR {number} must target main")
     return pull
 
 
-def _open_head(remote: SnapshotRemote, *, number: int) -> Oid | None:
-    pull = _pull(remote, number=number)
-    return outcome_oid(pull.head) if isinstance(pull, OpenPull) else None
+@do
+def _open_head(
+    remote: SnapshotRemote,
+    *,
+    number: int,
+) -> Steps[Oid | None, OSError, Environment]:
+    match (yield from _pull(remote, number=number)):
+        case OpenPull(head=head):
+            return outcome_oid(head)
+        case _:
+            return None
 
 
+@do
 def _closed(
     remote: SnapshotRemote,
     *,
     number: int,
     state: type[ClosedPull | MergedPull],
-) -> bool:
-    return isinstance(_pull(remote, number=number), state)
+) -> Steps[bool, OSError, Environment]:
+    pull = yield from _pull(remote, number=number)
+    return isinstance(pull, state)
 
 
-def _merged(remote: SnapshotRemote, *, number: int, revision: str) -> bool:
-    pull = _pull(remote, number=number)
-    return isinstance(pull, MergedPull) and pull.revision == revision
+@do
+def _merged(
+    remote: SnapshotRemote,
+    *,
+    number: int,
+    revision: str,
+) -> Steps[bool, OSError, Environment]:
+    match (yield from _pull(remote, number=number)):
+        case MergedPull(revision=merged):
+            return merged == revision
+        case _:
+            return False
 
 
-def _main_head(remote: SnapshotRemote) -> Oid | None:
-    return remote.refs(MAIN_BRANCH).get(MAIN_BRANCH)
+@do
+def _main_head(
+    remote: SnapshotRemote,
+    *,
+    revision: Oid,
+) -> Steps[Oid | None, OSError, Environment]:
+    if not _checked_out(remote.repository, revision):
+        return None
+    refs = yield from remote.refs(MAIN_BRANCH)
+    return refs.get(MAIN_BRANCH)
 
 
 def _checked_out(repository: Repository, revision: Oid) -> bool:
@@ -177,7 +205,12 @@ def _checked_out(repository: Repository, revision: Oid) -> bool:
     )
 
 
-def publish(remote: SnapshotRemote, *, request: Publication) -> bool:
+@do
+def publish(
+    remote: SnapshotRemote,
+    *,
+    request: Publication,
+) -> Steps[bool, Exception, Environment]:
     repository = remote.repository
     manifest = _verified_plan(repository, request.path)
     revision = outcome_oid(manifest.commit)
@@ -199,7 +232,7 @@ def publish(remote: SnapshotRemote, *, request: Publication) -> bool:
         keys=FrozenList.of(Key(key) for key in manifest.keys),
         observations=(staged,) if staged is not None else (),
     )
-    done = _publish(remote, request=request, plan=plan)
+    done = yield from _publish(remote, request=request, plan=plan)
     if done and staged is not None:
         _ = clear_published_staging(
             repository,
@@ -225,32 +258,25 @@ def _publish(
     *,
     request: Publication,
     plan: SnapshotPlan,
-) -> bool:
+) -> Effect[bool, Exception, Environment]:
     match request:
         case PullPublication():
             return publish_pr(
                 remote,
                 number=request.number,
                 plan=plan,
-                current=partial(_open_head, remote, number=request.number),
-                merged=partial(
-                    _closed, remote, number=request.number, state=MergedPull
+                current=_open_head(remote, number=request.number),
+                merged=_closed(
+                    remote, number=request.number, state=MergedPull
                 ),
             )
         case _:
             pass
 
-    def current() -> Oid | None:
-        return (
-            _main_head(remote)
-            if _checked_out(remote.repository, plan.revision)
-            else None
-        )
-
     return publish_main(
         remote,
         plan=plan,
-        current=current,
+        current=_main_head(remote, revision=plan.revision),
         promotion=_promotion(remote, request=request),
     )
 
@@ -265,8 +291,8 @@ def _promotion(
             merged = _verified_plan(remote.repository, path)
             return Promotion(
                 number=number,
-                merged=partial(
-                    _merged, remote, number=number, revision=merged.commit
+                merged=_merged(
+                    remote, number=number, revision=merged.commit
                 ),
                 keys=FrozenList.of(Key(key) for key in merged.keys),
             )
@@ -274,9 +300,13 @@ def _promotion(
             return None
 
 
-def retire(remote: SnapshotRemote, *, number: int) -> bool:
+def retire(
+    remote: SnapshotRemote,
+    *,
+    number: int,
+) -> Effect[bool, Exception, Environment]:
     return retire_pr(
         remote,
         number=number,
-        closed=partial(_closed, remote, number=number, state=ClosedPull),
+        closed=_closed(remote, number=number, state=ClosedPull),
     )

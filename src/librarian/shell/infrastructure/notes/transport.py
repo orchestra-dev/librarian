@@ -7,9 +7,10 @@ from re import fullmatch
 from secrets import token_hex
 from shutil import which
 from typing import Final, Protocol, final
-lazy from collections.abc import Callable, Iterable, Iterator
+lazy from collections.abc import Iterable, Iterator
 
 from pygit2 import Commit, GitError, Oid, Repository
+from std import effect
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -17,8 +18,10 @@ from std.collections import (
     OrderedMapping,
 )
 from std.command import Argv, Exited, executed
+from std.effect import do
 from std.record import stateful
-from std.result import Err, Ok, catching, raised
+from std.result import Err, catching
+lazy from std.effect import Effect, Environment, Steps
 
 from librarian.shell.infrastructure.notes.data import (
     ATTEMPTS,
@@ -26,7 +29,6 @@ from librarian.shell.infrastructure.notes.data import (
     note_commit,
 )
 from librarian.shell.infrastructure.notes.snapshots import materialize
-from librarian.shell.runtime import run
 lazy from librarian.core.keys import Key
 lazy from librarian.shell.process_environment import ProcessEnvironment
 
@@ -107,7 +109,7 @@ class Promotion:
         *,
         number: int,
         keys: Iterable[Key],
-        merged: Callable[[], bool],
+        merged: Effect[bool, Exception, Environment],
     ) -> None:
         self.number = number
         self.keys = FrozenList.of(keys)
@@ -125,7 +127,7 @@ class ReplaceRefs(Protocol):
         *,
         at: OrderedMapping[str, Oid],
         updates: OrderedMapping[str, Oid | None],
-    ) -> bool: ...
+    ) -> Effect[bool, OSError, Environment]: ...
 
 
 @final
@@ -136,21 +138,20 @@ class SnapshotRemote:
     environment: ProcessEnvironment
     replacing: ReplaceRefs | None = None
 
-    def _git(self, *arguments: str) -> Exited:
+    def _git(self, *arguments: str) -> Effect[Exited, OSError, Environment]:
         git = which("git")
         if git is None:
             raise SnapshotTransportError(action="find Git")
-        return raised(
-            Argv(git, f"--git-dir={self.repository.path}", *arguments)
-            >> executed(
-                cwd=Path(self.repository.workdir or self.repository.path),
-                env=_environment(self.environment),
-            )
-            > run
+        return Argv(
+            git, f"--git-dir={self.repository.path}", *arguments
+        ) >> executed(
+            cwd=Path(self.repository.workdir or self.repository.path),
+            env=_environment(self.environment),
         )
 
-    def refs(self, *refs: str) -> OrderedMapping[str, Oid]:
-        listed = self._git("ls-remote", "--refs", "--", self.remote, *refs)
+    @do
+    def refs(self, *refs: str) -> Steps[OrderedMapping[str, Oid], OSError, Environment]:
+        listed = yield from self._git("ls-remote", "--refs", "--", self.remote, *refs)
         _require(listed, "read note refs")
         advertised = _parsed_refs(listed.stdout.decode())
         match advertised:
@@ -162,28 +163,31 @@ class SnapshotRemote:
                 pass
         return advertised.value
 
-    def publication_state(self) -> tuple[bool, Oid | None]:
-        refs = self.refs(
+    @do
+    def publication_state(self) -> Steps[tuple[bool, Oid | None], OSError, Environment]:
+        refs = yield from self.refs(
             MAIN_BRANCH, MAIN_REF, MAIN_BACKUP, f"{PULLS}*", f"{LEASES}*"
         )
         return any(ref != MAIN_BRANCH for ref in refs), refs.get(MAIN_BRANCH)
 
-    def pull_requests(self) -> Iterator[int]:
-        refs = self.refs(f"{PULLS}*")
+    @do
+    def pull_requests(self) -> Steps[Iterator[int], OSError, Environment]:
+        refs = yield from self.refs(f"{PULLS}*")
         return (_pull_number(ref) for ref in refs)
 
+    @do
     def fetch_tips(
         self,
         tips: Iterable[Oid | None],
         *,
         at: OrderedMapping[str, Oid],
         watching: Iterable[str],
-    ) -> FrozenList[Oid] | _Fetch:
+    ) -> Steps[FrozenList[Oid] | _Fetch, OSError, Environment]:
         present = FrozenList.of(tip for tip in tips if tip is not None)
         if missing := FrozenList.of(
             str(tip) for tip in present if self.repository.get(tip) is None
         ):
-            fetched = self._git(
+            fetched = yield from self._git(
                 "fetch",
                 "--no-tags",
                 "--no-write-fetch-head",
@@ -193,27 +197,28 @@ class SnapshotRemote:
             )
             if fetched.status != 0:
                 watched = FrozenList.of(watching)
-                after = self.refs(*watched)
+                after = yield from self.refs(*watched)
                 if any(after.get(ref) != at.get(ref) for ref in watched):
                     return _Fetch.REFS_MOVED
                 _require(fetched, "fetch notes")
         return present
 
+    @do
     def sources(
         self,
         number: int | None = None,
         *,
         included: Iterable[int] = (),
-    ) -> FrozenList[Oid]:
+    ) -> Steps[FrozenList[Oid], OSError, Environment]:
         selected = (number, *included) if number is not None else included
         scoped = FrozenList.of(
             pr_ref(pr) for pr in FrozenOrderedSet.of(selected)
         )
         watching = (MAIN_REF, MAIN_BACKUP, *scoped)
         for _ in range(ATTEMPTS):
-            at = self.refs(*watching)
+            at = yield from self.refs(*watching)
             main = _main_baseline(at)
-            sources = self.fetch_tips(
+            sources = yield from self.fetch_tips(
                 (main, *(at.get(ref) for ref in scoped)),
                 at=at,
                 watching=watching,
@@ -236,24 +241,25 @@ class SnapshotRemote:
         *,
         at: OrderedMapping[str, Oid],
         updates: OrderedMapping[str, Oid | None],
-    ) -> bool:
+    ) -> Effect[bool, OSError, Environment]:
         if self.replacing is not None:
             return self.replacing(self, at=at, updates=updates)
         return self.apply_ref_updates(at=at, updates=updates)
 
+    @do
     def apply_ref_updates(
         self,
         *,
         at: OrderedMapping[str, Oid],
         updates: OrderedMapping[str, Oid | None],
-    ) -> bool:
+    ) -> Steps[bool, OSError, Environment]:
         leases = FrozenList.of(
             f"--force-with-lease={ref}:{at.get(ref, '')}" for ref in updates
         )
         refspecs = FrozenList.of(
             f"{tip or ''}:{ref}" for ref, tip in updates.items()
         )
-        pushed = self._git(
+        pushed = yield from self._git(
             "push",
             "--atomic",
             "--porcelain",
@@ -262,18 +268,19 @@ class SnapshotRemote:
             self.remote,
             *refspecs,
         )
-        return pushed.status == 0 or self._confirm_push(
-            pushed, at=at, updates=updates
+        return pushed.status == 0 or (
+            yield from self._confirm_push(pushed, at=at, updates=updates)
         )
 
+    @do
     def _confirm_push(
         self,
         pushed: Exited,
         *,
         at: OrderedMapping[str, Oid],
         updates: OrderedMapping[str, Oid | None],
-    ) -> bool:
-        after = self.refs(*updates)
+    ) -> Steps[bool, OSError, Environment]:
+        after = yield from self.refs(*updates)
         published = all(after.get(ref) == tip for ref, tip in updates.items())
         if not published and all(
             after.get(ref) == at.get(ref) for ref in updates
@@ -416,13 +423,18 @@ def _candidate(
     )
 
 
-def _restore_main(remote: SnapshotRemote, *, attempt: _MainAttempt) -> None:
+@do
+def _restore_main(
+    remote: SnapshotRemote,
+    *,
+    attempt: _MainAttempt,
+) -> Steps[None, OSError, Environment]:
     restored = (
         _fresh_copy(remote, source=attempt.backup)
         if not _without_baseline(remote, main=attempt.backup)
         else None
     )
-    _ = remote.replace_refs(
+    _ = yield from remote.replace_refs(
         at=attempt.provisional(),
         updates=FrozenOrderedDict((MAIN_REF, restored), (MAIN_BACKUP, None)),
     )
@@ -436,81 +448,90 @@ def _stable_plan(plan: SnapshotPlan) -> SnapshotPlan:
     )
 
 
+@do
 def _still_current(
     plan: SnapshotPlan,
     *,
-    current: Callable[[], Oid | None],
+    current: Effect[Oid | None, Exception, Environment],
     promotion: Promotion | None,
-) -> bool:
-    return (
-        promotion is None or promotion.merged()
-    ) and current() == plan.revision
+) -> Steps[bool, Exception, Environment]:
+    if promotion is not None and not (yield from promotion.merged):
+        return False
+    return (yield from current) == plan.revision
 
 
+@do
 def _finish_main(
     remote: SnapshotRemote,
     *,
     attempt: _MainAttempt,
-    accepted: Callable[[], bool],
+    accepted: Effect[bool, Exception, Environment],
     updates: OrderedMapping[str, Oid | None],
-) -> bool | None:
+) -> Steps[bool | None, Exception, Environment]:
     new_updates: FrozenOrderedDict[str, Oid | None] = (
         FrozenOrderedDict.of_pairs(attempt.provisional().items())
     )
-    if not remote.replace_refs(
-        at=attempt.at,
-        updates=new_updates,
-    ):
+    provisional = remote.replace_refs(at=attempt.at, updates=new_updates)
+    if not (yield from provisional):
         return None
-    finalized = _finalize_main(
+    finalizing = _finalize_main(
         remote, attempt=attempt, accepted=accepted, updates=updates
     )
-    if finalized != Ok(True):
-        _restore_main(remote, attempt=attempt)
-    return raised(finalized)
+    match (yield from finalizing.merged()):
+        case Exception() as error:
+            yield from _restore_main(remote, attempt=attempt)
+            failed = yield from Err(error)
+            return failed
+        case True:
+            return True
+        case unfinished:
+            yield from _restore_main(remote, attempt=attempt)
+            return unfinished
 
 
-@catching(Exception)
+@effect.catching(Exception)
+@do
 def _finalize_main(
     remote: SnapshotRemote,
     *,
     attempt: _MainAttempt,
-    accepted: Callable[[], bool],
+    accepted: Effect[bool, Exception, Environment],
     updates: OrderedMapping[str, Oid | None],
-) -> bool | None:
-    return accepted() and (
-        remote.replace_refs(
-            at=attempt.published(),
-            updates=FrozenOrderedDict.of(updates)
-            | FrozenOrderedDict(
-                (MAIN_REF, _fresh_copy(remote, source=attempt.candidate)),
-                (MAIN_BACKUP, None),
-            ),
-        )
-        or None
+) -> Steps[bool | None, Exception, Environment]:
+    if not (yield from accepted):
+        return False
+    replaced = yield from remote.replace_refs(
+        at=attempt.published(),
+        updates=FrozenOrderedDict.of(updates)
+        | FrozenOrderedDict(
+            (MAIN_REF, _fresh_copy(remote, source=attempt.candidate)),
+            (MAIN_BACKUP, None),
+        ),
     )
+    return replaced or None
 
 
+@do
 def _publish_main_once(
     remote: SnapshotRemote,
     *,
     plan: SnapshotPlan,
     promotion: Promotion | None,
-    accepted: Callable[[], bool],
-) -> bool | None:
+    accepted: Effect[bool, Exception, Environment],
+) -> Steps[bool | None, Exception, Environment]:
     scope = (
         (pr_ref(promotion.number), _pr_state(promotion.number))
         if promotion is not None
         else ()
     )
     watching = (MAIN_REF, MAIN_BACKUP, *scope)
-    at = remote.refs(*watching)
+    at = yield from remote.refs(*watching)
     baseline = _main_baseline(at)
     pr = at.get(pr_ref(promotion.number)) if promotion is not None else None
-    if (
-        remote.fetch_tips((baseline, pr), at=at, watching=watching)
-        is _Fetch.REFS_MOVED
-    ):
+    fetched = yield from remote.fetch_tips(
+        (baseline, pr), at=at, watching=watching
+    )
+    if fetched is _Fetch.REFS_MOVED:
         return None
     candidate = _candidate(
         remote,
@@ -533,24 +554,28 @@ def _publish_main_once(
         if promotion is not None
         else FrozenOrderedDict[str, Oid | None]()
     )
-    return accepted() and _finish_main(
+    if not (yield from accepted):
+        return False
+    finished = yield from _finish_main(
         remote, attempt=attempt, accepted=accepted, updates=updates
     )
+    return finished
 
 
+@do
 def publish_main(
     remote: SnapshotRemote,
     *,
     plan: SnapshotPlan,
-    current: Callable[[], Oid | None],
+    current: Effect[Oid | None, Exception, Environment],
     promotion: Promotion | None = None,
-) -> bool:
+) -> Steps[bool, Exception, Environment]:
     stable_plan = _stable_plan(plan)
-    accepted = partial(
-        _still_current, stable_plan, current=current, promotion=promotion
+    accepted = _still_current(
+        stable_plan, current=current, promotion=promotion
     )
     for _ in range(ATTEMPTS):
-        finished = _publish_main_once(
+        finished = yield from _publish_main_once(
             remote,
             plan=stable_plan,
             promotion=promotion,
@@ -563,23 +588,24 @@ def publish_main(
     )
 
 
+@do
 def _reconcile_pr(
     remote: SnapshotRemote,
     *,
     number: int,
     published: Oid,
     restore: Oid | None,
-) -> None:
+) -> Steps[None, OSError, Environment]:
     ref, state = pr_ref(number), _pr_state(number)
     for _ in range(ATTEMPTS):
-        at = remote.refs(ref, state)
+        at = yield from remote.refs(ref, state)
         if at.get(ref) != published:
             return
         marker = _marker(
             remote, status="restored" if restore is not None else "closed"
         )
         updates = FrozenOrderedDict((ref, restore), (state, marker))
-        if remote.replace_refs(at=at, updates=updates):
+        if (yield from remote.replace_refs(at=at, updates=updates)):
             return
     raise SnapshotTransportError(
         action=f"reconcile pull request {number} outcomes while refs keep changing"
@@ -595,55 +621,63 @@ class _PublishedPR:
     revision: Oid
 
 
+@do
 def _confirm_pr(
     remote: SnapshotRemote,
     *,
     publication: _PublishedPR,
-    current: Callable[[], Oid | None],
-    merged: Callable[[], bool] | None,
-) -> bool:
+    current: Effect[Oid | None, Exception, Environment],
+    merged: Effect[bool, Exception, Environment] | None,
+) -> Steps[bool, Exception, Environment]:
     restore = partial(
         _reconcile_pr,
         remote,
         number=publication.number,
         published=publication.candidate,
     )
-    checked = _pr_state_after_push(current=current, merged=merged)
-    match checked:
-        case Err():
-            restore(restore=publication.prior)
-            raise checked.error
-        case _:
+    checking = _pr_state_after_push(current=current, merged=merged)
+    match (yield from checking.merged()):
+        case Exception() as error:
+            yield from restore(restore=publication.prior)
+            failed = yield from Err(error)
+            return failed
+        case after, closed:
             pass
-    after, closed = checked.value
     if after != publication.revision:
-        restore(restore=None if closed else publication.prior)
+        yield from restore(restore=None if closed else publication.prior)
     return after == publication.revision
 
 
-@catching(Exception)
+@effect.catching(Exception)
+@do
 def _pr_state_after_push(
     *,
-    current: Callable[[], Oid | None],
-    merged: Callable[[], bool] | None,
-) -> tuple[Oid | None, bool]:
-    after = current()
-    return after, after is None and not (merged is not None and merged())
+    current: Effect[Oid | None, Exception, Environment],
+    merged: Effect[bool, Exception, Environment] | None,
+) -> Steps[tuple[Oid | None, bool], Exception, Environment]:
+    after = yield from current
+    if after is not None:
+        return after, False
+    was_merged = merged is not None and (yield from merged)
+    return None, not was_merged
 
 
+@do
 def _checked_pr(
     remote: SnapshotRemote,
     *,
     number: int,
     plan: SnapshotPlan,
-    current: Callable[[], Oid | None],
-    merged: Callable[[], bool] | None,
-) -> bool:
+    current: Effect[Oid | None, Exception, Environment],
+    merged: Effect[bool, Exception, Environment] | None,
+) -> Steps[bool, Exception, Environment]:
     ref, state = pr_ref(number), _pr_state(number)
     for _ in range(ATTEMPTS):
-        at = remote.refs(ref, state)
+        at = yield from remote.refs(ref, state)
         prior = at.get(ref)
-        sources = remote.fetch_tips((prior,), at=at, watching=(ref, state))
+        sources = yield from remote.fetch_tips(
+            (prior,), at=at, watching=(ref, state)
+        )
         if sources is _Fetch.REFS_MOVED:
             continue
         candidate = _snapshot(
@@ -655,11 +689,11 @@ def _checked_pr(
         updates = FrozenOrderedDict[str, Oid | None](
             (ref, candidate), (state, _marker(remote, status="open"))
         )
-        if current() != plan.revision:
+        if (yield from current) != plan.revision:
             return False
-        if not remote.replace_refs(at=at, updates=updates):
+        if not (yield from remote.replace_refs(at=at, updates=updates)):
             continue
-        return _confirm_pr(
+        confirmed = yield from _confirm_pr(
             remote,
             current=current,
             merged=merged,
@@ -670,6 +704,7 @@ def _checked_pr(
                 revision=plan.revision,
             ),
         )
+        return confirmed
     raise SnapshotTransportError(
         action=f"publish pull request {number} outcomes while refs keep changing"
     )
@@ -680,9 +715,9 @@ def publish_pr(
     *,
     number: int,
     plan: SnapshotPlan,
-    current: Callable[[], Oid | None],
-    merged: Callable[[], bool] | None = None,
-) -> bool:
+    current: Effect[Oid | None, Exception, Environment],
+    merged: Effect[bool, Exception, Environment] | None = None,
+) -> Effect[bool, Exception, Environment]:
     return _checked_pr(
         remote,
         number=number,
@@ -692,17 +727,18 @@ def publish_pr(
     )
 
 
+@do
 def _restore_retired_pr(
     remote: SnapshotRemote,
     *,
     number: int,
     prior: Oid | None,
     marker: Oid,
-) -> None:
+) -> Steps[None, OSError, Environment]:
     if prior is None:
         return
     state = _pr_state(number)
-    _ = remote.replace_refs(
+    _ = yield from remote.replace_refs(
         at=FrozenOrderedDict((state, marker)),
         updates=FrozenOrderedDict(
             (pr_ref(number), prior), (state, _marker(remote, status="restored"))
@@ -710,47 +746,59 @@ def _restore_retired_pr(
     )
 
 
+@do
 def _confirm_retirement(
     remote: SnapshotRemote,
     *,
     number: int,
     prior: Oid | None,
     marker: Oid,
-    closed: Callable[[], bool],
-) -> bool:
-    checked = catching(Exception)(closed)()
-    if checked != Ok(True):
-        _restore_retired_pr(remote, number=number, prior=prior, marker=marker)
-    return raised(checked)
+    closed: Effect[bool, Exception, Environment],
+) -> Steps[bool, Exception, Environment]:
+    checking = effect.catching(Exception)(lambda: closed)()
+    checked = yield from checking.merged()
+    if checked is not True:
+        yield from _restore_retired_pr(
+            remote, number=number, prior=prior, marker=marker
+        )
+    match checked:
+        case Exception():
+            failed = yield from Err(checked)
+            return failed
+        case _:
+            return checked
 
 
+@do
 def retire_pr(
     remote: SnapshotRemote,
     *,
     number: int,
-    closed: Callable[[], bool],
-) -> bool:
+    closed: Effect[bool, Exception, Environment],
+) -> Steps[bool, Exception, Environment]:
     ref, state = pr_ref(number), _pr_state(number)
     for _ in range(ATTEMPTS):
-        at = remote.refs(ref, state)
+        at = yield from remote.refs(ref, state)
         prior = at.get(ref)
-        if (
-            remote.fetch_tips((prior,), at=at, watching=(ref, state))
-            is _Fetch.REFS_MOVED
-        ):
+        fetched = yield from remote.fetch_tips(
+            (prior,), at=at, watching=(ref, state)
+        )
+        if fetched is _Fetch.REFS_MOVED:
             continue
         marker = _marker(remote, status="closed")
         updates = _retirement_updates(number=number, marker=marker, at=at)
-        closed_before = closed()
-        if closed_before and not remote.replace_refs(at=at, updates=updates):
+        if not (yield from closed):
+            return False
+        if not (yield from remote.replace_refs(at=at, updates=updates)):
             continue
-        return closed_before and _confirm_retirement(
+        retired = yield from _confirm_retirement(
             remote,
             number=number,
             prior=prior,
             marker=marker,
             closed=closed,
         )
+        return retired
     raise SnapshotTransportError(
         action=f"retire pull request {number} outcomes while refs keep changing"
     )
