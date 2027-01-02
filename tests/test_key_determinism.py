@@ -842,6 +842,70 @@ def reaching(request):
     ))
 
 
+SCRATCH: Final = """import tempfile
+from pathlib import Path
+import pytest
+
+@pytest.fixture(autouse=True)
+def scratch(tmp_path):
+    note = tmp_path / "note.txt"
+    note.write_text("made here")
+    assert note.read_text() == "made here"
+    folder = Path(tempfile.mkdtemp())
+    (folder / "more.txt").write_text("also made here")
+    assert (folder / "more.txt").read_text() == "also made here"
+"""
+
+
+def test_files_a_run_creates_outside_the_repository_are_not_its_inputs(
+    tmp_path: Path,
+) -> None:
+    shops = _audit_shops(tmp_path)
+    root = shops.baseline
+    _ = (root / "pyproject.toml").write_text(shops.declared)
+    _ = (root / "conftest.py").write_text(SCRATCH)
+    _committed(Repository(root), "Track the pytest configuration")
+    keys = _keys(root, shops.environment, indexer=WITH_SETUP)
+    execution = _audit_shop(
+        keys, root, directory=tmp_path, environment=shops.environment
+    )
+    result = keys.pytest.audit(
+        execution, commit=shops.revision, enforced=ENFORCED
+    )
+    assert not result.gaps
+    assert len(_matching_functions(keys)) == len(_function_units(keys))
+
+
+def test_a_file_outside_the_repository_that_the_run_did_not_create_blocks_reuse(
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    shops = _audit_shops(tmp_path)
+    root = shops.baseline
+    _ = (root / "pyproject.toml").write_text(shops.declared)
+    foreign = tmp_path_factory.mktemp("elsewhere") / "foreign.txt"
+    _ = foreign.write_text("made before the run")
+    _ = (root / "conftest.py").write_text(
+        f"""from pathlib import Path
+import pytest
+
+@pytest.fixture(autouse=True)
+def reaching():
+    assert Path({str(foreign)!r}).read_text()
+"""
+    )
+    _committed(Repository(root), "Track the pytest configuration")
+    keys = _keys(root, shops.environment, indexer=WITH_SETUP)
+    execution = _audit_shop(
+        keys, root, directory=tmp_path, environment=shops.environment
+    )
+    result = keys.pytest.audit(
+        execution, commit=shops.revision, enforced=ENFORCED
+    )
+    assert result.gaps == (AuditGap.UNRESOLVED_PATH,)
+    assert not _matching_functions(keys)
+
+
 def test_a_nested_project_records_tests_and_reads_from_the_repository_root(
     tmp_path: Path,
 ) -> None:

@@ -1,12 +1,21 @@
 from contextvars import ContextVar
-from os import O_RDWR, O_WRONLY, environ, fsdecode, sep
-from os.path import normpath
+from os import (
+    O_CREAT,
+    O_EXCL,
+    O_RDWR,
+    O_TRUNC,
+    O_WRONLY,
+    PathLike,
+    environ,
+    fsdecode,
+    sep,
+)
 from pathlib import Path
 from sys import addaudithook, audit
 from traceback import walk_stack
 from typing import Final, Literal, final
 lazy from collections.abc import Generator, Iterable
-lazy from types import FrameType
+lazy from types import CodeType, FrameType
 
 import pytest
 from std.collections import (
@@ -22,7 +31,12 @@ from std.result import Ok, catching, raised
 
 from librarian.core.symbols import SymbolId
 from librarian.core.tree import RepoPath, parse_path
-from librarian.shell.file_reads import absolute, paths_absent
+from librarian.shell.file_reads import (
+    absolute,
+    missing,
+    normal,
+    paths_absent,
+)
 from librarian.shell.interfaces.recording import collected_symbol
 from librarian.shell.pytest_audit_trail import (
     AUDIT_INPUTS,
@@ -72,7 +86,8 @@ EFFECTS: Final = FrozenOrderedDict[str, AuditGap]((
     *((event, AuditGap.NATIVE_IO) for event in NATIVE_EVENTS),
     *((event, AuditGap.NETWORK) for event in NETWORK_EVENTS),
 ))
-ACCESS_EVENTS: Final = FrozenOrderedSet((*EFFECTS, "open"))
+MAKE_DIRECTORY: Final = "os.mkdir"
+ACCESS_EVENTS: Final = FrozenOrderedSet((*EFFECTS, "open", MAKE_DIRECTORY))
 type Phase = Literal["setup", "call", "teardown"]
 PHASES: Final = FrozenOrderedSet[Phase](("setup", "call", "teardown"))
 PROBE: Final = "librarian.pytest_reads.probe"
@@ -92,6 +107,17 @@ def _loader(frame: FrameType) -> bool:
     )
 
 
+def _cleanup(code: CodeType) -> bool:
+    return (
+        code.co_filename.replace(sep, "/").endswith("/_pytest/pathlib.py")
+        and code.co_name == "rm_rf"
+    )
+
+
+def _fresh(flags: int) -> bool:
+    return bool(flags & O_CREAT) and bool(flags & (O_EXCL | O_TRUNC))
+
+
 def _framework(frame: FrameType) -> bool:
     for each, _ in walk_stack(frame):
         code = each.f_code
@@ -104,8 +130,10 @@ def _framework(frame: FrameType) -> bool:
                 "/_pytest/debugging.py",
                 "/_pytest/_code/source.py",
                 "/_pytest/_code/code.py",
+                "/_pytest/tmpdir.py",
             ))
             or (cache and code.co_name != "get")
+            or _cleanup(code)
         )
         forwards = (
             cache
@@ -114,6 +142,7 @@ def _framework(frame: FrameType) -> bool:
                 "/pathlib/__init__.py",
                 "/pathlib/_local.py",
                 "/linecache.py",
+                "/shutil.py",
                 "/tempfile.py",
                 "/tokenize.py",
             ))
@@ -125,8 +154,7 @@ def _framework(frame: FrameType) -> bool:
 
 @catching(OSError, ValueError, RuntimeError)
 def _path(target: str, *, root: Path) -> RepoPath | None:
-    located = absolute(Path(target))
-    path = Path(normpath(located))
+    path = normal(target)
     if not path.is_relative_to(root):
         return None
     relative = path.relative_to(root)
@@ -159,6 +187,8 @@ class _Audit:
         self.trail = trail
         self.session = session
         self.reads = FrozenOrderedSet[FileRead]()
+        self.folders = FrozenOrderedSet[Path]()
+        self.files = FrozenOrderedSet[Path]()
         self.gaps = FrozenOrderedSet[tuple[SymbolId | None, AuditGap]]()
         self.tests = FrozenOrderedDict[str, SymbolId]()
         self.phases = FrozenOrderedDict[str, FrozenOrderedSet[Phase]]()
@@ -167,9 +197,7 @@ class _Audit:
         self.scope = ContextVar[SymbolId | None]("librarian_test", default=None)
         self.active = True
         self.probed = False
-        items_walk_stack = FrozenList(walk_stack(None))
-        backwards = reversed(items_walk_stack)
-        outer, _ = next(backwards)
+        [*_, (outer, _)] = walk_stack(None)
         self.owner = id(outer)
         self.foreign_reads = False
         self.inputs = _inputs(trail, session=session)
@@ -207,6 +235,8 @@ class _Audit:
             return
         if event == "open":
             self._opened(FrozenList(arguments), frame=caller)
+        elif event == MAKE_DIRECTORY:
+            self._made(FrozenList(arguments))
         else:
             self._touched(event, frame=caller)
 
@@ -222,6 +252,11 @@ class _Audit:
         frame: FrameType,
     ) -> None:
         match arguments:
+            case [str() | bytes() as target, _, int() as flags] if _fresh(
+                flags
+            ):
+                name = fsdecode(target)
+                self.files |= FrozenOrderedSet((normal(name),))
             case [_, _, int() as flags] if (
                 flags & (O_WRONLY | O_RDWR) == O_WRONLY
             ):
@@ -237,7 +272,25 @@ class _Audit:
             case _:
                 self.gap(AuditGap.UNRESOLVED_PATH)
 
+    def _made(self, arguments: OrderedSequence[object]) -> None:
+        match arguments:
+            case [str() | bytes() | PathLike() as target, _, None | -1] if (
+                path := Path(fsdecode(target))
+            ).is_absolute() and missing(path):
+                self.folders |= FrozenOrderedSet((normal(str(path)),))
+            case _:
+                return
+
+    def _own(self, target: str) -> bool:
+        path = normal(target)
+        return not path.is_relative_to(self.root) and (
+            path in self.files
+            or any(each in self.folders for each in (path, *path.parents))
+        )
+
     def _record(self, target: str, *, frame: FrameType) -> None:
+        if self._own(target):
+            return
         match _path(target, root=self.root):
             case Ok(value=RepoPath() as path):
                 own = self.scope.get()
