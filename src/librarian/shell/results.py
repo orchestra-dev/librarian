@@ -95,7 +95,6 @@ class _Verification:
         return raised(self.snapshot.publish(message) > run)
 
 
-@final
 @stateful
 class Results:
     repository: Repository
