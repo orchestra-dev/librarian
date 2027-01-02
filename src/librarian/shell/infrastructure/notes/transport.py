@@ -454,8 +454,8 @@ def _finish_main(
     accepted: Callable[[], bool],
     updates: OrderedMapping[str, Oid | None],
 ) -> bool | None:
-    new_updates = FrozenOrderedDict[str, Oid | None].of_pairs(
-        attempt.provisional().items()
+    new_updates: FrozenOrderedDict[str, Oid | None] = (
+        FrozenOrderedDict.of_pairs(attempt.provisional().items())
     )
     if not remote.replace_refs(
         at=attempt.at,

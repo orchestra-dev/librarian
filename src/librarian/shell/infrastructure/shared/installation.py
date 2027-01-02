@@ -168,11 +168,13 @@ def _sources(library: Path, *, scratch: Path) -> Iterator[Path]:
 @effect.effect
 async def _paths(sources: OrderedSequence[Path]) -> Ok[FrozenList[str]]:
     return Ok(
-        FrozenList.of([
-            str(source)
-            for source in sources
-            if await (source >> resolved_path) == Ok(source)
-        ])
+        FrozenList.of(
+            FrozenList(
+                str(source)
+                for source in sources
+                if await (source >> resolved_path) == Ok(source)
+            )
+        )
     )
 
 

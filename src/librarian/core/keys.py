@@ -432,8 +432,8 @@ def _missing(
     present = FrozenOrderedSet.of(
         distribution_name(each.name) for each in installed
     )
-    roots = FrozenOrderedSet[tuple[PackageName, str | None]].of(
-        (root, None) for root in applying.roots
+    roots: FrozenOrderedSet[tuple[PackageName, str | None]] = (
+        FrozenOrderedSet.of((root, None) for root in applying.roots)
     )
     wanted = _activated(roots, requires=applying.requires)
     missing = (

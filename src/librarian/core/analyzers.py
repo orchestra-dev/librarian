@@ -304,7 +304,7 @@ def _indexed_selection(
 ) -> SelectAnalyzers:
     commands = index.commands
     pins = snapshot.pins.indexers
-    known = FrozenOrderedDict[Invocation, Indexer].of_pairs(
+    known: FrozenOrderedDict[Invocation, Indexer] = FrozenOrderedDict.of_pairs(
         (command, indexer)
         for command in commands
         if (indexer := ANALYZER_COMMANDS.get(command.arguments)) is not None

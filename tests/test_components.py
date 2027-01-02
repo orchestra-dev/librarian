@@ -19,7 +19,7 @@ LINKS: Final = FrozenOrderedDict[str, FrozenOrderedSet[str]](
     ("other", FrozenOrderedSet("leaf")),
     ("leaf", FrozenOrderedSet[str]()),
 )
-BODIES: Final = FrozenOrderedDict[str, str].of_pairs(
+BODIES: Final = FrozenOrderedDict.of_pairs(
     (name, f"{name}:1") for name in LINKS
 )
 

@@ -282,7 +282,7 @@ def project_inputs(
         return None
     python, *others = plan.commands
     selection = FrozenOrderedDict(
-        (python, FrozenOrderedSet[str].of(plan.python_files)),
+        (python, FrozenOrderedSet.of(plan.python_files)),
         *((command, FrozenOrderedSet.of(scripts)) for command in others),
     )
     return read_project(root, taken=taken, selection=selection)
@@ -321,7 +321,7 @@ def claim_inputs(
     ):
         return None
     selection = FrozenOrderedDict(
-        (python, FrozenOrderedSet[str].of(plan.python_files)),
+        (python, FrozenOrderedSet.of(plan.python_files)),
         *((command, scripts) for command in others),
     )
     return read_project(root, taken=taken, selection=selection)

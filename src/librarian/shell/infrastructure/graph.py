@@ -1545,7 +1545,7 @@ class PinnedGraph:
         stale = (
             _unresolved(self.db)
             if compatible
-            else FrozenList[str].of(self.root.files)
+            else FrozenList.of(self.root.files)
         )
         cached = (
             _resolved_rows(self.db)

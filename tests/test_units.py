@@ -1080,7 +1080,9 @@ def test_an_enforced_scan_can_key_each_file_once_for_all_its_rules() -> None:
     profile = unit_plans.runner_profile()
     [(name, scan)] = unit_plans.controlled_requests(keys, profile).items()
     assert isinstance(scan, verification.FileScan)
-    by_file = replace(scan, units=verification.ScanUnits.FILE)
+    by_file = amend(
+        scan, to(verification.FileScan, units=verification.ScanUnits.FILE)
+    )
     requests = FrozenOrderedDict((name, by_file))
     plan = keys.plan(requests, part=CHECK_PART, enforced=(profile,))
     assert not FrozenList.of(plan.expected())

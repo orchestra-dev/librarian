@@ -332,9 +332,9 @@ def _resolved(
 @effect
 async def _calls(into: Path) -> Ok[OrderedSequence[Call]]:
     paths = value(await glob_paths(into, f"{CALLS}*.jsonl"))
-    records = FrozenList.of([
-        raised(await (path >> read(str))) for path in paths
-    ])
+    records = FrozenList.of(
+        FrozenList(raised(await (path >> read(str))) for path in paths)
+    )
     calls = FrozenList.of(
         raised(CALL.parse(line))
         for document in records

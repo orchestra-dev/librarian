@@ -1340,7 +1340,9 @@ def _reached_from(
         allowed=allowed,
         links=following,
     )
-    found = FrozenOrderedSet[Node].of(_stored_symbols(reached, graph=graph))
+    found: FrozenOrderedSet[Node] = FrozenOrderedSet.of(
+        _stored_symbols(reached, graph=graph)
+    )
     return found | locked_settings(found, tree=tree, graph=graph)
 
 

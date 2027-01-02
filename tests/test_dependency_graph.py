@@ -403,7 +403,7 @@ def test_outcomes_holds_and_opened_paths_leave_static_keys_and_hold_fingerprints
 
 def _viewer_sources() -> FrozenOrderedDict[str, str]:
     root = Path(__file__).parent.parent
-    return FrozenOrderedDict[str, str].of_pairs(
+    return FrozenOrderedDict.of_pairs(
         (path, (root / path).read_text())
         for path in (
             PROJECT,

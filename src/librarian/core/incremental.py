@@ -104,7 +104,7 @@ def project_scripts(
     *,
     taken: BuildSources,
 ) -> FrozenList[str] | None:
-    python = FrozenOrderedSet[str].of(plan.python_files)
+    python: FrozenOrderedSet[str] = FrozenOrderedSet.of(plan.python_files)
     if (
         not python
         or plan.environment is None
@@ -296,7 +296,7 @@ def _owned(
     *,
     files: OrderedSequence[str],
 ) -> bool:
-    paths = FrozenOrderedSet[str].of(
+    paths: FrozenOrderedSet[str] = FrozenOrderedSet.of(
         item.document.relative_path for item in documents
     )
     return len(paths) == len(documents) == len(files) and all(
@@ -366,7 +366,7 @@ def revision(
 ) -> IndexRevision:
     first = next(iter(products.outputs), None)
     documents = (
-        FrozenOrderedDict[str, Document].of_pairs(
+        FrozenOrderedDict.of_pairs(
             (str(doc.relative_path), doc) for doc in products.documents()
         )
         if first is not None and first.complete is not None
@@ -506,7 +506,7 @@ class IndexChange:
             to(IndexRevision, sources=self.revision.sources | keys),
         )
         fresh = SourceSnapshots.of(changed, revision=updated_revision)
-        updated = FrozenList[IndexFile].of(
+        updated: FrozenList[IndexFile] = FrozenList.of(
             fresh.files.get(each.path, each) for each in recorded.files
         )
         meta = amend(
@@ -637,7 +637,7 @@ class CommandRefresh:
         prior = (
             _parts(python) if first.complete == content_digest(python) else None
         )
-        changed = FrozenOrderedSet[str].of(self.files)
+        changed: FrozenOrderedSet[str] = FrozenOrderedSet.of(self.files)
         return existing | FrozenOrderedDict.of_pairs(
             (
                 path,
@@ -713,7 +713,9 @@ def proposed(
     known = recorded.snapshots()
     sizes = FrozenList.of(output.size for output in basis.outputs)
     outputs = FrozenList.of(_outputs(data, sizes=sizes))
-    files = FrozenList[str].of(chain(plan.python_files, context.scripts))
+    files: FrozenList[str] = FrozenList.of(
+        chain(plan.python_files, context.scripts)
+    )
     if (
         len(outputs) != len(plan.commands)
         or not _all_present(files, known=known, taken=taken)
@@ -771,7 +773,7 @@ class _Previous:
         )
         if requested == SCIP_PYTHON:
             selected, companion = python, scripts
-            files = FrozenList[str].of(plan.python_files)
+            files: FrozenList[str] = FrozenList.of(plan.python_files)
             *_, recorded = self.basis.outputs
             *_, kept = self.outputs
         else:
@@ -921,8 +923,10 @@ def _parts(data: bytes) -> _Parts | None:
             documents = FrozenList.of(
                 item for item in fields if isinstance(item, EncodedDocument)
             )
-            named = FrozenOrderedDict[str, EncodedDocument].of_pairs(
-                (str(item.path), item) for item in documents
+            named: FrozenOrderedDict[str, EncodedDocument] = (
+                FrozenOrderedDict.of_pairs(
+                    (str(item.path), item) for item in documents
+                )
             )
             if len(named) != len(documents):
                 return None

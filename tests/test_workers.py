@@ -172,7 +172,7 @@ def test_a_failed_output_sink_still_reaps_every_child(tmp_path: Path) -> None:
         message = "closed sink"
         raise OSError(message)
 
-    tasks = FrozenOrderedDict[str, Task[str]].of_pairs(
+    tasks: FrozenOrderedDict[str, Task[str]] = FrozenOrderedDict.of_pairs(
         (name, partial(_say, name=name)) for name in ("a", "b")
     )
     with pytest.raises(OSError, match="closed sink"):

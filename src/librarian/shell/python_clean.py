@@ -314,9 +314,7 @@ def _typeshed() -> Result[Path, MissingTypeStubsError]:
 class _ScanInputs:
     def __init__(self, root: Path, *, files: Iterable[PurePosixPath]) -> None:
         typeshed = raised(_typeshed())
-        self._selected = FrozenOrderedSet[PurePath].of(
-            root / file for file in files
-        )
+        self._selected = FrozenOrderedSet.of(root / file for file in files)
         self.source = python_sources.SourceInputs(
             root, probes=python_sources.ProbeMode.CACHED
         )

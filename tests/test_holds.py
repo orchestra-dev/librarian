@@ -102,7 +102,7 @@ EDGES: Final = FrozenList(
     Edge(src=RUN.id, dst=HELPER.id, kind=EdgeKind.CALL, path=RUN.id.path),
     Edge(src=HELPER.id, dst=LEAF.id, kind=EdgeKind.CALL, path=HELPER.id.path),
 )
-DIGESTS: Final = FrozenOrderedDict[RepoPath, FileDigest].of_pairs(
+DIGESTS: Final = FrozenOrderedDict.of_pairs(
     (path, regular("content")) for path in PATHS
 )
 

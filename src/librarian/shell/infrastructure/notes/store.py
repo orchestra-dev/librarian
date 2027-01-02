@@ -116,7 +116,7 @@ class Log[T]:
         _noted_at_once(
             self.repository,
             ref=self.ref,
-            abouts=FrozenOrderedSet[str].of(values),
+            abouts=FrozenOrderedSet.of(values),
             notes=partial(self.appended, values=values, known=known),
         )
 
@@ -440,7 +440,7 @@ class RecordingNotes:
         _noted_at_once(
             self.repository,
             ref=note_ref(RUNS),
-            abouts=FrozenOrderedSet[str].of(lines),
+            abouts=FrozenOrderedSet.of(lines),
             notes=partial(_appended, lines=lines),
         )
 

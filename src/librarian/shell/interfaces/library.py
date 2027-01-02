@@ -127,7 +127,7 @@ def _eligible[V](
     *,
     blocked: OrderedMapping[Unit, AlwaysRuns],
 ) -> OrderedMapping[Unit, V | AlwaysRuns]:
-    return FrozenOrderedDict[Unit, V | AlwaysRuns].of_pairs(
+    return FrozenOrderedDict.of_pairs(
         (unit, blocked.get(unit, key)) for unit, key in keyed.items()
     )
 

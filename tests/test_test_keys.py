@@ -1233,7 +1233,9 @@ def _kept(
         commit=Commit("c1"),
     )
     tripled = _tripled(_snapshot(*edits))
-    new_noted = FrozenOrderedDict[Key, Noted | None].of_pairs(noted.items())
+    new_noted: FrozenOrderedDict[Key, Noted | None] = (
+        FrozenOrderedDict.of_pairs(noted.items())
+    )
     return kept(
         tripled,
         noted=new_noted,
@@ -1286,7 +1288,7 @@ def test_a_matching_survivor_and_a_killing_witness_require_a_fresh_run() -> (
 ):
     before = _snapshot()
     keys = _tripled(before)
-    both = FrozenOrderedDict[Key, Noted | None].of_pairs(
+    both: FrozenOrderedDict[Key, Noted | None] = FrozenOrderedDict.of_pairs(
         _contradictory(keys, before=before).items()
     )
     assert kept(keys, noted=both) is None
@@ -1300,9 +1302,11 @@ def test_conflicting_killing_evidence_cannot_confirm_a_survivor() -> None:
     both = _contradictory(keys, before=before)
     conflict = NonDeterministic(observed=FrozenList.of(both.values()))
     for disputed in both:
-        reported = FrozenOrderedDict[Key, Noted | None].of_pairs(
-            (key, conflict if key == disputed else observed)
-            for key, observed in both.items()
+        reported: FrozenOrderedDict[Key, Noted | None] = (
+            FrozenOrderedDict.of_pairs(
+                (key, conflict if key == disputed else observed)
+                for key, observed in both.items()
+            )
         )
         assert kept(keys, noted=reported) is None
 

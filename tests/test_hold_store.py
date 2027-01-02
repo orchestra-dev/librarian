@@ -140,9 +140,7 @@ def _notify(store: HoldStore, text: str) -> int:
 
 def _stored_notices(path: Path) -> FrozenList[tuple[int]]:
     with closing(connect(path, isolation_level=None)) as db:
-        return FrozenList[tuple[int]].of(
-            db.execute("SELECT id FROM notices").fetchall()
-        )
+        return FrozenList.of(db.execute("SELECT id FROM notices").fetchall())
 
 
 def test_reading_notices_deletes_them(store: HoldStore) -> None:

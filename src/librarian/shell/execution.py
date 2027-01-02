@@ -165,10 +165,12 @@ class Workers:
         output: Output,
         last: OrderedSet[str],
     ) -> OrderedMapping[str, int]:
-        every = FrozenOrderedDict[tuple[str, int], Task[None]].of_pairs(
-            ((name, number), partial(_at, task=task, stage=stage))
-            for number, stage in enumerate(stages)
-            for name, task in tasks.items()
+        every: FrozenOrderedDict[tuple[str, int], Task[None]] = (
+            FrozenOrderedDict.of_pairs(
+                ((name, number), partial(_at, task=task, stage=stage))
+                for number, stage in enumerate(stages)
+                for name, task in tasks.items()
+            )
         )
         statuses = FrozenOrderedDict.of_pairs(
             result
