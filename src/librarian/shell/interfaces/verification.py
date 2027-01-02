@@ -76,7 +76,7 @@ def _advance[T, S](
 ) -> _Progress[S]:
     state = driver.present(progress.state, selection)
     if not selection.pending:
-        return replace(progress, state=state)
+        return amend(progress, to(_Progress[S], state=state))
     reply = driver.execute(state, selection)
     report = execution.Report(
         check=selection.name,
@@ -446,7 +446,7 @@ class Checks:
             commit=rechecked.commit,
         )
         result = publication.finish(
-            replace(progress, state=rechecked.state),
+            amend(progress, to(_Progress[S], state=rechecked.state)),
             accepted=accepted,
             plan=program.plan,
         )
