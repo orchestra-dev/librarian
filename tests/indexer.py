@@ -25,7 +25,9 @@ def fixture_environment(
 @record
 class RecordedIndex:
     data: bytes
-    prepare = staticmethod(fixture_environment)
+
+    def prepare(self, root: Path, /, *, plan: IndexPlan) -> PythonEnvironment:
+        return fixture_environment(root, plan=plan)
 
     def index(
         self,

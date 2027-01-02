@@ -23,6 +23,7 @@ from librarian.core.indexers import (
     IndexPlan,
     InferredTsconfig,
     JavaScript,
+    PythonEnvironment,
     PythonSourcePath,
     detected,
 )
@@ -374,10 +375,11 @@ class CountingIndex:
 
 @record
 class ReportingIndex:
-    prepare = staticmethod(fixture_environment)
-
     reporting: str
     dependencies: bytes = b""
+
+    def prepare(self, root: Path, /, *, plan: IndexPlan) -> PythonEnvironment:
+        return fixture_environment(root, plan=plan)
 
     def index(
         self,
