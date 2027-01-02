@@ -8,7 +8,7 @@ from sys import executable
 from typing import Final, Never, Protocol, assert_never, final, override
 lazy from collections.abc import Callable, Iterable, Iterator
 
-from std import blocking, stream
+from std import blocking, effect, stream
 from std.codec import Utf8
 from std.collections import (
     FrozenList,
@@ -18,8 +18,8 @@ from std.collections import (
     OrderedSequence,
 )
 from std.command import Argv, CommandFailed, detached
-from std.effect import Steps, do, settled
-from std.files import File, ensured_directory, renamed
+from std.effect import Steps, collected, do, settled
+from std.files import File, ensured_directory, read, renamed
 from std.record import amend, record, stateful, to
 from std.result import (
     Err,
@@ -31,6 +31,7 @@ from std.result import (
 )
 lazy from std.effect import Effect
 lazy from std.result import Result
+lazy from std.schema import Malformed
 
 from librarian.core.dependencies import Dependency
 from librarian.core.digests import (
@@ -98,7 +99,6 @@ from librarian.shell.file_reads import (
     FILE_BYTES,
     FILE_LSTAT,
     observed_below,
-    read_all,
 )
 from librarian.shell.history_objects import HistoryError, Object
 from librarian.shell.index_command import REBUILD
@@ -110,11 +110,10 @@ from librarian.shell.index_inputs import (
     IndexInput,
     ParsedInputs,
 )
-from librarian.shell.index_progress import record_stage, report, staged
+from librarian.shell.index_progress import record_stage, reporting, staged
 from librarian.shell.index_wire import (
     SNAPSHOT,
     DependencyIndex,
-    EncodedMeta,
     StoredMeta,
     WireSnapshot,
     dependency_bytes,
@@ -144,7 +143,6 @@ from librarian.shell.infrastructure.index.commands import (
     IndexerError,
     ProcessIndexer,
     RustAnalyzerVersionError,
-    staging_for,
 )
 from librarian.shell.infrastructure.index.documents import (
     TABLE,
@@ -168,9 +166,7 @@ from librarian.shell.infrastructure.shared.database import transaction
 from librarian.shell.infrastructure.shared.files import (
     cache_home,
     contended,
-    ensure_parents,
-    occupying,
-    read_optional,
+    exclusively,
     same_place,
     scratch,
     when_free,
@@ -354,15 +350,9 @@ class _Snapshots:
     def __init__(self, directory: Path) -> None:
         self.files: Final = SnapshotFiles(directory / SNAPSHOTS)
 
-    def stored(self, meta: IndexManifest) -> StoredMeta | None:
-        return value(self.files.stored(meta) > run)
-
     def install(self, items: OrderedSequence[Object]) -> None:
         if items:
             raised(self.files.install(items) > run)
-
-    def publish(self, meta: IndexUpdate) -> EncodedMeta:
-        return raised(self.files.publish(meta) > run)
 
 
 @record
@@ -544,12 +534,99 @@ class _Mount:
     part: IndexPart | None
 
 
-def _publish_dependency(entry: Path, *, work: Path, meta: IndexUpdate) -> None:
+@do
+def _publish_dependency(
+    entry: Path,
+    *,
+    work: Path,
+    meta: IndexUpdate,
+) -> Steps[None, Unsaved]:
+    encoded = yield from SnapshotFiles(entry / SNAPSHOTS).publish(meta)
     written = work / META_FILE
-    payload = dependency_bytes(_Snapshots(entry).publish(meta).manifest)
-    _ = raised(payload >> File(written) > run)
-    raised(renamed(work / STAGING, to=entry / INDEX) > run)
-    raised(renamed(written, to=entry / META_FILE) > run)
+    yield from (dependency_bytes(encoded.manifest) >> File(written))
+    yield from renamed(work / STAGING, to=entry / INDEX)
+    yield from renamed(written, to=entry / META_FILE)
+
+
+def _dependency_index(
+    installed: Dependency,
+    *,
+    sources: OrderedMapping[str, bytes],
+    environment: PythonEnvironment,
+    parser: Digest | None,
+) -> DependencyIndex:
+    syntax = source_chunks(
+        "parser", data=parser.encode() if parser is not None else None
+    )
+    packages = raised(PACKAGES.render(environment.packages)).encode()
+    contents = (
+        chunk
+        for path in installed.files
+        for chunk in source_chunks(path, data=sources.get(path))
+    )
+    digest = chunks_digest(chain(syntax, (packages,), contents))
+    return DependencyIndex(dependency=installed, digest=digest)
+
+
+@stateful
+class _DependencyBuild:
+    root: Path
+    entry: Path
+    indexed: DependencyIndex
+    environment: PythonEnvironment
+    sources: OrderedMapping[str, bytes]
+    indexer: Indexer
+
+    @do
+    def _output(self, work: Path) -> Steps[bytes, OSError | SubprocessError]:
+        staging = work / STAGING
+        compiling = blocking.step(catching=(OSError, SubprocessError))(
+            self.indexer.index_dependency
+        )
+        yield from (
+            self.root
+            >> compiling(
+                dependency=self.indexed.dependency,
+                environment=self.environment,
+                source=work / SOURCE,
+                output=staging,
+            )
+        )
+        data = yield from (staging >> read)
+        return data
+
+    def _validated(self, data: bytes) -> IndexMeta | None:
+        match decode_index(data):
+            case Ok(documents):
+                pass
+            case _:
+                return None
+        dependency = self.indexed.dependency
+        mounted = _mounted_sources(dependency, sources=self.sources)
+        commands = dependency_identity(dependency)
+        valid = known_columns(
+            documents,
+            commands=commands,
+            sources=mounted,
+            prefix=dependency.mounted(""),
+        )
+        return (
+            index_meta(None, commands=commands, sources=mounted, data=data)
+            if valid
+            else None
+        )
+
+    @do
+    def built(self, work: Path) -> Steps[bool, Unsaved]:
+        yield from stage_dependency(work / SOURCE, sources=self.sources)
+        data = yield from (self._output(work) | Ok(None))
+        if data is None:
+            return False
+        meta = yield from (data >> blocking.step(self._validated))
+        if meta is None:
+            return False
+        yield from _publish_dependency(self.entry, work=work, meta=meta)
+        return True
 
 
 def _mount(indexed: DependencyIndex, *, found: MountRead) -> _Mount:
@@ -623,60 +700,15 @@ class DependencyIndexes:
             for entry in (self._entry(indexed),)
         )
 
+    @do
     def mounts(
         self,
         dependencies: OrderedSequence[DependencyIndex],
-    ) -> OrderedSequence[_Mount]:
-        found = value(mount_reads(self.entries(dependencies)) > run)
+    ) -> Steps[OrderedSequence[_Mount], Never]:
+        found = yield from mount_reads(self.entries(dependencies))
         return _mounts(self.located(dependencies), found=found)
 
-    def _built(
-        self,
-        root: Path,
-        *,
-        indexed: DependencyIndex,
-        environment: PythonEnvironment,
-        sources: OrderedMapping[str, bytes],
-        indexer: Indexer,
-    ) -> bool:
-        dependency = indexed.dependency
-        entry = self._entry(indexed)
-        with staging_for(entry) as work:
-            source = work / SOURCE
-            raised(stage_dependency(source, sources=sources) > run)
-            staging = work / STAGING
-            built = catching(OSError, SubprocessError)(
-                indexer.index_dependency
-            )(
-                root,
-                dependency=dependency,
-                environment=environment,
-                source=source,
-                output=staging,
-            )
-            data = None if isinstance(built, Err) else read_optional(staging)
-            if data is None:
-                return False
-            match decode_index(data):
-                case Ok(documents):
-                    pass
-                case _:
-                    return False
-            mounted = _mounted_sources(dependency, sources=sources)
-            commands = dependency_identity(dependency)
-            valid = known_columns(
-                documents,
-                commands=commands,
-                sources=mounted,
-                prefix=dependency.mounted(""),
-            )
-            if valid:
-                meta = index_meta(
-                    None, commands=commands, sources=mounted, data=data
-                )
-                _publish_dependency(entry, work=work, meta=meta)
-            return valid
-
+    @do
     def build(
         self,
         root: Path,
@@ -685,64 +717,62 @@ class DependencyIndexes:
         indexer: Indexer,
         environment: PythonEnvironment,
         parser: Digest | None,
-    ) -> DependencyIndex | None:
+    ) -> Steps[DependencyIndex | None, Unsaved]:
         installed = ordered_files(dependency)
-        sources = read_all(Path(installed.location), installed.files)
+        sources = yield from observed_below(
+            Path(installed.location), installed.files, read=FILE_BYTES
+        )
         if len(sources) != len(installed.files):
             return None
-        syntax = source_chunks(
-            "parser", data=parser.encode() if parser is not None else None
-        )
-        indexed = DependencyIndex(
-            dependency=installed,
-            digest=chunks_digest(
-                chain(
-                    syntax,
-                    (raised(PACKAGES.render(environment.packages)).encode(),),
-                    (
-                        chunk
-                        for path in installed.files
-                        for chunk in source_chunks(path, data=sources.get(path))
-                    ),
-                )
-            ),
+        indexed = _dependency_index(
+            installed, sources=sources, environment=environment, parser=parser
         )
         entry = self._entry(indexed)
-        ensure_parents(entry)
-        with occupying(entry / LOCK):
-            return (
-                indexed
-                if (
-                    parser is not None and self._fresh(indexed, sources=sources)
-                )
-                or self._built(
-                    root,
-                    indexed=indexed,
-                    environment=environment,
-                    sources=sources,
-                    indexer=indexer,
-                )
-                else None
-            )
+        yield from (entry >> ensured_directory)
+        building = _DependencyBuild(
+            root=root,
+            entry=entry,
+            indexed=indexed,
+            environment=environment,
+            sources=sources,
+            indexer=indexer,
+        )
+        readying = self._readied(building, parser=parser)
+        ready = yield from exclusively(entry / LOCK, readying)
+        return indexed if ready else None
 
-    def _fresh(
+    @do
+    def _readied(
         self,
-        indexed: DependencyIndex,
+        building: _DependencyBuild,
         *,
-        sources: OrderedMapping[str, bytes],
-    ) -> bool:
-        [mounted] = self.mounts(FrozenList(indexed))
+        parser: Digest | None,
+    ) -> Steps[bool, Unsaved]:
+        fresh = parser is not None and (yield from self._fresh(building))
+        entry = building.entry
+        return fresh or (
+            yield from scratch(
+                building.built, prefix=f".{entry.name}-", inside=entry.parent
+            )
+        )
+
+    @do
+    def _fresh(self, building: _DependencyBuild) -> Steps[bool, Never]:
+        indexed = building.indexed
+        [mounted] = yield from self.mounts(FrozenList(indexed))
         part = mounted.part
         return part is not None and unchanged(
             part.stored.meta,
             commands=part.stored.meta.commands,
-            sources=_mounted_sources(indexed.dependency, sources=sources),
+            sources=_mounted_sources(
+                indexed.dependency, sources=building.sources
+            ),
         )
 
 
 def _failure(
     stage: IndexStage,
-    error: OSError | SubprocessError | FailureError,
+    error: OSError | SubprocessError | FailureError | Malformed,
 ) -> IndexFailure:
     match error:
         case ChangedProjectError():
@@ -1094,18 +1124,21 @@ def _validating(
             return parser
 
 
-def _environment(
-    root: Path,
-    *,
-    plan: IndexPlan,
-    indexer: Indexer,
-    taken: BuildSources,
-) -> PythonEnvironment:
-    if plan.environment is not None:
-        return indexer.prepare(root, plan=plan)
-    if taken.dependencies:
-        return indexer.prepare(root, plan=dependency_plan(UNNAMED))
-    return NO_ENVIRONMENT
+@stateful
+class _Drafting:
+    root: Path
+    plan: IndexPlan
+    indexer: Indexer
+    taken: BuildSources
+    parser: Digest | None
+
+    def environment(self) -> PythonEnvironment:
+        if self.plan.environment is not None:
+            return self.indexer.prepare(self.root, plan=self.plan)
+        if self.taken.dependencies:
+            packages = dependency_plan(UNNAMED)
+            return self.indexer.prepare(self.root, plan=packages)
+        return NO_ENVIRONMENT
 
 
 @do
@@ -1133,30 +1166,6 @@ class _IndexBuild:
                 return self.owner.store.monitor.recorded(work)
             case _:
                 return work
-
-    def _mounted(
-        self,
-        root: Path,
-        *,
-        indexer: Indexer,
-        taken: BuildSources,
-        environment: PythonEnvironment,
-        parser: Digest | None,
-    ) -> Iterator[DependencyIndex]:
-        return (
-            indexed
-            for dependency in taken.dependencies
-            if (
-                indexed := self.owner.cache.build(
-                    root,
-                    dependency=dependency,
-                    indexer=indexer,
-                    environment=environment,
-                    parser=parser,
-                )
-            )
-            is not None
-        )
 
     def _source_history(
         self,
@@ -1187,50 +1196,17 @@ class _IndexBuild:
 
         return prior
 
-    def _drafted(
+    def _assembled(
         self,
-        root: Path,
+        environment: PythonEnvironment,
         *,
-        plan: IndexPlan,
-        indexer: Indexer,
-        taken: BuildSources,
-        parser: Digest | None,
+        drafting: _Drafting,
+        mounted: FrozenList[DependencyIndex],
     ) -> _Job | IndexFailure:
-        match self._prepared(
-            root, plan=plan, indexer=indexer, taken=taken, parser=parser
-        ):
-            case Err(error):
-                return _failure(IndexStage.PREPARATION, error)
-            case ready:
-                return ready.value
-
-    @catching(OSError, SubprocessError, FailureError)
-    def _prepared(
-        self,
-        root: Path,
-        *,
-        plan: IndexPlan,
-        indexer: Indexer,
-        taken: BuildSources,
-        parser: Digest | None,
-    ) -> _Job | IndexFailure:
-        report("Checking toolchains and package inputs")
-        environment = _environment(
-            root, plan=plan, indexer=indexer, taken=taken
-        )
-        mounted = FrozenList.of(
-            self._mounted(
-                root,
-                indexer=indexer,
-                taken=taken,
-                environment=environment,
-                parser=parser,
-            )
-        )
-        if len(mounted) != len(taken.dependencies):
-            return IndexFailure(stage=IndexStage.DEPENDENCIES)
-        match indexer:
-            case ProcessIndexer():
+        root, plan, taken = drafting.root, drafting.plan, drafting.taken
+        parser = drafting.parser
+        match drafting.indexer:
+            case ProcessIndexer() as indexer:
                 prepared = indexer.scoped(
                     root, plan=plan, taken=taken, environment=environment
                 )
@@ -1243,7 +1219,7 @@ class _IndexBuild:
                 proofs = FrozenOrderedDict.of_pairs(
                     prepared.projected_inputs(plan, environment=environment)
                 )
-            case _:
+            case indexer:
                 prepared = indexer
                 version = VERSION
                 captured = taken
@@ -1286,6 +1262,48 @@ class _IndexBuild:
             prepared=environment if plan.environment is not None else None,
         )
 
+    @effect.catching(OSError, SubprocessError, FailureError)
+    @do
+    def _prepared(
+        self,
+        drafting: _Drafting,
+    ) -> Steps[_Job | IndexFailure, Unsaved]:
+        yield from reporting("Checking toolchains and package inputs")
+        environment = yield from blocking.call(drafting.environment)
+        taken = drafting.taken
+        mounted = yield from collected(
+            (
+                self.owner.cache.build(
+                    drafting.root,
+                    dependency=dependency,
+                    indexer=drafting.indexer,
+                    environment=environment,
+                    parser=drafting.parser,
+                )
+                for dependency in taken.dependencies
+            ),
+            at_once=1,
+        )
+        ready = FrozenList.of(each for each in mounted if each is not None)
+        if len(ready) != len(taken.dependencies):
+            return IndexFailure(stage=IndexStage.DEPENDENCIES)
+        assembling = blocking.step(self._assembled)
+        job = yield from (
+            environment >> assembling(drafting=drafting, mounted=ready)
+        )
+        return job
+
+    @do
+    def _drafted(
+        self,
+        drafting: _Drafting,
+    ) -> Steps[_Job | IndexFailure, Never]:
+        match (yield from self._prepared(drafting).merged()):
+            case _Job() | IndexFailure() as drafted:
+                return drafted
+            case error:
+                return _failure(IndexStage.PREPARATION, error)
+
     @do
     def _since_previous(self, draft: _Job) -> Steps[_Job, Never]:
         store = self.owner.store
@@ -1309,15 +1327,10 @@ class _IndexBuild:
                 return failure
             case parser:
                 pass
-        drafting = partial(
-            self._drafted,
-            root,
-            plan=plan,
-            indexer=indexer,
-            taken=taken,
-            parser=parser,
+        drafting = _Drafting(
+            root=root, plan=plan, indexer=indexer, taken=taken, parser=parser
         )
-        match (yield from blocking.call(drafting)):
+        match (yield from self._drafted(drafting)):
             case IndexFailure() as failure:
                 return failure
             case draft:
