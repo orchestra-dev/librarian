@@ -28,7 +28,6 @@ lazy from librarian.shell.claim_graph.sources import ClaimSources
 lazy from librarian.shell.infrastructure.graph import GraphStore, PinnedGraph
 
 
-@final
 @record
 class _Source:
     common: Path
@@ -48,7 +47,6 @@ class _Source:
         )
 
 
-@final
 @record
 class _Saved:
     store: GraphStore

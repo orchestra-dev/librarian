@@ -13,7 +13,7 @@ from pathlib import Path, PurePath
 from typing import Final, Never, Protocol, final, override
 lazy from collections.abc import Callable, Generator, Iterable, Iterator
 
-from std import blocking, stream
+from std import blocking, effect, stream
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.consumers import related
 from std.effect import do, settled
@@ -202,7 +202,12 @@ from librarian.shell.environment import (
     ProjectLock,
     Providers,
 )
-from librarian.shell.index_progress import check_request, followed, report
+from librarian.shell.index_progress import (
+    check_request,
+    followed,
+    report,
+    reporting,
+)
 from librarian.shell.infrastructure.checkout import (
     Checkout,
     Places,
@@ -728,14 +733,12 @@ class Tree(Protocol):
     def interpreter(self) -> Interpreter | None: ...
 
 
-@final
 @record
 class RunRecordings:
     recordings: FrozenList[Recording]
     unrecorded: FrozenList[Unrecorded]
 
 
-@final
 @record
 class Recorded:
     commit: Commit
@@ -789,7 +792,6 @@ def _starts(
     )
 
 
-@final
 @record
 class MapChanges:
     changes: FrozenList[Change] = FrozenList()
@@ -807,7 +809,6 @@ class Discovery(Enum):
     ROOT = "root"
 
 
-@final
 @record
 class _HoldView:
     scope: EditScope
@@ -881,7 +882,6 @@ class _SupersededClaimError(RuntimeError):
         super().__init__("Compiler inputs changed while the claim was queued")
 
 
-@final
 @stateful
 class _FirstIndex:
     graph: GraphStore
@@ -903,7 +903,6 @@ class _FirstIndex:
         )
 
 
-@final
 @stateful
 class _PreparedIndex:
     reads: ConfigReads
@@ -931,7 +930,6 @@ class _PreparedIndex:
         return unindexed(NoIndex(), planned=self.plan.commands, last=state.last)
 
 
-@final
 @stateful
 class _KeyInputs:
     reads: ConfigReads
@@ -940,7 +938,6 @@ class _KeyInputs:
     check: DependencyCheck
 
 
-@final
 @stateful
 class KeyView:
     synced: resync.Synced
@@ -949,7 +946,6 @@ class KeyView:
     snapshot: Callable[[Since | None], Snapshot | KeyingRefused]
 
 
-@final
 @record
 class _Verification:
     plan: IndexPlan
@@ -995,7 +991,6 @@ def _discovered(
             return problem
 
 
-@final
 @stateful
 class _Sources:
     index: IndexState
@@ -1120,7 +1115,6 @@ def _started[T, E](work: Effect[T, E]) -> T:
     return raised(followed(in_project(work)) > run)
 
 
-@final
 @stateful
 class _Workspace:
     repo: _Repository
@@ -1509,7 +1503,6 @@ class _CheckoutInputs:
         )
 
 
-@final
 @record
 class _Layout:
     files: FrozenOrderedDict[RepoPath, FileDigest]
@@ -1518,7 +1511,6 @@ class _Layout:
     unlinked: DuplicatePackage | None
 
 
-@final
 @record
 class _Resync:
     digests: FrozenOrderedDict[RepoPath, FileDigest]
@@ -1674,7 +1666,6 @@ def _pending_graph(
         return graph
 
 
-@final
 @stateful
 class _Edited:
     sources: _Sources
@@ -2234,7 +2225,6 @@ def _snapshot(
     return _Keying(snapshots).reading(since, sources=sources, prepared=prepared)
 
 
-@final
 @stateful
 class _Capture:
     repo: _Repository
@@ -2303,7 +2293,6 @@ def _confirming_definitions(
     return amend(prepared, to(_PreparedIndex, warning=warning))
 
 
-@final
 @stateful
 class _Edits:
     repo: _Repository
@@ -2722,7 +2711,6 @@ def _locked(
     return dependencies(reads.lock.sources, installed=inventory.packages)
 
 
-@final
 @stateful
 class _Checked:
     selected: _PreparedIndex
@@ -2737,7 +2725,6 @@ class _Checked:
         return self.selected
 
 
-@final
 @stateful
 class _IndexNeeds:
     repo: _Repository
@@ -2917,7 +2904,6 @@ class _IndexNeeds:
         return needed
 
 
-@final
 @stateful
 class _Location:
     checkout: Checkout
@@ -2970,7 +2956,6 @@ class _Captured:
             check(self.taken)
 
 
-@final
 @stateful
 class _Unviewed:
     selected: _PreparedIndex
@@ -3047,7 +3032,7 @@ def _rebuilding(
     *,
     policy: IndexPolicy,
 ) -> Steps[_PreparedIndex | EnvironmentFailed, _Unbuilt]:
-    report("Preparing the tracked worktree for compiler indexing")
+    yield from reporting("Preparing the tracked worktree for compiler indexing")
     work = _locked_rebuild(indexes, initial, policy=policy)
     match (yield from indexes.repo.tree.admitted(work, policy=policy)):
         case _Unviewed(selected=selected):
@@ -3070,7 +3055,6 @@ def _installed[T, E](
     return work.on(InstallationError) | Ok(INVALID_INSTALLATION)
 
 
-@final
 @stateful
 class _Delegated:
     selected: _PreparedIndex
@@ -3086,7 +3070,7 @@ def _ensuring(
 ) -> Steps[
     _PreparedIndex | EnvironmentFailed | IndexPending | _Delegated, _Unbuilt
 ]:
-    report("Checking the worktree's compiler index")
+    yield from reporting("Checking the worktree's compiler index")
     claiming = indexes.worker if policy is IndexPolicy.CLAIM else None
     preparing = indexes.needs.preparing(
         trigger, policy=policy, claiming=claiming
@@ -3256,7 +3240,6 @@ def _key_inputs(
             )
 
 
-@final
 @stateful
 class _Indexes:
     repo: _Repository
@@ -3494,7 +3477,6 @@ class _Repository(ABC):
         )
 
 
-@final
 @stateful
 class _ClaimGraph:
     repo: Librarian
@@ -3565,28 +3547,28 @@ class _ClaimGraph:
     def prepare(self) -> Preparation:
         match self.repo.index:
             case IndexFiles() as index:
-                with index.store.monitor.recording():
-                    return self._prepare_current(index)
+                work = self._preparing(index)
+                return _started(index.store.monitor.recorded(work))
             case _:
                 return self.build()
 
-    def _prepare_current(self, index: IndexFiles) -> Preparation:
-        match self._attempt(index):
-            case Err():
-                report("Refreshing compiler inputs changed while queued")
-            case initial:
-                return initial.value
-        match self._attempt(index):
-            case Err():
-                return IndexFailure(stage=IndexStage.INPUTS)
-            case current:
-                return current.value
+    @do
+    def _preparing(self, index: IndexFiles) -> Steps[Preparation, _Unbuilt]:
+        attempt = self._attempting(index).on(_SupersededClaimError) | Ok(None)
+        initial = yield from attempt
+        if initial is not None:
+            return initial
+        yield from reporting("Refreshing compiler inputs changed while queued")
+        current = yield from attempt
+        return current or IndexFailure(stage=IndexStage.INPUTS)
 
-    @catching(_SupersededClaimError)
-    def _attempt(self, index: IndexFiles) -> Preparation:
-        return amend(
-            self, to(_ClaimGraph, repo=self._repository(index))
-        ).build()
+    @effect.catching(_SupersededClaimError)
+    @do
+    def _attempting(self, index: IndexFiles) -> Steps[Preparation, _Unbuilt]:
+        repo = yield from blocking.call(partial(self._repository, index))
+        attempt = amend(self, to(_ClaimGraph, repo=repo))
+        prepared = yield from attempt.building()
+        return prepared
 
     def _recheck(self, taken: BuildSources) -> None:
         checkout = self.repo.checkout
@@ -3642,7 +3624,7 @@ class _ClaimGraph:
         return built
 
     @do
-    def _building(self) -> Steps[Preparation, OSError | Malformed]:
+    def building(self) -> Steps[Preparation, OSError | Malformed]:
         match (yield from _installed(self._built())):
             case EnvironmentFailed() as failure:
                 return failure
@@ -3652,7 +3634,7 @@ class _ClaimGraph:
             return view.state.failure
         if view.state.built is None or (yield from view.superseding()):
             return IndexFailure(stage=IndexStage.PUBLICATION)
-        report("Preparing the compiler graph for the claim")
+        yield from reporting("Preparing the compiler graph for the claim")
         status = yield from self.repo.checkout.reads.status()
         workspace = self._claim_workspace(status, view=view)
         _ = yield from _refreshing(
@@ -3668,10 +3650,9 @@ class _ClaimGraph:
         return PreparedGraph(stamp=view.state.stamp)
 
     def build(self) -> Preparation:
-        return _started(self._building())
+        return _started(self.building())
 
 
-@final
 @stateful
 class Librarian(_Repository):
     checkout: Worktree

@@ -1,6 +1,6 @@
 from enum import StrEnum, auto
 from shlex import split
-from typing import Final, NewType, final, override
+from typing import Final, NewType, override
 lazy from collections.abc import Iterable
 
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
@@ -74,19 +74,16 @@ INTERPRETER_PROBE: Final = (
 )
 
 
-@final
 @record
 class Part:
     path: RepoPath
 
 
-@final
 @record
 class Invocation:
     arguments: FrozenList[str]
 
 
-@final
 @record
 class Indexed:
     commands: FrozenList[Invocation]
@@ -101,7 +98,6 @@ class Indexed:
         )
 
 
-@final
 @record
 class NoIndex:
     @override
@@ -114,7 +110,6 @@ class Threading(StrEnum):
     FREE_THREADED = auto()
 
 
-@final
 @record
 class Interpreter:
     implementation: str
@@ -124,7 +119,6 @@ class Interpreter:
     threading: Threading
 
 
-@final
 @record
 class Pins:
     key_format: str
@@ -135,14 +129,12 @@ class Pins:
     index: Indexed | NoIndex
 
 
-@final
 @record
 class AnalyzerSetting:
     target: RepoPath | Setting
     digest: Digest
 
 
-@final
 @record
 class AnalyzerInputs:
     index: Indexed | NoIndex
@@ -153,7 +145,6 @@ class AnalyzerInputs:
         return amend(pins, to(Pins, index=self.index, indexers=self.indexers))
 
 
-@final
 @record
 class GraphChanged:
     @override
@@ -161,7 +152,6 @@ class GraphChanged:
         return "The graph changed while opening verification keys. Refresh and retry."
 
 
-@final
 @record
 class IndexBehind:
     paths: FrozenList[RepoPath]
@@ -172,7 +162,6 @@ class IndexBehind:
         return f"the index is behind the checkout at {listed}"
 
 
-@final
 @record
 class IndexerMissing:
     commands: FrozenList[str]
@@ -207,7 +196,6 @@ def unindexed(
             return IndexerMissing(commands=wanted)
 
 
-@final
 @record
 class Unlocked:
     package: PackageName
@@ -229,7 +217,6 @@ class AnalysisScope(StrEnum):
     PROJECTED = auto()
 
 
-@final
 @record
 class Snapshot:
     tree: FileTree
@@ -490,7 +477,6 @@ def interpreter_of(printed: str) -> Interpreter | None:
             return None
 
 
-@final
 @record
 class InterpreterLags:
     requested: Version
@@ -505,7 +491,6 @@ class InterpreterLags:
         )
 
 
-@final
 @record
 class PythonRequest:
     version: str
@@ -582,7 +567,6 @@ type KeyingRefused = (
 )
 
 
-@final
 @record
 class Opened:
     session: Snapshot

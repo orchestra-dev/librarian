@@ -113,7 +113,6 @@ def recorded_tests_for(
     )
 
 
-@final
 @stateful
 class FakeRecordings:
     log: CallLog
@@ -190,7 +189,6 @@ TREE_ROOT: Final = PurePosixPath("/trees/tree")
 UNSYNCED: Final = EnvironmentFailed(command=FrozenList())
 
 
-@final
 @stateful
 class FakeTree:
     root: PurePosixPath
@@ -257,7 +255,6 @@ class FakeTree:
         return self.resolved
 
 
-@final
 @stateful
 class FakePaths:
     log: CallLog
@@ -267,7 +264,6 @@ class FakePaths:
         return path.name
 
 
-@final
 @stateful
 class FakeKeyView:
     synced: Synced
@@ -365,7 +361,6 @@ def _measured(measures: Measures | None) -> FrozenList[str]:
     return FrozenList.of(measures) if measures is not None else FrozenList()
 
 
-@final
 @stateful
 class FakeApplication(_FakeCommands):
     log: CallLog = field(default_factory=CallLog)
@@ -463,7 +458,6 @@ class FakeApplication(_FakeCommands):
         return self.reached
 
 
-@final
 @stateful
 class FakeOpener:
     application: FakeApplication | None
@@ -483,7 +477,6 @@ class FakeOpener:
         return self.application
 
 
-@final
 @stateful
 class FakeWorktrees:
     found: FrozenOrderedDict[Path, FakeApplication] = field(

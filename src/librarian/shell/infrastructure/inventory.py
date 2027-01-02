@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Final, Literal, final
+from typing import Final, Literal
 
 from std.codec import Json, Tags, decode, encode
 from std.files import File, read
@@ -10,7 +10,6 @@ from librarian.core.inventory import InventoryStatus, RunnerInventory
 from librarian.shell.runtime import run
 
 
-@final
 @record
 class InventoryDocument:
     version: Literal[2]

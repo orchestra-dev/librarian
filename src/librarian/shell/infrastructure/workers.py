@@ -6,7 +6,7 @@ from sys import exception
 from tempfile import TemporaryFile
 from time import sleep
 from traceback import format_exception, print_exception
-from typing import IO, Final, Never, final
+from typing import IO, Final, Never
 lazy from collections.abc import Callable, Generator
 lazy from pathlib import Path
 lazy from types import TracebackType
@@ -39,7 +39,6 @@ def _claim(path: Path, *, stack: ExitStack) -> bool:
         return acquired
 
 
-@final
 @stateful
 class Slots:
     folder: Path
@@ -76,7 +75,6 @@ class Slots:
             yield acquired
 
 
-@final
 @stateful
 class Process:
     pid: int
@@ -101,7 +99,6 @@ def _code(result: int) -> int:
     return result if 0 <= result <= MAX_EXIT_CODE else UNFINISHED
 
 
-@final
 @stateful
 class _WorkerErrors:
     tell: Write

@@ -70,7 +70,6 @@ def no_sources() -> BuildSources:
     return NO_SOURCES
 
 
-@final
 @record
 class Reply:
     stdout: str = ""
@@ -84,7 +83,6 @@ def output(arguments: OrderedSequence[str]) -> Path | None:
     return Path(argument)
 
 
-@final
 @record
 class FakeStarter:
     replies: FrozenOrderedDict[Invocation, Reply]

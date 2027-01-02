@@ -1,5 +1,4 @@
 from itertools import chain
-from typing import final
 lazy from collections.abc import Callable, Iterable, Iterator
 
 from std.collections import (
@@ -74,7 +73,6 @@ def _missing(
         yield from wanted - matched
 
 
-@final
 @record
 class _Row:
     about: str

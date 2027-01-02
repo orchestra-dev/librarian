@@ -29,7 +29,6 @@ class DataDeclaration(StrEnum):
     UNDECLARED = auto()
 
 
-@final
 @record
 class Edit:
     path: PurePosixPath

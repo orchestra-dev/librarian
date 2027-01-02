@@ -6,7 +6,6 @@ readme = "README.md"
 requires-python = ">=3.15"
 dependencies = [
     "std[protobuf,shell]",
-    "standards-cli",
     "tree-sitter>=0.23",
     "tree-sitter-python>=0.23",
     "tree-sitter-typescript>=0.23",
@@ -41,8 +40,7 @@ required-version = ">=0.13"
 override-dependencies = ["std[protobuf,shell]"]
 
 [tool.uv.sources]
-standards-cli = { git = "https://github.com/orchestra-dev/standards.git", rev = "cb2741d2842a776ac415cbe24f62c96afab152ad", subdirectory = "packages/cli" }
-std = { git = "https://github.com/orchestra-dev/std.git", rev = "abb92851c08eea78dc940b671ed714427c02c068" }
+std = { git = "https://github.com/orchestra-dev/std.git", rev = "a0f1dc0812b3ae10de1383d51ab7e90a0cfa4d62" }
 
 [tool.importlinter]
 root_package = "librarian"

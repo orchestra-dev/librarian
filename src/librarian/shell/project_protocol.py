@@ -18,7 +18,7 @@ from socket import (
 )
 from struct import Struct
 from sys import byteorder
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Generator, Iterable
 
 from anyio import wait_readable
@@ -39,7 +39,6 @@ INVALID: Final = "Incomplete local project connection"
 WRONG_USER: Final = "The project connection requires the same user"
 
 
-@final
 @record
 class Attachment:
     start: Path
@@ -54,13 +53,11 @@ class Attachment:
     pending_repository: str | None
 
 
-@final
 @record
 class Output:
     line: str
 
 
-@final
 @record
 class Exit:
     status: int

@@ -1,23 +1,19 @@
 from itertools import chain
-from typing import final
 
 from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
 
 
-@final
 @record
 class Kind:
     name: str
 
 
-@final
 @record
 class Synced:
     kinds: FrozenList[Kind]
 
 
-@final
 @record
 class Refused:
     kind: Kind

@@ -1,4 +1,4 @@
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Iterable, Iterator
 lazy from pathlib import Path
 
@@ -24,7 +24,6 @@ lazy from librarian.shell.history_objects import Store
 lazy from librarian.shell.index_inputs import IndexInput
 
 
-@final
 @record
 class _Inputs:
     location: str
@@ -46,7 +45,6 @@ _MODULES: Final = FrozenList(
 )
 
 
-@final
 @stateful
 class _Recording:
     store: Store
@@ -82,7 +80,6 @@ class _Recording:
         _ = self.archive.save(roots, objects=saved)
 
 
-@final
 @record
 class ClaimResolution:
     path: Path

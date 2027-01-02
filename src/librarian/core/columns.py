@@ -3,7 +3,7 @@ from bisect import bisect_right
 from enum import IntEnum
 from itertools import accumulate
 from re import Match
-from typing import Final, assert_never, final
+from typing import Final, assert_never
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
@@ -21,7 +21,6 @@ class PositionEncoding(IntEnum):
     UTF32 = 3
 
 
-@final
 @record
 class Column:
     characters: int

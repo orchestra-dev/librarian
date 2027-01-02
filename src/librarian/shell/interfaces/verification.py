@@ -1,6 +1,5 @@
 from functools import partial, reduce
 from time import monotonic
-from typing import final
 lazy from collections.abc import Callable, Iterable, Iterator
 lazy from pathlib import Path, PurePosixPath
 
@@ -44,7 +43,6 @@ lazy from librarian.shell.file_reads import DirectoryReads
 lazy from librarian.shell.results import OutcomeStore
 
 
-@final
 @stateful
 class Reply[S]:
     state: S
@@ -52,7 +50,6 @@ class Reply[S]:
     audit: pytest_audit.PytestRun | None = None
 
 
-@final
 @stateful
 class Driver[T, S]:
     present: Callable[[S, execution.Selection[T]], S]
@@ -63,7 +60,6 @@ class Driver[T, S]:
     ) = None
 
 
-@final
 @stateful
 class _Progress[S]:
     state: S
@@ -145,7 +141,6 @@ def _finished[S, T](
     )
 
 
-@final
 @stateful
 class _Publication:
     original: Keys
@@ -291,7 +286,6 @@ def _conflicts(note: Noted | None) -> bool:
             return False
 
 
-@final
 @stateful
 class _Confirmation:
     source: OrderedMapping[Key, Noted | None]
@@ -359,7 +353,6 @@ def _unconfirmed(
     )
 
 
-@final
 @stateful
 class Checks:
     keys: Keys

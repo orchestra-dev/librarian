@@ -1,7 +1,6 @@
 from errno import EIO
 from pathlib import Path, PurePosixPath
 from stat import S_ISDIR, S_ISREG
-from typing import final
 lazy from collections.abc import Iterator
 
 from std import blocking
@@ -18,7 +17,6 @@ from librarian.shell.runtime import run
 lazy from librarian.core.indexers import BuildSources
 
 
-@final
 @record
 class _Tree:
     directories: FrozenList[str]
@@ -86,7 +84,6 @@ def _tree(root: Path, *, generated: Path | None = None) -> _Tree:
     )
 
 
-@final
 @record
 class ProjectInputs:
     tree: _Tree

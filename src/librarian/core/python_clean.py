@@ -1,5 +1,5 @@
 from ast import AsyncFunctionDef, FunctionDef, dump
-from typing import Final, final
+from typing import Final
 lazy from ast import AST, Module, stmt
 lazy from pathlib import PurePosixPath
 
@@ -21,7 +21,6 @@ FUNCTION_FIELDS: Final = (
 )
 
 
-@final
 @record
 class ModuleInterface:
     digest: Digest
@@ -87,7 +86,6 @@ def module_interface(tree: Module) -> ModuleInterface | None:
     return ModuleInterface(digest=digest, functions=functions)
 
 
-@final
 @record
 class PythonCleanEvidence:
     snapshot: str
@@ -97,7 +95,6 @@ class PythonCleanEvidence:
     interfaces: FrozenOrderedDict[str, str]
 
 
-@final
 @record
 class PythonFeatures:
     snapshot: str | None
@@ -105,7 +102,6 @@ class PythonFeatures:
     imports: FrozenOrderedDict[str, str]
 
 
-@final
 @record
 class PythonScanEvidence:
     features: PythonFeatures | None

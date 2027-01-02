@@ -1,6 +1,6 @@
 from hashlib import sha1
 from json import dumps
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Iterator
 
 from std.codec import Codec, Json, Tags
@@ -27,26 +27,22 @@ lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.tree import RepoPath
 
 
-@final
 @record
 class WireRunFile:
     path: WirePath
     names: FrozenList[str]
 
 
-@final
 @record
 class WireClosure:
     files: FrozenList[Digest]
 
 
-@final
 @record
 class WireOpened:
     paths: FrozenList[WirePath]
 
 
-@final
 @record
 class WireCaseRun:
     test: WireId
@@ -64,7 +60,6 @@ class WireCaseRun:
         )
 
 
-@final
 @record
 class WireModuleRun:
     path: WirePath
