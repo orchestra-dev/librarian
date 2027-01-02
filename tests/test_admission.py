@@ -8,7 +8,7 @@ import pytest
 from std import blocking, effect
 from std.collections import FrozenList
 from std.effect import settled
-from std.result import Err, Ok, Result, catching
+from std.result import Err, Ok, Result
 from std.runtime import run
 lazy from std.effect import Effect
 
@@ -28,11 +28,9 @@ NOTHING: Final = settled(Ok(None))
 BARGING: Final = Waiting(blocked=_cancel, check=_continue)
 
 
-def _taken(lock: Path) -> bool:
-    with lock.open("ab") as other:
-        return catching(BlockingIOError)(flock)(other, LOCK_EX | LOCK_NB) != Ok(
-            None
-        )
+def _assert_taken(lock: Path) -> None:
+    with lock.open("ab") as other, pytest.raises(BlockingIOError):
+        flock(other, LOCK_EX | LOCK_NB)
 
 
 @effect.effect
@@ -49,9 +47,9 @@ def test_a_later_request_cannot_take_the_slot_from_a_waiter(
     queued = Event()
 
     @blocking.step
-    def enter(name: str) -> bool:
+    def enter(name: str) -> None:
+        _assert_taken(lock)
         log.add(name)
-        return _taken(lock)
 
     with lock.open("ab") as holder:
         flock(holder, LOCK_EX)
@@ -63,12 +61,12 @@ def test_a_later_request_cannot_take_the_slot_from_a_waiter(
             in_turn(lock, enter("first"), notices=waiting),
             _after(queued, in_turn(lock, enter("second"), notices=later)),
         ))
-        assert (entered > run) == Ok(FrozenList(True, True))
+        assert (entered > run) == Ok(FrozenList(None, None))
     assert log.calls == FrozenList(call("first"), call("second"))
 
 
-def _deserted(folder: Path) -> bool:
-    return not any(folder.iterdir())
+def _assert_deserted(folder: Path) -> None:
+    assert not any(folder.iterdir())
 
 
 def test_a_dead_waiter_cannot_block_the_next_claim(tmp_path: Path) -> None:
@@ -77,8 +75,8 @@ def test_a_dead_waiter_cannot_block_the_next_claim(tmp_path: Path) -> None:
     queue.mkdir()
     (queue / "1").touch()
     (queue / "12").touch()
-    deserted = blocking.step(_deserted)(queue)
-    assert (in_turn(lock, deserted, notices=BARGING) > run) == Ok(True)
+    deserted = blocking.step(_assert_deserted)(queue)
+    assert (in_turn(lock, deserted, notices=BARGING) > run) == Ok(None)
 
 
 def test_a_cancelled_request_leaves_no_ticket(tmp_path: Path) -> None:
