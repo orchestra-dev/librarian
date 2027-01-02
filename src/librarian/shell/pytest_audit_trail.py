@@ -42,6 +42,7 @@ AUDIT_INPUTS: Final = Json(AuditInputs, tags=Tags.OMITTED)
 class FileRead:
     path: WirePath
     test: WireId | None
+    module: WirePath | None = None
 
 
 class CaseResult(StrEnum):
