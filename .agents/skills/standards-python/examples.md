@@ -1346,6 +1346,41 @@ class Page:
         return self.size * number
 ```
 
+## `partial-blocking-call`
+
+Fails:
+
+```python
+def counted(path):
+    return blocking.call(partial(line_count, path, blank=False))
+```
+
+Passes:
+
+```python
+from pathlib import Path
+from typing import Final
+from zlib import compress
+
+from std import blocking
+from std.effect import Effect
+
+resolved: Final = blocking.step(catching=OSError)(Path.resolve)
+
+
+@blocking.step
+def compacted(contents: bytes, *, level: int) -> bytes:
+    return compress(contents, level=level)
+
+
+def smallest(contents: bytes) -> Effect[bytes]:
+    return contents >> compacted(level=9)
+
+
+def required(path: Path) -> Effect[Path, OSError]:
+    return path >> resolved(strict=True)
+```
+
 ## `repeated-validation-calls`
 
 Fails:
