@@ -15,6 +15,7 @@ lazy from std.effect import Effect, Steps
 lazy from std.result import Result
 
 from librarian.core.digests import Digest, content_digest
+from librarian.core.index_view import IndexActivity, IndexStatus
 from librarian.shell.file_reads import file_stamp
 from librarian.shell.index_inputs import NO_INPUTS, ParsedInputs
 from librarian.shell.index_wire import (
@@ -314,6 +315,22 @@ class AnalysisFiles:
         catalog = yield from self.catalog.catalog()
         found = yield from self.selected(catalog, parser=parser)
         return found
+
+    @do
+    def status[E](
+        self,
+        activity: Effect[IndexActivity | None, E],
+    ) -> Steps[IndexStatus, E]:
+        catalog = yield from self.catalog.catalog()
+        stamp = yield from self.catalog.failure_stamp(catalog)
+        error, _ = yield from self.catalog.reported(stamp)
+        current = yield from activity
+        last = next(iter(catalog.recent), None)
+        return IndexStatus(
+            activity=current,
+            last_generation=last.generation if last is not None else None,
+            last_error=str(error) if error is not None else None,
+        )
 
     @do
     def seen(
