@@ -741,7 +741,7 @@ LOADING: Final = (
 def test_only_loading_the_interpreter_itself_leaves_tests_reusable(
     tmp_path: Path,
     setup: str,
-    reusable: FrozenOrderedSet[str],
+    reusable: OrderedSet[str],
 ) -> None:
     shops = _audit_shops(tmp_path)
     root = shops.baseline
@@ -952,6 +952,38 @@ def test_shared_setup_that_looks_up_fixtures_rejects_the_whole_run(
 ) -> None:
     looking = SHARED_LAUNCH.replace("def launched():", "def launched(request):")
     assert not _shared_launch(tmp_path, conftest=looking)
+
+
+POOLED: Final = """import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+import pytest
+
+POOL = ThreadPoolExecutor(1)
+
+def launch():
+    subprocess.run([sys.executable, "-c", "pass"], check=True)
+
+@pytest.fixture(autouse=True)
+def reaching(request):
+    if request.node.originalname == "test_total":
+        POOL.submit(int).result()
+    if request.node.originalname == "test_quote":
+        POOL.submit(launch).result()
+"""
+
+
+def test_work_on_a_kept_thread_rejects_the_test_that_started_the_thread_too(
+    tmp_path: Path,
+) -> None:
+    assert _shared_launch(tmp_path, conftest=POOLED) == REACHING_SCALE
+
+
+def test_work_on_a_thread_older_than_the_tests_rejects_the_whole_run(
+    tmp_path: Path,
+) -> None:
+    older = f"{POOLED}\nPOOL.submit(int).result()\n"
+    assert not _shared_launch(tmp_path, conftest=older)
 
 
 def test_a_launch_behind_a_cached_function_rejects_the_whole_run(
