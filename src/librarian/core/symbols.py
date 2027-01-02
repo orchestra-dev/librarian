@@ -526,8 +526,10 @@ def _folded(definitions: OrderedSequence[Symbol]) -> Symbol:
     *earlier, last = definitions
     if not earlier:
         return last
-    signature = _joined(FrozenList(map(signature_of, definitions)))
-    body = _joined(FrozenList(map(body_of, definitions)))
+    items = FrozenList(map(signature_of, definitions))
+    signature = _joined(items)
+    selected_items = FrozenList(map(body_of, definitions))
+    body = _joined(selected_items)
     match last:
         case File():
             return last
@@ -539,7 +541,11 @@ def _folded(definitions: OrderedSequence[Symbol]) -> Symbol:
 
 
 def _refolded(
-    last: Declaration, *, span: Span, signature: Digest, body: Digest
+    last: Declaration,
+    *,
+    span: Span,
+    signature: Digest,
+    body: Digest,
 ) -> Declaration:
     combined = _joined((signature, body))
     match last:
