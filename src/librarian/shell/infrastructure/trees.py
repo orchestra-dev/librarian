@@ -73,8 +73,8 @@ from librarian.shell.infrastructure.shared.files import (
     remove_tree,
     resolved,
     scratch_directory,
+    tree_state,
     waiting,
-    worktree_state,
 )
 from librarian.shell.infrastructure.shared.installation import (
     Installation,
@@ -787,14 +787,12 @@ class TrackedTree:
         )
 
     def _ensure_state(self) -> None:
-        git_dir = resolved(Path(self.repository.path))
-        if resolved(self.path) != self.path:
-            raise PermissionError(self.path)
-        worktree_state(
+        preparing = tree_state(
             Path(self.repository.workdir),
-            git_dir=git_dir,
+            repository=Path(self.repository.path),
             path=self.path,
         )
+        raised(preparing > run)
 
     def synced(self) -> TreeSync | EnvironmentFailed:
         self._ensure_state()

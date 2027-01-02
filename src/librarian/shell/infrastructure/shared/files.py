@@ -57,6 +57,14 @@ def resolved(path: Path) -> Path:
     return raised(path >> resolved_path > run)
 
 
+def same_place(first: Path, second: Path) -> bool:
+    resolving = effect.collected(
+        path >> resolved_path for path in (first, second)
+    )
+    here, there = raised(resolving > run)
+    return here == there
+
+
 def common_git_dir(git_dir: Path) -> Path:
     common = read_optional(git_dir / "commondir")
     return resolved(git_dir / common.decode().strip()) if common else git_dir
@@ -104,6 +112,22 @@ def worktree_state(workdir: Path, *, git_dir: Path, path: Path) -> None:
     value(_worktree_state(workdir, git_dir=git_dir, path=path) > run)
 
 
+@do
+def tree_state(
+    workdir: Path,
+    *,
+    repository: Path,
+    path: Path,
+) -> Steps[None, OSError]:
+    git_dir = yield from (repository >> resolved_path)
+    actual = yield from (path >> resolved_path)
+    if actual != path:
+        refused = yield from Err(PermissionError(path))
+        return refused
+    prepared = yield from _worktree_state(workdir, git_dir=git_dir, path=path)
+    return prepared
+
+
 @final
 class Removal(Enum):
     REQUIRED = auto()
@@ -149,6 +173,18 @@ def _descriptor(
         value(blocking.call(partial(close, descriptor)) > run)
 
 
+def _released(descriptor: int, _error: OSError) -> Effect[None]:
+    return blocking.call(partial(close, descriptor))
+
+
+@do
+def _claimed(lock: Path, *, mode: int, flags: int) -> Steps[int, OSError]:
+    descriptor = yield from blocking.call(partial(os.open, lock, flags, 0o666))
+    locking = blocking.call(partial(flock, descriptor, mode), catching=OSError)
+    _ = yield from locking.on_failure(partial(_released, descriptor))
+    return descriptor
+
+
 @contextmanager
 def _locked(
     lock: Path,
@@ -156,9 +192,11 @@ def _locked(
     mode: int,
     flags: int = O_WRONLY | O_APPEND | O_CREAT,
 ) -> Generator[int]:
-    with _descriptor(lock, flags=flags) as descriptor:
-        value(blocking.call(partial(flock, descriptor, mode)) > run)
+    descriptor = raised(_claimed(lock, mode=mode, flags=flags) > run)
+    try:
         yield descriptor
+    finally:
+        value(blocking.call(partial(close, descriptor)) > run)
 
 
 @effect.effect
