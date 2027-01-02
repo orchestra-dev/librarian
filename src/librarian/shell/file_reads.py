@@ -441,13 +441,6 @@ def stat_all(
     return stat_paths(_paths(root, path_names))
 
 
-def lstat_all(
-    root: Path,
-    path_names: Iterable[str],
-) -> OrderedMapping[str, stat_result]:
-    return read_values(root, path_names, reader=FILE_LSTAT)
-
-
 def _unreadable(error: OSError) -> Never:
     raise error
 
