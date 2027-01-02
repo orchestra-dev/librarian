@@ -8,7 +8,7 @@ from stat import S_ISREG
 from subprocess import CalledProcessError, SubprocessError
 from sys import executable
 from typing import Final, Protocol, assert_never, final, override
-lazy from collections.abc import Callable, Iterator
+lazy from collections.abc import Callable, Iterable, Iterator
 lazy from sqlite3 import Connection
 
 from std.codec import Json, Tags, Utf8
@@ -523,16 +523,20 @@ class AnalysisStore:
         )
         return value(seeing > run)
 
-    def open(
+    def first(
         self,
-        entry: Reference,
+        candidates: Callable[[Catalog], Iterable[Reference]],
         *,
         commit: str | None,
+        accept: Callable[[Analysis], bool],
     ) -> Analysis | None:
-        opening = self.analyses.open(
-            entry, commit=commit, parser=parser_digested()
+        finding = self.analyses.first(
+            candidates,
+            commit=commit,
+            parser=parser_digested(),
+            accept=accept,
         )
-        return value(opening > run)
+        return value(finding > run)
 
     def publish(
         self,
@@ -999,25 +1003,11 @@ class _Job:
         )
 
     def retained(self, store: AnalysisStore) -> Analysis | None:
-        catalog = store.catalog()
-        entries = (
-            catalog.recent
-            if len(indexer_pins(self.plan.commands)) == len(self.plan.commands)
-            else catalog.recent[:1]
+        return store.first(
+            partial(_candidates, job=self),
+            commit=self.taken.commit,
+            accept=partial(_reusable, job=self),
         )
-        for entry in entries:
-            if entry.identity != self.identity.exact:
-                continue
-            found = store.open(entry, commit=self.taken.commit)
-            if (
-                found is not None
-                and self.compatible(found)
-                and covers_inputs(
-                    found.stored.meta, plan=self.plan, taken=self.taken
-                )
-            ):
-                return found
-        return None
 
     def analyzed(
         self,
@@ -1171,6 +1161,21 @@ class _Job:
             working=fresh.working,
         )
         return _Analyzed(publication=publication, retained=checked.retained)
+
+
+def _candidates(catalog: Catalog, *, job: _Job) -> Iterator[Reference]:
+    entries = (
+        catalog.recent
+        if len(indexer_pins(job.plan.commands)) == len(job.plan.commands)
+        else catalog.recent[:1]
+    )
+    return (entry for entry in entries if entry.identity == job.identity.exact)
+
+
+def _reusable(found: Analysis, *, job: _Job) -> bool:
+    return job.compatible(found) and covers_inputs(
+        found.stored.meta, plan=job.plan, taken=job.taken
+    )
 
 
 def _validated_inputs(
