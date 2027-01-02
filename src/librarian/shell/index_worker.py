@@ -51,7 +51,6 @@ class PrepareGraph(Protocol):
     def __call__(
         self,
         request: Analysis,
-        /,
         *,
         compiler_lock: Path | None,
     ) -> Preparation | IndexPending: ...

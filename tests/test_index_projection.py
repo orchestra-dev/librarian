@@ -12,7 +12,6 @@ from librarian.shell.infrastructure.index.runtime import (
     NodeRuntime,
     Packages,
 )
-from librarian.shell.infrastructure.shared.processes import Process
 from tests import projections
 
 
@@ -113,7 +112,7 @@ def test_a_runtime_probe_precedes_indexing_in_the_same_view(
     )
     assert check.arguments[-2:] == FrozenList(probe)
     assert check.arguments[:-2] == index.arguments[:-3]
-    assert amend(check, to(Process, arguments=index.arguments)) == index
+    assert amend(check, to(type(check), arguments=index.arguments)) == index
 
 
 def test_changing_the_interpreter_link_invalidates_the_runtime(

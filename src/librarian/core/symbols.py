@@ -530,9 +530,10 @@ def _folded(definitions: OrderedSequence[Symbol]) -> Symbol:
     signature = _joined(items)
     selected_items = FrozenList(map(body_of, definitions))
     body = _joined(selected_items)
+    changed: Symbol
     match last:
         case Function():
-            return amend(
+            changed = amend(
                 last,
                 to(
                     Function,
@@ -542,7 +543,7 @@ def _folded(definitions: OrderedSequence[Symbol]) -> Symbol:
                 ),
             )
         case Class():
-            return amend(
+            changed = amend(
                 last,
                 to(
                     Class,
@@ -552,7 +553,7 @@ def _folded(definitions: OrderedSequence[Symbol]) -> Symbol:
                 ),
             )
         case Constant():
-            return amend(
+            changed = amend(
                 last,
                 to(
                     Constant,
@@ -562,7 +563,7 @@ def _folded(definitions: OrderedSequence[Symbol]) -> Symbol:
                 ),
             )
         case Contract():
-            return amend(
+            changed = amend(
                 last,
                 to(
                     Contract,
@@ -571,7 +572,7 @@ def _folded(definitions: OrderedSequence[Symbol]) -> Symbol:
                 ),
             )
         case Alias():
-            return amend(
+            changed = amend(
                 last,
                 to(
                     Alias,
@@ -580,11 +581,12 @@ def _folded(definitions: OrderedSequence[Symbol]) -> Symbol:
                 ),
             )
         case TopLevel():
-            return amend(last, to(TopLevel, body=body))
+            changed = amend(last, to(TopLevel, body=body))
         case File():
-            return amend(last, to(File, content=body))
+            changed = amend(last, to(File, content=body))
         case _:
             assert_never(last)
+    return changed
 
 
 def keyed(symbols: Iterable[Symbol]) -> OrderedMapping[SymbolId, Symbol]:
@@ -844,27 +846,29 @@ def _bound(
 def _with_binds(symbol: Symbol, *, binds: Digest | None) -> Symbol:
     if binds is None:
         return symbol
+    changed: Symbol
     match symbol:
         case Function(body=body):
-            return amend(symbol, to(Function, body=_joined((body, binds))))
+            changed = amend(symbol, to(Function, body=_joined((body, binds))))
         case Class(body=body):
-            return amend(symbol, to(Class, body=_joined((body, binds))))
+            changed = amend(symbol, to(Class, body=_joined((body, binds))))
         case Constant(body=body):
-            return amend(symbol, to(Constant, body=_joined((body, binds))))
+            changed = amend(symbol, to(Constant, body=_joined((body, binds))))
         case Contract(signature=signature):
-            return amend(
+            changed = amend(
                 symbol, to(Contract, signature=_joined((signature, binds)))
             )
         case Alias(signature=signature):
-            return amend(
+            changed = amend(
                 symbol, to(Alias, signature=_joined((signature, binds)))
             )
         case TopLevel(body=body):
-            return amend(symbol, to(TopLevel, body=_joined((body, binds))))
+            changed = amend(symbol, to(TopLevel, body=_joined((body, binds))))
         case File():
-            return symbol
+            changed = symbol
         case _:
             assert_never(symbol)
+    return changed
 
 
 def whole_file(path: RepoPath, *, source: bytes) -> File:

@@ -1,5 +1,5 @@
 from itertools import pairwise
-from typing import Final
+from typing import Final, assert_never
 
 from hypothesis import given, strategies
 from std.collections import (
@@ -379,6 +379,8 @@ def test_a_hold_does_not_drift_when_only_a_body_changes(
             changed = amend(target, to(Function, body=body))
         case Class():
             changed = amend(target, to(Class, body=body))
+        case _:
+            assert_never(target)
     input_widened = widened(
         _claim(ALICE, RUN, Aspect.BODY),
         wider=FrozenList((_read(One(symbol=target)),)),

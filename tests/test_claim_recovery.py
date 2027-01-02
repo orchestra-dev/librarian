@@ -149,7 +149,6 @@ def test_only_claims_needing_a_build_use_a_worker(tmp_path: Path) -> None:
 
     def prepare(
         request: Analysis,
-        /,
         *,
         compiler_lock: Path | None,
     ) -> PreparedGraph:
@@ -179,7 +178,6 @@ def test_a_pending_claim_is_neither_a_grant_nor_an_index_failure(
 
     def busy(
         request: Analysis,
-        /,
         *,
         compiler_lock: Path | None,
     ) -> IndexPending:
@@ -215,7 +213,6 @@ def test_a_worker_result_requires_an_index_in_this_checkout(
 ) -> None:
     def absent(
         request: Analysis,
-        /,
         *,
         compiler_lock: Path | None,
     ) -> PreparedGraph:
@@ -234,7 +231,6 @@ def test_a_different_generation_cannot_authorize_a_claim(
 ) -> None:
     def changed(
         request: Analysis,
-        /,
         *,
         compiler_lock: Path | None,
     ) -> PreparedGraph:
@@ -253,7 +249,6 @@ def test_the_parent_rechecks_files_changed_since_publication(
 ) -> None:
     def edit(
         request: Analysis,
-        /,
         *,
         compiler_lock: Path | None,
     ) -> PreparedGraph:
@@ -273,7 +268,6 @@ def test_a_worker_failure_is_returned_without_a_second_build(
 ) -> None:
     def failed(
         request: Analysis,
-        /,
         *,
         compiler_lock: Path | None,
     ) -> IndexFailure:
@@ -300,7 +294,6 @@ def test_a_failed_first_index_allows_only_warned_coordination(
 
     def worker(
         request: Analysis,
-        /,
         *,
         compiler_lock: Path | None,
     ) -> IndexFailure:
@@ -341,7 +334,6 @@ def test_a_failed_claim_retries_with_the_requesting_workers_inputs(
 
     def recover(
         request: Analysis,
-        /,
         *,
         compiler_lock: Path | None,
     ) -> PreparedGraph:
@@ -405,7 +397,6 @@ def test_the_failed_attempt_must_still_describe_the_checkout(
 
     def changed(
         request: Analysis,
-        /,
         *,
         compiler_lock: Path | None,
     ) -> IndexFailure:

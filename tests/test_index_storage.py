@@ -1279,11 +1279,11 @@ def _index_files(server: Librarian) -> IndexFiles:
 
 
 def _waiting(
-    _request: Analysis,
-    /,
+    request: Analysis,
     *,
     compiler_lock: Path | None,
 ) -> IndexPending:
+    _ = request
     assert compiler_lock is not None
     return IndexPending(activity="Waiting for rust-analyzer")
 

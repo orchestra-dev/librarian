@@ -4,7 +4,6 @@ import pytest
 from std.collections import FrozenOrderedDict, FrozenOrderedSet
 from std.record import amend, to
 
-from librarian.shell.isolation import Namespace
 from librarian.shell.read_view import ReadView
 
 
@@ -36,25 +35,27 @@ def test_guest_mounts_are_absolute_disjoint_and_restricted(
     assert namespace.prefix() is not None
     assert (
         amend(
-            namespace, to(Namespace, request=PurePosixPath("/project/input"))
+            namespace,
+            to(type(namespace), request=PurePosixPath("/project/input")),
         ).prefix()
         is None
     )
     assert (
         amend(
-            namespace, to(Namespace, request=PurePosixPath("/proc/input"))
+            namespace, to(type(namespace), request=PurePosixPath("/proc/input"))
         ).prefix()
         is None
     )
     assert (
         amend(
-            namespace, to(Namespace, request=PurePosixPath("/request/input"))
+            namespace,
+            to(type(namespace), request=PurePosixPath("/request/input")),
         ).prefix()
         is not None
     )
     assert (
         amend(
-            namespace, to(Namespace, executable=PurePosixPath("/outside"))
+            namespace, to(type(namespace), executable=PurePosixPath("/outside"))
         ).prefix()
         is None
     )
@@ -78,4 +79,7 @@ def test_aliases_cannot_shadow_mounts_or_expose_undeclared_paths(
         aliases = FrozenOrderedDict((
             (PurePosixPath(name), PurePosixPath(target)),
         ))
-        assert amend(namespace, to(Namespace, aliases=aliases)).prefix() is None
+        assert (
+            amend(namespace, to(type(namespace), aliases=aliases)).prefix()
+            is None
+        )
