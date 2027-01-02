@@ -1,12 +1,12 @@
 from csv import Error, reader
 from email import message_from_string
 from enum import Enum, auto
-from functools import lru_cache
+from functools import lru_cache, partial
 from io import StringIO
 from pathlib import Path, PurePosixPath
 from stat import S_ISREG
 from typing import Final, NotRequired, TypedDict, final
-lazy from collections.abc import Iterable, Iterator
+lazy from collections.abc import Callable, Iterable, Iterator
 
 from iniconfig import IniConfig, ParseError
 from std.codec import Json, JsonValue
@@ -17,9 +17,11 @@ from std.collections import (
     OrderedSequence,
 )
 from std.consumers import duplicated
+from std.effect import do
 from std.files import FileKind, resolved_path
 from std.record import record
 from std.result import Err, Ok, catching, raised
+lazy from std.effect import Effect, Steps
 
 from librarian.core.dependencies import Git, Installed, Local, Registry, Source
 from librarian.core.indexers import UV_ENVIRONMENT, uses_python
@@ -279,6 +281,17 @@ def _inventory(
     return packages
 
 
+@do
+def _located_listing[T](
+    parent: Path,
+    *,
+    listed: Callable[[Path], Effect[T, OSError]],
+) -> Steps[T, OSError]:
+    location = yield from (parent >> resolved_path)
+    found = yield from listed(location)
+    return found
+
+
 def _packages(
     parent: Path,
     *,
@@ -291,10 +304,9 @@ def _packages(
             return iter(())
         case _:
             _ = raised(found)
-    location = raised(parent >> resolved_path > run)
     relative = parent.relative_to(venv)
 
-    def package(info: Path, *, site: OpenDirectory) -> _Package:
+    def package(info: Path, *, location: Path, site: OpenDirectory) -> _Package:
         if site.kind(info.name) is not FileKind.DIRECTORY:
             raise OSError(info)
         found = _located(info, location=location, details=details, site=site)
@@ -305,11 +317,24 @@ def _packages(
             else None,
         )
 
-    def capture(site: OpenDirectory) -> OrderedSequence[tuple[str, _Package]]:
+    def capture(
+        location: Path,
+        site: OpenDirectory,
+    ) -> OrderedSequence[tuple[str, _Package]]:
         return FrozenList(
-            (str(relative / name), package(parent / name, site=site))
+            (
+                str(relative / name),
+                package(parent / name, location=location, site=site),
+            )
             for name in sorted(site.listing())
             if name.endswith(".dist-info")
         )
 
-    return iter(raised(in_directory(parent, read=capture, reads=reads) > run))
+    def listed(
+        location: Path,
+    ) -> Effect[OrderedSequence[tuple[str, _Package]], OSError]:
+        return in_directory(
+            parent, read=partial(capture, location), reads=reads
+        )
+
+    return iter(raised(_located_listing(parent, listed=listed) > run))

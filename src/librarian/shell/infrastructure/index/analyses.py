@@ -1,6 +1,7 @@
 from re import fullmatch
 from stat import S_ISREG
 from typing import Final, Never, final, override
+lazy from collections.abc import Callable, Iterable
 lazy from pathlib import Path
 
 from std.codec import Utf8
@@ -235,6 +236,22 @@ class AnalysisFiles:
             dependencies=selected.dependencies,
             parsed=parsed,
         )
+
+    @do
+    def first(
+        self,
+        candidates: Callable[[Catalog], Iterable[Reference]],
+        *,
+        commit: str | None,
+        parser: Effect[Digest | None],
+        accept: Callable[[Analysis], bool],
+    ) -> Steps[Analysis | None, Never]:
+        catalog = yield from self.catalog.catalog()
+        for entry in candidates(catalog):
+            found = yield from self.open(entry, commit=commit, parser=parser)
+            if found is not None and accept(found):
+                return found
+        return None
 
     @do
     def open(
