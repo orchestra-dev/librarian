@@ -419,7 +419,7 @@ def _trail(
     return raised(READ_TRAIL.render(trail)).encode()
 
 
-def test_only_a_matching_audit_can_complete_a_reusable_test(
+def test_a_rejected_audit_completes_the_run_without_a_reusable_pass(
     tmp_path: Path,
 ) -> None:
     keys = _running()
@@ -453,7 +453,34 @@ def test_only_a_matching_audit_can_complete_a_reusable_test(
     rejected = session.execute(
         program, initial=FrozenList[str](), driver=driver, store=store
     )
-    assert rejected.coverage is None
+    settled = program.plan.demoted(FrozenOrderedSet((key,)))
+    assert not rejected.refusals
+    assert rejected.coverage == settled.coverage()
+    assert rejected.coverage != program.plan.coverage()
+
+
+def test_a_test_with_a_rejected_audit_is_planned_to_run_every_time() -> None:
+    keys = _running()
+    profile = unit_plans.runner_profile()
+    requests = unit_plans.pytest_requests(keys, profile)
+    session = Checks(keys=keys)
+    before = session.prepare(
+        _definitions(requests), part=CHECK_PART, enforced=(profile,)
+    )
+    [key] = before.plan.keys()
+    keys.application.outcomes.reject_reads((key,))
+    after = session.prepare(
+        _definitions(requests), part=CHECK_PART, enforced=(profile,)
+    )
+    assert not FrozenList(after.plan.keys())
+    assert after.plan == before.plan.demoted(FrozenOrderedSet((key,)))
+    [item] = entry(after.plan.checks, CHECK_NAME)
+    assert item.required is verification.Requirement.TEST_AUDIT
+    proof = verification.Verify(
+        executions=FrozenOrderedSet(after.plan.coverage().executions)
+    )
+    (choice, *_) = unit_plans.decisions(keys, after.plan, proof)
+    assert choice.result == Passed()
 
 
 def test_conflicting_observations_cannot_count_as_a_completed_run() -> None:

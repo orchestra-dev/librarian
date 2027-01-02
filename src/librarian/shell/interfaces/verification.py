@@ -143,6 +143,7 @@ class _Publication:
     profiles: FrozenOrderedSet[RunnerProfile]
     store: OutcomeStore
     commit: Commit
+    local: OrderedMapping[str, verification.LocalBinding]
 
     def _audit(
         self,
@@ -234,24 +235,38 @@ class _Publication:
             for key in self._audit(report, run=run, blocked=excluded)
         )
         written = FrozenOrderedSet(observed) | audited
-        errors = (
-            FrozenList(
-                _unconfirmed(
-                    plan,
-                    source=self.original.application.outcomes,
-                    store=self.store,
-                    required=required,
-                    written=written,
-                )
+        if accepted.coverage is None:
+            return execution.Run(
+                state=progress.state,
+                written=written,
+                refusals=accepted.refusals,
             )
-            if accepted.coverage is not None
-            else accepted.refusals
+        settled = plan.demoted(self._unreusable(plan, ran=required - excluded))
+        errors = FrozenList(
+            _unconfirmed(
+                settled,
+                source=self.original.application.outcomes,
+                store=self.store,
+                required=required,
+                written=written,
+            )
         )
         return execution.Run(
             state=progress.state,
             written=written,
             refusals=errors,
-            coverage=None if errors else accepted.coverage,
+            coverage=None if errors else settled.coverage(local=self.local),
+        )
+
+    def _unreusable(
+        self, plan: verification.Plan, *, ran: OrderedSet[Key]
+    ) -> OrderedSet[Key]:
+        audited = FrozenOrderedSet(plan.audited_keys()) & ran
+        if not audited:
+            return FrozenOrderedSet()
+        source = self.original.application.outcomes
+        return self.store.rejected_reads(audited) | source.rejected_reads(
+            audited
         )
 
 
@@ -443,6 +458,7 @@ class Checks:
             if store is not None
             else self.keys.application.outcomes,
             commit=rechecked.commit,
+            local=rechecked.local,
         )
         result = publication.finish(
             replace(progress, state=rechecked.state),
