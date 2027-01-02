@@ -526,67 +526,41 @@ def _folded(definitions: OrderedSequence[Symbol]) -> Symbol:
     *earlier, last = definitions
     if not earlier:
         return last
-    items = FrozenList(map(signature_of, definitions))
-    signature = _joined(items)
-    selected_items = FrozenList(map(body_of, definitions))
-    body = _joined(selected_items)
-    changed: Symbol
+    signature = _joined(FrozenList(map(signature_of, definitions)))
+    body = _joined(FrozenList(map(body_of, definitions)))
+    match last:
+        case File():
+            return last
+        case TopLevel():
+            return amend(last, to(TopLevel, body=body))
+        case _:
+            span = _spanning(definitions, last=last)
+            return _refolded(last, span=span, signature=signature, body=body)
+
+
+def _refolded(
+    last: Declaration, *, span: Span, signature: Digest, body: Digest
+) -> Declaration:
+    combined = _joined((signature, body))
     match last:
         case Function():
-            changed = amend(
-                last,
-                to(
-                    Function,
-                    span=_spanning(definitions, last=last),
-                    signature=signature,
-                    body=body,
-                ),
+            return amend(
+                last, to(Function, span=span, signature=signature, body=body)
             )
         case Class():
-            changed = amend(
-                last,
-                to(
-                    Class,
-                    span=_spanning(definitions, last=last),
-                    signature=signature,
-                    body=body,
-                ),
+            return amend(
+                last, to(Class, span=span, signature=signature, body=body)
             )
         case Constant():
-            changed = amend(
-                last,
-                to(
-                    Constant,
-                    span=_spanning(definitions, last=last),
-                    signature=signature,
-                    body=body,
-                ),
+            return amend(
+                last, to(Constant, span=span, signature=signature, body=body)
             )
         case Contract():
-            changed = amend(
-                last,
-                to(
-                    Contract,
-                    span=_spanning(definitions, last=last),
-                    signature=_joined((signature, body)),
-                ),
-            )
+            return amend(last, to(Contract, span=span, signature=combined))
         case Alias():
-            changed = amend(
-                last,
-                to(
-                    Alias,
-                    span=_spanning(definitions, last=last),
-                    signature=_joined((signature, body)),
-                ),
-            )
-        case TopLevel():
-            changed = amend(last, to(TopLevel, body=body))
-        case File():
-            changed = amend(last, to(File, content=body))
+            return amend(last, to(Alias, span=span, signature=combined))
         case _:
             assert_never(last)
-    return changed
 
 
 def keyed(symbols: Iterable[Symbol]) -> OrderedMapping[SymbolId, Symbol]:
