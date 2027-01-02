@@ -1813,8 +1813,9 @@ def test_publication_before_the_graph_write_reopens_the_compiler_result(
     tmp_path: Path,
 ) -> None:
     server = _queued(tmp_path)
+    monitor = _index_files(server).store.monitor
     with ExitStack() as active:
-        _ = active.enter_context(recording(_index_files(server).store.monitor))
+        _ = active.enter_context(recording(monitor))
 
         def publish(message: str) -> None:
             if not message.startswith("Source-only claim"):
