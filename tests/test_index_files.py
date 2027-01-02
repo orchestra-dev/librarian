@@ -33,6 +33,7 @@ from librarian.core.scip import (
 )
 from librarian.shell.infrastructure.index.store import (
     SNAPSHOTS,
+    BuildRequest,
     Detached,
     IndexFiles,
     busy,
@@ -403,10 +404,13 @@ def test_a_build_records_the_files_its_index_reports_errors_in(
     files = index_builds.files(tmp_path)
     root = _billing_project(tmp_path)
     _ = (root / "unindexed.py").write_text("x = 1\n", encoding="utf-8")
-    view = files.build(
-        root,
-        plan=index_builds.plan("index"),
-        indexer=ReportingIndex(reporting="billing.py"),
+    view = index_builds.build(
+        files,
+        BuildRequest(
+            root=root,
+            plan=index_builds.plan("index"),
+            indexer=ReportingIndex(reporting="billing.py"),
+        ),
         snapshot=partial(
             index_builds.taken, root, "billing.py", "unindexed.py"
         ),
@@ -424,10 +428,13 @@ def _rebuilt(
     indexer: CountingIndex,
     chosen: IndexPlan | None = None,
 ) -> Build | None:
-    view = files.build(
-        root,
-        plan=chosen or index_builds.plan("index"),
-        indexer=indexer,
+    view = index_builds.build(
+        files,
+        BuildRequest(
+            root=root,
+            plan=chosen or index_builds.plan("index"),
+            indexer=indexer,
+        ),
         snapshot=partial(index_builds.taken, root, "billing.py"),
     )
     return index_builds.outcome(view)
@@ -448,10 +455,11 @@ def test_the_index_build_rejects_sources_that_changed_after_the_copy(
     changed.mkdir()
     _ = (changed / "billing.py").write_text(f"{BILLING}\nLATE = 1\n")
     indexer = CountingIndex()
-    view = files.build(
-        root,
-        plan=index_builds.plan("index"),
-        indexer=indexer,
+    view = index_builds.build(
+        files,
+        BuildRequest(
+            root=root, plan=index_builds.plan("index"), indexer=indexer
+        ),
         snapshot=partial(index_builds.taken, changed, "billing.py"),
     )
     built = index_builds.outcome(view)
@@ -573,10 +581,9 @@ def test_interrupted_publication_keeps_the_previous_selection(
     orphan = files.store.directory / index_builds.published(separate).name
     blocked = orphan.with_suffix(".json")
     blocked.mkdir()
-    view = files.build(
-        root,
-        plan=other,
-        indexer=indexer,
+    view = index_builds.build(
+        files,
+        BuildRequest(root=root, plan=other, indexer=indexer),
         snapshot=partial(
             index_builds.taken, root, "item.py", "use.py", "ui.ts"
         ),
@@ -602,10 +609,13 @@ def test_an_unreported_python_source_prevents_an_exact_hit(
     _ = (root / "other.py").write_text("import billing\n")
     paths = FrozenList("billing.py", "other.py")
     for _ in range(REBUILT):
-        _ = files.build(
-            root,
-            plan=detected(paths, project="billing"),
-            indexer=indexer,
+        _ = index_builds.build(
+            files,
+            BuildRequest(
+                root=root,
+                plan=detected(paths, project="billing"),
+                indexer=indexer,
+            ),
             snapshot=partial(index_builds.taken, root, *paths),
         )
     assert indexer.starts() == REBUILT
@@ -868,7 +878,11 @@ def test_new_resolution_inputs_prevent_reusing_a_typed_body(
     def snapshot() -> BuildSources:
         return taken
 
-    _ = files.build(root, plan=PYTHON_SHOP, indexer=indexer, snapshot=snapshot)
+    _ = index_builds.build(
+        files,
+        BuildRequest(root=root, plan=PYTHON_SHOP, indexer=indexer),
+        snapshot=snapshot,
+    )
     full = call("index", PYTHON_SHOP.python_files, PYTHON_SHOP.commands)
     assert indexer.log.calls == FrozenList(full, full)
 
@@ -1048,10 +1062,11 @@ def test_a_kept_index_records_the_new_commit(tmp_path: Path) -> None:
     root = _billing_project(tmp_path)
     indexer = CountingIndex()
     first = _rebuilt(files, root, indexer=indexer)
-    view = files.build(
-        root,
-        plan=index_builds.plan("index"),
-        indexer=indexer,
+    view = index_builds.build(
+        files,
+        BuildRequest(
+            root=root, plan=index_builds.plan("index"), indexer=indexer
+        ),
         snapshot=partial(
             index_builds.at_commit, root, "billing.py", commit="def"
         ),
