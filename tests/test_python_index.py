@@ -25,8 +25,10 @@ from librarian.core.indexers import (
 )
 from librarian.core.scip import (
     IndexContext,
+    IndexMeta,
     IndexOutput,
     IndexRevision,
+    SnapshotRef,
     index_meta,
 )
 from librarian.shell.index_wire import EncodedMeta
@@ -112,7 +114,9 @@ def _manifest(
         taken=taken, plan=plan, identity=identity, products=products
     )
     recorded = replace(
-        meta, revision=approved, indexers=indexer_pins(plan.commands)
+        meta,
+        revision=approved,
+        indexers=indexer_pins(plan.commands),
     )
     return EncodedMeta.of(recorded).manifest
 
@@ -219,7 +223,9 @@ def test_source_reuse_has_to_prove_the_parser_and_each_input() -> None:
     repaired = SourceSnapshots.of(
         SOURCE.sources,
         revision=current,
-        previous=replace(previous, revision=incomplete),
+        previous=amend(
+            previous, to(IndexMeta[SnapshotRef], revision=incomplete)
+        ),
     )
     [fresh] = repaired.working.values()
     assert all(str(symbol.id.path) == "item.py" for symbol in fresh.symbols)
@@ -281,9 +287,21 @@ def test_only_whole_matching_outputs_can_be_combined() -> None:
     previous = _manifest()
     base = previous.revision
     assert base is not None
-    assert _update(replace(previous, files=previous.files[:-1])) is None
+    assert (
+        _update(
+            amend(
+                previous, to(IndexMeta[SnapshotRef], files=previous.files[:-1])
+            )
+        )
+        is None
+    )
     errors = FrozenList((repo_path("item.py"),))
-    assert _update(replace(previous, syntax_errors=errors)) is None
+    assert (
+        _update(
+            amend(previous, to(IndexMeta[SnapshotRef], syntax_errors=errors))
+        )
+        is None
+    )
     assert _update(previous, data=SCRIPT + PYTHON) is None
     assert _update(previous, data=PYTHON + SCRIPT[:-1]) is None
     assert (
@@ -308,7 +326,10 @@ def test_only_whole_matching_outputs_can_be_combined() -> None:
                 )),
             ),
         )
-        assert _update(replace(previous, revision=bad)) is None
+        assert (
+            _update(amend(previous, to(IndexMeta[SnapshotRef], revision=bad)))
+            is None
+        )
     assert _update(previous, taken=SOURCE) is None
 
 
@@ -502,8 +523,12 @@ def test_each_indexer_needs_its_own_isolated_complete_output() -> None:
             first,
             amend(second, to(IndexOutput, complete=proof)),
         ))
-        damaged = replace(
-            original, revision=amend(basis, to(IndexRevision, outputs=outputs))
+        damaged = amend(
+            original,
+            to(
+                IndexMeta[SnapshotRef],
+                revision=amend(basis, to(IndexRevision, outputs=outputs)),
+            ),
         )
         assert _update(damaged, taken=changed) is None
 
@@ -579,8 +604,12 @@ def test_scope_with_scripts_cannot_propose_a_single_command_patch() -> None:
     context = amend(
         basis.context, to(IndexContext, scripts=FrozenList(("use.py",)))
     )
-    recorded = replace(
-        previous, revision=amend(basis, to(IndexRevision, context=context))
+    recorded = amend(
+        previous,
+        to(
+            IndexMeta[SnapshotRef],
+            revision=amend(basis, to(IndexRevision, context=context)),
+        ),
     )
     assert proposed(plan, taken=after, data=data, recorded=recorded) is None
 
@@ -635,8 +664,12 @@ def test_the_compiler_must_have_proved_the_binding_for_every_edited_source() -> 
             amend(python, to(IndexOutput, complete=proof)),
             scripts,
         ))
-        invalid = replace(
-            previous, revision=amend(basis, to(IndexRevision, outputs=entries))
+        invalid = amend(
+            previous,
+            to(
+                IndexMeta[SnapshotRef],
+                revision=amend(basis, to(IndexRevision, outputs=entries)),
+            ),
         )
         assert isinstance(
             _update(invalid, taken=edited, data=data), CommandRefresh

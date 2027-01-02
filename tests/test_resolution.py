@@ -9,7 +9,7 @@ lazy from std.collections import OrderedSequence
 
 from librarian.core.indexers import RUST_ANALYZER
 from librarian.core.resync import SyncedFilePath
-from librarian.core.scip import IndexMeta, index_meta
+from librarian.core.scip import IndexMeta, SnapshotRef, index_meta
 from librarian.core.sync import read_files
 from librarian.shell.graph_nodes import index_for
 from librarian.shell.history_objects import restored
@@ -417,7 +417,13 @@ def test_same_compiler_documents_with_different_snapshot_inputs_resolve_again(
     source = _compiler_outputs(tmp_path)
     _ = _resolved_claim(tmp_path, source=source, stamp="first", log=CallLog())
     changed = amend(
-        source, to(IndexDocuments, meta=replace(source.meta, commit="a" * 40))
+        source,
+        to(
+            IndexDocuments,
+            meta=amend(
+                source.meta, to(IndexMeta[SnapshotRef], commit="a" * 40)
+            ),
+        ),
     )
     log = CallLog()
     _ = _resolved_claim(tmp_path, source=changed, stamp="second", log=log)
@@ -694,7 +700,10 @@ def test_reordered_competing_providers_rebind_the_caller(
 
 def _rust_source(data: bytes, *sources: tuple[str, bytes]) -> IndexDocuments:
     source = _source(data, *sources)
-    meta = replace(source.meta, indexers=FrozenList((RUST_ANALYZER,)))
+    meta = amend(
+        source.meta,
+        to(IndexMeta[SnapshotRef], indexers=FrozenList((RUST_ANALYZER,))),
+    )
     return amend(source, to(IndexDocuments, meta=meta))
 
 

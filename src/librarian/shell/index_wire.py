@@ -3,7 +3,7 @@ lazy from collections.abc import Iterator
 
 from std.codec import Json, Tags, Utf8
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import amend, record, replace, to
+from std.record import amend, record, to
 from std.result import Ok, Steps, catching, do, raised
 from std.schema import Malformed
 lazy from std.collections import OrderedSequence
@@ -27,6 +27,7 @@ from librarian.core.lockfiles import DistributionFile
 from librarian.core.packages import PackageName
 from librarian.core.scip import (
     IndexManifest,
+    IndexMeta,
     IndexUpdate,
     Snapshot,
     SnapshotRef,
@@ -399,7 +400,7 @@ def analysis_bytes(
 ) -> bytes:
     analysis = WireAnalysis(
         identity=identity,
-        meta=replace(meta, commit=None),
+        meta=amend(meta, to(IndexMeta[SnapshotRef], commit=None)),
         dependencies=_wire_dependencies(dependencies),
     )
     return raised(ANALYSIS.render(analysis)).encode()

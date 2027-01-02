@@ -17,7 +17,11 @@ from librarian.core.keys import (
     Unlocked,
     Version,
 )
-from librarian.core.scip import NO_CONTENTS, IndexContents, index_meta
+from librarian.core.scip import (
+    NO_CONTENTS,
+    IndexContents,
+    index_meta,
+)
 from librarian.shell.application import Librarian
 from tests import configured_workspace, settings_inputs
 from tests.configured_workspace import (
@@ -79,7 +83,10 @@ def test_a_tree_whose_interpreter_lags_the_python_pin_refuses_to_key() -> None:
     commands = FrozenList(("scip-python index",))
     built = amend(
         NO_CONTENTS,
-        to(IndexContents, meta=replace(NO_CONTENTS.meta, commands=commands)),
+        to(
+            IndexContents,
+            meta=replace(NO_CONTENTS.meta, commands=commands),
+        ),
     )
     resolved = Interpreter(
         implementation="cpython",

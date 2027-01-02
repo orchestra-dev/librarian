@@ -7,7 +7,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.record import amend, replace, to
+from std.record import amend, to
 
 from librarian.core import units
 from librarian.core.declarations import (
@@ -33,6 +33,7 @@ from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
 from librarian.core.units import (
+    Check,
     Composed,
     EveryMutation,
     Mutant,
@@ -172,10 +173,13 @@ def _snapshot(
     )
 
 
-MUTMUT: Final = replace(
+MUTMUT: Final = amend(
     PYTEST,
-    tool=Tool(name=ToolName("mutmut"), version=Version("1.0.0")),
-    reach=Composed(by=PYTEST),
+    to(
+        Check,
+        tool=Tool(name=ToolName("mutmut"), version=Version("1.0.0")),
+        reach=Composed(by=PYTEST),
+    ),
 )
 
 

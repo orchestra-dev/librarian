@@ -46,7 +46,11 @@ from librarian.core.keys import (
 )
 from librarian.core.lockfiles import DistributionFile
 from librarian.core.packages import PackageName
-from librarian.core.scip import IndexContext, IndexRevision, index_meta
+from librarian.core.scip import (
+    IndexContext,
+    IndexRevision,
+    index_meta,
+)
 from librarian.core.tree import RepoPath, Segment
 from librarian.shell.index_wire import EncodedMeta
 from tests.support import regular, repo_path

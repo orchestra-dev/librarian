@@ -5,7 +5,7 @@ from std.record import amend, replace, to
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core import units, verification
-from librarian.core.declarations import AlwaysRuns, Limit
+from librarian.core.declarations import AlwaysRuns, Declarations, Limit
 from librarian.core.edges import Edge, EdgeKind, Site
 from librarian.core.explanations import ChangedKey, UnchangedKey
 from librarian.core.hermetic import (
@@ -21,7 +21,7 @@ from librarian.core.hermetic import (
     process_limitation,
 )
 from librarian.core.holds import Aspect, Commit, ReadFact
-from librarian.core.keys import Invocation, Key, Part, Version
+from librarian.core.keys import Invocation, Key, Part, Snapshot, Version
 from librarian.core.outcomes import Evidence, NonDeterministic, Observed, Passed
 from librarian.core.python_bindings import ModuleName
 from librarian.core.selection import Named, Settings, UnknownName, Unparsed
@@ -147,7 +147,7 @@ def test_a_new_file_digest_cannot_reuse_read_analysis_on_the_same_graph() -> (
     keys = unit_plans.open_keys()
     before = _one(keys)
     edited = unit_plans.open_keys(("a.py", "x = 2\n"))
-    after = replace(keys.session, files=edited.session.files)
+    after = amend(keys.session, to(Snapshot, files=edited.session.files))
     changed = amend(keys, to(Keys, session=after))
     assert _one(changed) == _one(edited) != before
     assert _one(keys) == before
@@ -825,7 +825,7 @@ def test_a_removed_file_cannot_receive_a_new_local_check_key() -> None:
         if path != absent
     )
     tree = file_tree(FrozenList(remaining))
-    snapshot = replace(keys.session, files=remaining, tree=tree)
+    snapshot = amend(keys.session, to(Snapshot, files=remaining, tree=tree))
     after = amend(keys, to(Keys, session=snapshot))
     item_unit_keys = entry(
         keys.unit_keys((subject,), enforced=(profile,)), subject
@@ -1031,7 +1031,10 @@ def test_deleted_and_unparsed_scan_inputs_refuse_the_whole_plan() -> None:
         if path != repo_path("b.py")
     )
     for bad in (
-        amend(keys, to(Keys, session=replace(keys.session, files=retained))),
+        amend(
+            keys,
+            to(Keys, session=amend(keys.session, to(Snapshot, files=retained))),
+        ),
         unit_plans.open_keys(syntax_errors=("b.py",)),
         unit_plans.open_keys(syntax_errors=(LONG,)),
     ):
@@ -1296,11 +1299,18 @@ def test_an_ordinary_unit_cannot_claim_extra_test_coverage() -> None:
 def _always(text: str) -> Keys:
     keys = unit_plans.profile_keys((TEST_HELPER, text))
     test = symbol(f"{TEST_HELPER}::test_plain")
-    declarations = replace(
-        keys.session.declarations, always=FrozenOrderedSet((test,))
+    declarations = amend(
+        keys.session.declarations,
+        to(Declarations, always=FrozenOrderedSet((test,))),
     )
     return amend(
-        keys, to(Keys, session=replace(keys.session, declarations=declarations))
+        keys,
+        to(
+            Keys,
+            session=amend(
+                keys.session, to(Snapshot, declarations=declarations)
+            ),
+        ),
     )
 
 
@@ -1311,7 +1321,10 @@ def test_a_new_declaration_with_the_same_graph_rechecks_the_test() -> None:
     before = keys.plan(requests, part=CHECK_PART, enforced=(profile,))
     assert FrozenList(before.keys())
     independent = _always(HELPER_TESTS)
-    after = replace(keys.session, declarations=independent.session.declarations)
+    after = amend(
+        keys.session,
+        to(Snapshot, declarations=independent.session.declarations),
+    )
     changed = amend(keys, to(Keys, session=after))
     current = changed.plan(requests, part=CHECK_PART, enforced=(profile,))
     assert not FrozenList(current.keys())
@@ -1392,8 +1405,9 @@ def test_the_audit_requirement_distinguishes_a_failure_and_a_conflict() -> None:
 
 def test_an_unparsed_profile_is_not_a_checked_input() -> None:
     clean = unit_plans.profile_keys()
-    session = replace(
-        clean.session, syntax_errors=FrozenOrderedSet((repo_path("b.py"),))
+    session = amend(
+        clean.session,
+        to(Snapshot, syntax_errors=FrozenOrderedSet((repo_path("b.py"),))),
     )
     keys = amend(
         clean,

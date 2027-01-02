@@ -24,6 +24,7 @@ from librarian.core.declarations import (
     ActionName,
     AlwaysRuns,
     BuildAction,
+    Declarations,
     Limit,
     Product,
 )
@@ -445,11 +446,14 @@ def test_rust_analyzer_rekeys_only_python_interfaces_with_transitive_rust_suppor
 
 def _with_cargo_read(snapshot: Snapshot) -> Snapshot:
     manifest = repo_path("Cargo.toml")
-    declarations = replace(
+    declarations = amend(
         NO_DECLARATIONS,
-        reads=FrozenOrderedDict((
-            (symbol(f"{TEST}::test_value"), FrozenOrderedSet((manifest,))),
-        )),
+        to(
+            Declarations,
+            reads=FrozenOrderedDict((
+                (symbol(f"{TEST}::test_value"), FrozenOrderedSet((manifest,))),
+            )),
+        ),
     )
     return amend(
         snapshot,
@@ -517,7 +521,9 @@ def test_a_python_check_includes_the_analyzer_behind_transitive_build_products()
             files=files,
             tree=tree,
             pins=pins,
-            declarations=replace(NO_DECLARATIONS, products=products),
+            declarations=amend(
+                NO_DECLARATIONS, to(Declarations, products=products)
+            ),
         ),
     )
     mixed, isolated = _interface(snapshot, APP), _interface(snapshot, ISOLATED)
@@ -554,7 +560,7 @@ def test_a_long_product_chain_with_a_cycle_keeps_its_source_analyzer() -> None:
             ),
         ),
     ))
-    declarations = replace(NO_DECLARATIONS, products=products)
+    declarations = amend(NO_DECLARATIONS, to(Declarations, products=products))
     files = original.files | artifacts
     tree = file_tree(FrozenList(files))
     snapshot = amend(

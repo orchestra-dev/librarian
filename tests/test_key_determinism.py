@@ -9,7 +9,7 @@ from pygit2 import Commit, Repository, Signature, init_repository
 from pygit2.enums import ResetMode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import executed
-from std.record import amend, record, replace, to
+from std.record import amend, record, to
 from std.result import raised
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
@@ -26,7 +26,7 @@ from librarian.core.hermetic import (
 )
 from librarian.core.holds import Aspect, ReadFact
 from librarian.core.indexers import RUST_ANALYZER, SCIP_PYTHON
-from librarian.core.keys import Invocation, Pins, Version
+from librarian.core.keys import Invocation, Pins, Snapshot, Version
 from librarian.core.observations import Synced
 from librarian.core.outcomes import Observed, Passed
 from librarian.core.recordings import file_cases
@@ -967,8 +967,9 @@ def _repinned(keys: Keys, pin: IndexerPin) -> Keys:
         *(each for each in snapshot.pins.indexers if each.name != pin.name),
         pin,
     ))
-    session = replace(
-        snapshot, pins=amend(snapshot.pins, to(Pins, indexers=pins))
+    session = amend(
+        snapshot,
+        to(Snapshot, pins=amend(snapshot.pins, to(Pins, indexers=pins))),
     )
     return amend(
         keys,

@@ -315,7 +315,11 @@ def test_a_claim_refuses_an_index_that_still_predates_the_edit() -> None:
     worktree = FakeWorktree(ROOT, FILES)
     stored = billing_workspace.billing_contents()
     old = amend(
-        stored, to(IndexContents, meta=replace(stored.meta, commands=INDEX))
+        stored,
+        to(
+            IndexContents,
+            meta=replace(stored.meta, commands=INDEX),
+        ),
     )
     index = FakeIndex(
         stored=old, failed=FailedBuild(commit="0", commands=INDEX)

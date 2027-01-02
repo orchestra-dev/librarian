@@ -5,7 +5,7 @@ from typing import Final
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import amend, replace, to
+from std.record import amend, to
 
 from librarian.core import units, verification
 from librarian.core.declarations import AlwaysRuns
@@ -15,7 +15,7 @@ from librarian.core.keys import AnalysisScope, GraphChanged, Key, Snapshot
 from librarian.core.resync import IndexPolicy, Since, resync_paths
 from librarian.core.scip import IndexContents
 from librarian.core.selection import tree_files
-from librarian.core.units import Unit
+from librarian.core.units import Check, Unit
 from librarian.shell.application import Librarian, affected
 from librarian.shell.history import Advance, History, RevisionInfo
 from librarian.shell.infrastructure.graph import GraphStore
@@ -162,20 +162,25 @@ def test_projected_snapshots_refuse_semantic_and_reusable_units() -> None:
     plan = _workspace_plan(projected, check=check)
     profile = unit_plans.runner_profile()
     assert _workspace_plan(
-        projected, check=replace(check, reach=units.Interface())
+        projected, check=amend(check, to(Check, reach=units.Interface()))
     ).refusals
     assert _workspace_plan(
-        projected, check=replace(check, execution=profile)
+        projected, check=amend(check, to(Check, execution=profile))
     ).refusals
     assert _workspace_plan(
-        projected, check=replace(check, reach=units.Local())
+        projected, check=amend(check, to(Check, reach=units.Local()))
     ).refusals
     assert (
         _workspace_plan(
             projected,
-            check=replace(
+            check=amend(
                 check,
-                reach=units.Local(inputs=units.Projection(digest=Key("other"))),
+                to(
+                    Check,
+                    reach=units.Local(
+                        inputs=units.Projection(digest=Key("other"))
+                    ),
+                ),
             ),
         )
         != plan

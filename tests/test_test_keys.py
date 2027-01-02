@@ -3,11 +3,11 @@ from typing import Final
 lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import amend, replace, to
+from std.record import amend, to
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core import units
-from librarian.core.declarations import AlwaysRuns, Limit
+from librarian.core.declarations import AlwaysRuns, Declarations, Limit
 from librarian.core.declared_reads import Reach
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.explanations import ChangedKey, UnavailableKey, UnitPair
@@ -1394,8 +1394,9 @@ def test_one_always_run_candidate_cannot_make_an_unindexed_kill_reusable() -> (
 ):
     initial = _snapshot()
     excluded = symbol(f"{TESTS}::test_box")
-    declarations = replace(
-        initial.declarations, always=FrozenOrderedSet((excluded,))
+    declarations = amend(
+        initial.declarations,
+        to(Declarations, always=FrozenOrderedSet((excluded,))),
     )
     snapshot = amend(
         initial,

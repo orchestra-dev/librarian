@@ -62,7 +62,10 @@ def test_a_snapshot_pins_the_index_its_graph_holds_and_the_python() -> None:
     commands = FrozenList(("scip-python index",))
     built = amend(
         NO_CONTENTS,
-        to(IndexContents, meta=replace(NO_CONTENTS.meta, commands=commands)),
+        to(
+            IndexContents,
+            meta=replace(NO_CONTENTS.meta, commands=commands),
+        ),
     )
     indexed = amend(
         configured_workspace.librarian(worktree),

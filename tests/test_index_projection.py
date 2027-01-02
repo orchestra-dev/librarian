@@ -2,7 +2,7 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import amend, replace, to
+from std.record import amend, to
 from std.result import Err, raised
 
 from librarian.core.indexers import BuildSources
@@ -12,6 +12,7 @@ from librarian.shell.infrastructure.index.runtime import (
     NodeRuntime,
     Packages,
 )
+from librarian.shell.infrastructure.shared.processes import Process
 from tests import projections
 
 
@@ -112,7 +113,7 @@ def test_a_runtime_probe_precedes_indexing_in_the_same_view(
     )
     assert check.arguments[-2:] == FrozenList(probe)
     assert check.arguments[:-2] == index.arguments[:-3]
-    assert replace(check, arguments=index.arguments) == index
+    assert amend(check, to(Process, arguments=index.arguments)) == index
 
 
 def test_changing_the_interpreter_link_invalidates_the_runtime(

@@ -13,6 +13,7 @@ from std.record import amend, replace, to
 
 from librarian.core import declared_reads
 from librarian.core.agents import AgentName
+from librarian.core.declarations import Declarations
 from librarian.core.digests import Digest, FileDigest
 from librarian.core.edges import ALL_KINDS, Edge, EdgeKind
 from librarian.core.holds import (
@@ -545,11 +546,14 @@ def test_deep_declared_reads_reach_the_same_endpoints_in_both_directions() -> (
     None
 ):
     functions = _chain()
-    declarations = replace(
+    declarations = amend(
         SNAPSHOT.declarations,
-        reads=FrozenOrderedDict(
-            (caller.id, FrozenOrderedSet((callee.id,)))
-            for caller, callee in pairwise(functions)
+        to(
+            Declarations,
+            reads=FrozenOrderedDict(
+                (caller.id, FrozenOrderedSet((callee.id,)))
+                for caller, callee in pairwise(functions)
+            ),
         ),
     )
     graph = Graph.of(symbols=functions, edges=FrozenList())
