@@ -1,8 +1,8 @@
 from enum import StrEnum, auto
 from itertools import chain
 from secrets import token_hex
-from typing import override
-lazy from collections.abc import Iterable
+from typing import final, override
+lazy from collections.abc import Iterable, Iterator
 lazy from pathlib import Path
 
 import std.files
@@ -15,11 +15,12 @@ from std.result import Ok, raised
 lazy from std.collections import OrderedSet
 
 from librarian.core.capabilities import restrictions
+from librarian.core.declared_reads import Reach
 from librarian.core.holds import Read
 from librarian.core.outcomes import Evidence, Observed, Passed
 from librarian.core.probes import Presence, lookup_presences
 from librarian.core.reaches import ReadAnalysis
-from librarian.core.read_audit import uncovered
+from librarian.core.read_audit import source_paths, uncovered
 from librarian.core.settings import LOCKFILES
 from librarian.core.tree import DEPENDENCIES
 from librarian.core.units import Check, Recorded, TestCase, Tool, Unit
@@ -204,6 +205,7 @@ class _Evidence:
     keyed: Keyed
     cases: FrozenOrderedDict[SymbolId, FrozenOrderedSet[Case]]
     opened: FrozenOrderedDict[SymbolId | None, FrozenOrderedSet[RepoPath]]
+    loaded: FrozenOrderedDict[Unit, FrozenOrderedSet[RepoPath]]
     snapshot: Snapshot
     blocked: FrozenOrderedDict[Unit, AlwaysRuns]
 
@@ -222,7 +224,11 @@ class _Evidence:
                 return AuditedUnit(key=key, status=AuditStatus.UNKEYABLE)
         if AuditGap.TRAIL_UNAVAILABLE in self.trail.gaps:
             return AuditedUnit(key=key, status=AuditStatus.INCOMPLETE)
-        opened = chain(self.opened.get(None, ()), self.opened.get(identity, ()))
+        opened = chain(
+            self.opened.get(None, ()),
+            self.opened.get(identity, ()),
+            self.loaded.get(unit, ()),
+        )
         if missing := uncovered(opened, inputs=inputs, snapshot=self.snapshot):
             return AuditedUnit(
                 key=key, status=AuditStatus.UNDECLARED_READS, undeclared=missing
@@ -268,6 +274,34 @@ def _identity(unit: Unit) -> SymbolId | None:
             return None
 
 
+def _loaded(
+    trail: ReadTrail,
+    *,
+    keyed: Keyed,
+    snapshot: Snapshot,
+) -> Iterator[tuple[Unit, FrozenOrderedSet[RepoPath]]]:
+    imported = (
+        (read.module, read.path)
+        for read in trail.reads
+        if read.module is not None
+    ) ^ related()
+    if not imported:
+        return
+    reach = Reach(snapshot)
+    yield from (
+        (
+            unit,
+            FrozenOrderedSet.of(
+                path
+                for source in source_paths(inputs, reach=reach)
+                for path in imported.get(source, ())
+            ),
+        )
+        for unit, inputs in keyed.plan.found.items()
+        if isinstance(inputs, FrozenList)
+    )
+
+
 def assess(
     execution: PytestRun,
     *,
@@ -298,7 +332,15 @@ def assess(
             ((case.test, case) for case in report.cases) ^ related()
         ),
         opened=FrozenOrderedDict.of(
-            ((read.test, read.path) for read in report.reads) ^ related()
+            (
+                (read.test, read.path)
+                for read in report.reads
+                if read.module is None
+            )
+            ^ related()
+        ),
+        loaded=FrozenOrderedDict.of_pairs(
+            _loaded(report, keyed=keyed, snapshot=snapshot)
         ),
         snapshot=snapshot,
     )
