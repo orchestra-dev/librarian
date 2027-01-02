@@ -16,10 +16,9 @@ from librarian.shell.infrastructure.notes.store import (
     RUNS,
     Outcomes,
     RecordingNotes,
-    fetched,
-    sync,
 )
 from tests import note_repositories
+from tests.note_exchanges import fetched, sync
 from tests.note_repositories import (
     DATA,
     FAILED,

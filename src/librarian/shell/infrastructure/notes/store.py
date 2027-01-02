@@ -3,7 +3,7 @@ from functools import lru_cache, partial
 from itertools import chain
 from operator import contains
 from time import monotonic, sleep, time
-from typing import Final, Literal, final
+from typing import Final, Literal, Never, final
 lazy from collections.abc import (
     Callable,
     Iterable,
@@ -19,6 +19,7 @@ from pygit2 import (
     Repository,
     Tree,
 )
+from std import effect
 from std.codec import Codec, Json, Tags
 from std.collections import (
     FrozenList,
@@ -28,9 +29,11 @@ from std.collections import (
     OrderedSequence,
 )
 from std.consumers import related
+from std.effect import do
 from std.record import stateful
-from std.result import Err, Ok, catching
+from std.result import Ok, catching
 lazy from std.collections import OrderedSet
+lazy from std.effect import Effect, Environment, Steps
 
 from librarian.core.observations import (
     Kind,
@@ -600,31 +603,39 @@ def _remote_heads(at: OrderedMapping[str, Oid]) -> OrderedSet[Oid]:
     )
 
 
-def _prune_once(remote: SnapshotRemote, *, before: int) -> bool:
+@do
+def _prune_once(
+    remote: SnapshotRemote,
+    *,
+    before: int,
+) -> Steps[bool, OSError, Environment]:
     repository = remote.repository
     ref = note_ref(RUNS)
-    at = remote.refs(ref, BRANCHES)
+    at = yield from remote.refs(ref, BRANCHES)
     published = at.get(ref)
     branches = _remote_heads(at)
     if repository.is_shallow or not branches:
         raise RunHistoryError
-    match remote.fetch_tips(
+    fetching = remote.fetch_tips(
         (*branches, published), at=at, watching=(ref, BRANCHES)
-    ):
+    )
+    match (yield from fetching):
         case FrozenList():
             if published is not None:
                 _merge(repository, kind=RUNS, incoming=published)
-            return _prune_merged(remote, at=at, before=before)
+            pruned = yield from _prune_merged(remote, at=at, before=before)
+            return pruned
         case _:
             return False
 
 
+@do
 def _prune_merged(
     remote: SnapshotRemote,
     *,
     at: OrderedMapping[str, Oid],
     before: int,
-) -> bool:
+) -> Steps[bool, OSError, Environment]:
     repository = remote.repository
     match _tip(repository, ref=note_ref(RUNS)):
         case None:
@@ -636,11 +647,13 @@ def _prune_merged(
             pruned = _pruned(
                 repository, tip=tip, heads=protected, before=before
             )
-            return _publish_pruned(
+            published = yield from _publish_pruned(
                 remote, at=at, tip=tip, pruned=pruned, local=local
             )
+            return published
 
 
+@do
 def _publish_pruned(
     remote: SnapshotRemote,
     *,
@@ -648,61 +661,82 @@ def _publish_pruned(
     tip: Oid,
     pruned: Oid,
     local: OrderedSet[Oid],
-) -> bool:
+) -> Steps[bool, OSError, Environment]:
     ref = note_ref(RUNS)
     repository = remote.repository
-    if (
-        remote.refs(ref, BRANCHES) != at
-        or local != _local_heads(repository)
-        or not _publish_tip(remote, ref=ref, at=at, tip=pruned)
-    ):
-        return False
-    if pruned != tip:
+    current = yield from remote.refs(ref, BRANCHES)
+    unchanged = current == at and local == _local_heads(repository)
+    publishing = _publish_tip(remote, ref=ref, at=at, tip=pruned)
+    published = unchanged and (yield from publishing)
+    if published and pruned != tip:
         _advanced(repository, ref=ref, at=tip, to=pruned)
-    return True
+    return published
 
 
-@catching(GitError, OSError, KeyError, ValueError)
-def _prune(remote: SnapshotRemote, *, before: int) -> bool:
-    return any(_prune_once(remote, before=before) for _ in range(ATTEMPTS))
+@do
+def _retried(
+    attempt: Effect[bool, OSError, Environment],
+    *,
+    left: int = ATTEMPTS,
+) -> Steps[bool, OSError, Environment]:
+    return (yield from attempt) or (
+        left > 1 and (yield from _retried(attempt, left=left - 1))
+    )
 
 
-def prune_runs(remote: SnapshotRemote, *, before: int) -> Synced | Refused:
-    result = _prune(remote, before=before)
-    match result:
-        case Err():
-            return Refused(kind=RUNS, reason=str(result.error))
+@effect.catching(GitError, OSError, KeyError, ValueError)
+def _prune(
+    remote: SnapshotRemote,
+    *,
+    before: int,
+) -> Effect[bool, OSError, Environment]:
+    return _retried(_prune_once(remote, before=before))
+
+
+@do
+def prune_runs(
+    remote: SnapshotRemote,
+    *,
+    before: int,
+) -> Steps[Synced | Refused, Never, Environment]:
+    match (yield from _prune(remote, before=before).merged()):
+        case Exception() as error:
+            return Refused(kind=RUNS, reason=str(error))
+        case True:
+            return Synced(kinds=FrozenList(RUNS))
         case _:
-            pass
-    if not result.value:
-        return Refused(kind=RUNS, reason="branches or run notes kept changing")
-    return Synced(kinds=FrozenList(RUNS))
+            return Refused(
+                kind=RUNS, reason="branches or run notes kept changing"
+            )
 
 
+@do
 def _publish_tip(
     remote: SnapshotRemote,
     *,
     ref: str,
     at: OrderedMapping[str, Oid],
     tip: Oid | None,
-) -> bool:
+) -> Steps[bool, OSError, Environment]:
+    updates = FrozenOrderedDict[str, Oid | None]((ref, tip))
     return (
         tip is None
         or tip == at.get(ref)
-        or remote.replace_refs(
-            at=at, updates=FrozenOrderedDict[str, Oid | None]((ref, tip))
-        )
+        or (yield from remote.replace_refs(at=at, updates=updates))
     )
 
 
-def _snapshot_sources(remote: SnapshotRemote) -> None:
+@do
+def _snapshot_sources(
+    remote: SnapshotRemote,
+) -> Steps[bool, OSError, Environment]:
     scope = outcome_scope(remote.environment) or MAIN_SCOPE
     repository = remote.repository
     refs = source_refs(scope)
     with repository.transaction() as updating:
         for ref in refs:
             updating.lock_ref(ref)
-        tips = remote.sources(scope.number, included=scope.included)
+        tips = yield from remote.sources(scope.number, included=scope.included)
         sources = iter(tips)
         for destination in refs:
             if tip := next(sources, None):
@@ -711,6 +745,7 @@ def _snapshot_sources(remote: SnapshotRemote) -> None:
                 updating.remove(destination)
     if not tips and scope != MAIN_SCOPE:
         raise UnavailableSnapshotError
+    return True
 
 
 class _Exchange(Enum):
@@ -718,58 +753,59 @@ class _Exchange(Enum):
     FETCH = auto()
 
 
+@do
 def _exchange_once(
     remote: SnapshotRemote,
     *,
     kind: Kind,
     exchange: _Exchange,
-) -> bool:
+) -> Steps[bool, OSError, Environment]:
     ref = note_ref(kind)
-    at = remote.refs(ref)
-    match remote.fetch_tips((at.get(ref),), at=at, watching=(ref,)):
+    at = yield from remote.refs(ref)
+    fetching = remote.fetch_tips((at.get(ref),), at=at, watching=(ref,))
+    match (yield from fetching):
         case FrozenList() as tips:
             for incoming in tips:
                 _merge(remote.repository, kind=kind, incoming=incoming)
-            return exchange is _Exchange.FETCH or _publish_tip(
+            publishing = _publish_tip(
                 remote, ref=ref, at=at, tip=_tip(remote.repository, ref=ref)
             )
+            return exchange is _Exchange.FETCH or (yield from publishing)
         case _:
             return False
 
 
-@catching(GitError, OSError, KeyError, ValueError)
+@effect.catching(GitError, OSError, KeyError, ValueError)
 def _exchange(
     remote: SnapshotRemote,
     *,
     kind: Kind,
     exchange: _Exchange,
-) -> bool:
-    if kind != OUTCOMES:
-        return any(
-            _exchange_once(remote, kind=kind, exchange=exchange)
-            for _ in range(ATTEMPTS)
-        )
-    _snapshot_sources(remote)
-    return True
+) -> Effect[bool, OSError, Environment]:
+    if kind == OUTCOMES:
+        return _snapshot_sources(remote)
+    return _retried(_exchange_once(remote, kind=kind, exchange=exchange))
 
 
+@do
 def _communicated(
     remote: SnapshotRemote,
     *,
     kinds: OrderedSequence[Kind],
     exchange: _Exchange,
-) -> Synced | Refused:
+) -> Steps[Synced | Refused, Never, Environment]:
     for kind in kinds:
-        result = _exchange(remote, kind=kind, exchange=exchange)
-        match result:
-            case Err():
-                return Refused(kind=kind, reason=str(result.error))
-            case _:
+        exchanging = _exchange(remote, kind=kind, exchange=exchange)
+        match (yield from exchanging.merged()):
+            case Exception() as error:
+                return Refused(kind=kind, reason=str(error))
+            case True:
                 pass
-        if not result.value:
-            return Refused(
-                kind=kind, reason=f"the remote {kind.name} ref kept changing"
-            )
+            case _:
+                return Refused(
+                    kind=kind,
+                    reason=f"the remote {kind.name} ref kept changing",
+                )
     return Synced(kinds=FrozenList.of(kinds))
 
 
@@ -780,7 +816,7 @@ def sync(
     remote: str,
     environment: ProcessEnvironment,
     replacing: ReplaceRefs | None = None,
-) -> Synced | Refused:
+) -> Effect[Synced | Refused, Never, Environment]:
     return _communicated(
         SnapshotRemote(
             repository=repository,
@@ -799,7 +835,7 @@ def fetched(
     kinds: Iterable[Kind],
     remote: str,
     environment: ProcessEnvironment,
-) -> Synced | Refused:
+) -> Effect[Synced | Refused, Never, Environment]:
     return _communicated(
         SnapshotRemote(
             repository=repository, remote=remote, environment=environment

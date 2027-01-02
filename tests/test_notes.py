@@ -4,9 +4,12 @@ import pytest
 from pygit2 import Blob, Commit, Oid, Repository, Signature, Tree
 from pygit2.enums import FileMode
 from std.collections import FrozenList, FrozenOrderedDict
+from std.effect import do
 from std.record import amend, to
 from std.result import raised
+from std.runtime import run
 lazy from std.collections import OrderedMapping
+lazy from std.effect import Environment, Steps
 
 from librarian.core import holds
 from librarian.core.digests import Digest
@@ -20,6 +23,7 @@ from librarian.core.recordings import (
     module_name,
 )
 from librarian.core.symbols import body_of, extract
+from librarian.shell.infrastructure.notes import store
 from librarian.shell.infrastructure.notes.data import about_key, notes_tree
 from librarian.shell.infrastructure.notes.snapshots import materialize
 from librarian.shell.infrastructure.notes.store import (
@@ -28,9 +32,6 @@ from librarian.shell.infrastructure.notes.store import (
     Log,
     Outcomes,
     RecordingNotes,
-    fetched,
-    prune_runs,
-    sync,
 )
 from librarian.shell.infrastructure.notes.transport import (
     MAIN_REF,
@@ -47,6 +48,7 @@ from librarian.shell.run_notes import (
 )
 from tests import note_repositories
 from tests.fakes import FakeOpener
+from tests.note_exchanges import fetched, sync
 from tests.note_repositories import (
     CENTS,
     FAILED,
@@ -231,7 +233,7 @@ def _prune(repository: Repository) -> Synced | Refused:
     remote = SnapshotRemote(
         repository=repository, remote="origin", environment=LOCAL_ENVIRONMENT
     )
-    return prune_runs(remote, before=CUTOFF)
+    return raised(store.prune_runs(remote, before=CUTOFF) > run)
 
 
 def _case_id(recording: Recording) -> Digest:
@@ -325,20 +327,23 @@ def test_pruning_rechecks_age_after_another_writer_publishes(
         young,
     ))
 
+    @do
     def concurrent(
         remote: SnapshotRemote,
         *,
         at: OrderedMapping[str, Oid],
         updates: OrderedMapping[str, Oid | None],
-    ) -> bool:
+    ) -> Steps[bool, OSError, Environment]:
         if note_repositories.tip(clones.remote) is None:
-            assert sync(
+            syncing = store.sync(
                 clones.theirs,
                 kinds=RUN_NOTES,
                 remote="origin",
                 environment=LOCAL_ENVIRONMENT,
-            ) == Synced(kinds=RUN_NOTES)
-        return remote.apply_ref_updates(at=at, updates=updates)
+            )
+            assert (yield from syncing) == Synced(kinds=RUN_NOTES)
+        applied = yield from remote.apply_ref_updates(at=at, updates=updates)
+        return applied
 
     remote = SnapshotRemote(
         repository=clones.ours,
@@ -346,7 +351,8 @@ def test_pruning_rechecks_age_after_another_writer_publishes(
         environment=LOCAL_ENVIRONMENT,
         replacing=concurrent,
     )
-    assert prune_runs(remote, before=CUTOFF) == Synced(kinds=RUN_NOTES)
+    pruning = store.prune_runs(remote, before=CUTOFF)
+    assert raised(pruning > run) == Synced(kinds=RUN_NOTES)
     cases = Log(repository=clones.remote, ref=RUNS_REF, wire=CASE)
     assert not cases.get(_case_id(expired))
     assert cases.get(_case_id(young))
@@ -397,28 +403,32 @@ def test_runs_snapshot_retries_after_a_concurrent_publication(
     note_repositories.runs(clones.ours).add(FrozenOrderedDict((shared, 1)))
     note_repositories.runs(clones.theirs).add(FrozenOrderedDict((shared, TWO)))
 
+    @do
     def publish_concurrent_runs(
         remote: SnapshotRemote,
         *,
         at: OrderedMapping[str, Oid],
         updates: OrderedMapping[str, Oid | None],
-    ) -> bool:
+    ) -> Steps[bool, OSError, Environment]:
         if remote.repository.path == clones.ours.path and not at:
-            assert sync(
+            syncing = store.sync(
                 clones.theirs,
                 kinds=RUN_NOTES,
                 remote="origin",
                 environment=LOCAL_ENVIRONMENT,
-            ) == Synced(kinds=RUN_NOTES)
-        return remote.apply_ref_updates(at=at, updates=updates)
+            )
+            assert (yield from syncing) == Synced(kinds=RUN_NOTES)
+        applied = yield from remote.apply_ref_updates(at=at, updates=updates)
+        return applied
 
-    assert sync(
+    syncing = store.sync(
         clones.ours,
         kinds=RUN_NOTES,
         remote="origin",
         environment=LOCAL_ENVIRONMENT,
         replacing=publish_concurrent_runs,
-    ) == Synced(kinds=RUN_NOTES)
+    )
+    assert raised(syncing > run) == Synced(kinds=RUN_NOTES)
     assert note_repositories.runs(clones.remote).get(shared) == (1, TWO)
     assert note_repositories.history(clones.remote) == 1
 

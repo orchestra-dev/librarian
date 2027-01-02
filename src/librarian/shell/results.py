@@ -3,6 +3,7 @@ lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenOrderedDict, FrozenOrderedSet
 from std.record import record, stateful
+from std.result import raised
 lazy from pygit2 import Repository
 lazy from std.collections import OrderedMapping, OrderedSet
 
@@ -10,6 +11,7 @@ from librarian.shell.infrastructure.notes import proofs, store
 from librarian.shell.infrastructure.notes.data import outcome_oid
 from librarian.shell.infrastructure.notes.transport import SnapshotRemote
 from librarian.shell.outcome_scope import OUTCOME_REVISION, OUTCOME_SCOPE
+from librarian.shell.runtime import run
 lazy from librarian.core.keys import Key
 lazy from librarian.core.observations import Refused, Synced
 lazy from librarian.core.outcomes import Noted, Outcome, OutcomeValues
@@ -79,18 +81,34 @@ class PublicationState:
 
 
 @stateful
+class _Verification:
+    snapshot: proofs.Snapshot
+
+    @property
+    def versions(self) -> OrderedMapping[str, str]:
+        return self.snapshot.versions
+
+    def proof(self) -> str | None:
+        return raised(self.snapshot.proof() > run)
+
+    def publish(self, message: str) -> bool:
+        return raised(self.snapshot.publish(message) > run)
+
+
+@stateful
 class Results:
     repository: Repository
     environment: ProcessEnvironment
     remote: str = "origin"
 
     def fetch(self) -> Synced | Refused:
-        return store.fetched(
+        syncing = store.fetched(
             self.repository,
             kinds=store.KINDS,
             remote=self.remote,
             environment=self.environment,
         )
+        return raised(syncing > run)
 
     def fetch_runs(self) -> Synced | Refused:
         unscoped = FrozenOrderedDict.of_pairs(
@@ -98,20 +116,22 @@ class Results:
             for name, value in self.environment.items()
             if name not in {OUTCOME_SCOPE, OUTCOME_REVISION}
         )
-        return store.fetched(
+        syncing = store.fetched(
             self.repository,
             kinds=(store.RUNS,),
             remote=self.remote,
             environment=unscoped,
         )
+        return raised(syncing > run)
 
     def sync(self) -> Synced | Refused:
-        return store.sync(
+        syncing = store.sync(
             self.repository,
             kinds=store.KINDS,
             remote=self.remote,
             environment=self.environment,
         )
+        return raised(syncing > run)
 
     def _remote(self) -> SnapshotRemote:
         return SnapshotRemote(
@@ -121,14 +141,14 @@ class Results:
         )
 
     def publication_state(self) -> PublicationState | None:
-        scoped, main = self._remote().publication_state()
+        scoped, main = raised(self._remote().publication_state() > run)
         if not scoped:
             return None
         return PublicationState(main=str(main) if main is not None else None)
 
     def pull_requests(self) -> OrderedSet[int]:
         remote = self._remote()
-        return FrozenOrderedSet.of(remote.pull_requests())
+        return FrozenOrderedSet.of(raised(remote.pull_requests() > run))
 
     def snapshot(
         self,
@@ -137,15 +157,18 @@ class Results:
         channel: str,
         slot: int,
     ) -> VerificationSnapshot | None:
-        return proofs.snapshot(
+        reading = proofs.snapshot(
             self._remote(), number=number, channel=channel, slot=slot
         )
+        found = raised(reading > run)
+        return _Verification(snapshot=found) if found is not None else None
 
     def publish(self, request: Publication) -> bool:
-        return publish(self._remote(), request=request)
+        return raised(publish(self._remote(), request=request) > run)
 
     def retire(self, *, number: int) -> bool:
-        return retire(self._remote(), number=number)
+        return raised(retire(self._remote(), number=number) > run)
 
     def prune_runs(self, *, before: int) -> Synced | Refused:
-        return store.prune_runs(self._remote(), before=before)
+        pruning = store.prune_runs(self._remote(), before=before)
+        return raised(pruning > run)

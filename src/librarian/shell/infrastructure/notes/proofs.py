@@ -2,8 +2,10 @@ from re import fullmatch
 
 from pygit2 import Commit, Oid
 from std.collections import FrozenOrderedDict, FrozenOrderedSet
+from std.effect import do
 from std.record import stateful
 lazy from std.collections import OrderedMapping
+lazy from std.effect import Effect, Environment, Steps
 
 from librarian.shell.infrastructure.notes.data import note_commit
 from librarian.shell.infrastructure.notes.store import (
@@ -36,10 +38,12 @@ class Snapshot:
             if name != self.ref
         )
 
-    def proof(self) -> str | None:
-        match self.remote.fetch_tips(
+    @do
+    def proof(self) -> Steps[str | None, OSError, Environment]:
+        fetching = self.remote.fetch_tips(
             (self.refs.get(self.ref),), at=self.refs, watching=self.refs
-        ):
+        )
+        match (yield from fetching):
             case [tip]:
                 match self.remote.repository.get(tip):
                     case None:
@@ -82,10 +86,11 @@ class Snapshot:
             for local, origin in expected
         )
 
-    def publish(self, message: str) -> bool:
-        return self._exact_sources() and self._replace(message)
+    @do
+    def publish(self, message: str) -> Steps[bool, OSError, Environment]:
+        return self._exact_sources() and (yield from self._replaced(message))
 
-    def _replace(self, message: str) -> bool:
+    def _replaced(self, message: str) -> Effect[bool, OSError, Environment]:
         repo = self.remote.repository
         tree = repo.TreeBuilder().write()
         commit = note_commit(repo, message=message, tree=tree)
@@ -94,19 +99,20 @@ class Snapshot:
         )
 
 
+@do
 def snapshot(
     remote: SnapshotRemote,
     *,
     number: int,
     channel: str,
     slot: int,
-) -> Snapshot | None:
+) -> Steps[Snapshot | None, OSError, Environment]:
     if number < 1 or slot < 0 or not fullmatch(r"[a-z][a-z0-9-]*", channel):
         message = "invalid proof channel, slot or pull request number"
         raise ValueError(message)
     ref = f"refs/notes/{channel}-proof/{slot}"
     pull = pr_ref(number)
-    refs = remote.refs(
+    refs = yield from remote.refs(
         MAIN_REF,
         MAIN_BACKUP,
         pull,
