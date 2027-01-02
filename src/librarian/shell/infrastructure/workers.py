@@ -161,16 +161,22 @@ def _child(
             _exit(UNFINISHED)
 
 
-def _wait(pid: int) -> int:
-    wait = blocking.call(partial(waitpid, pid, 0), catching=OSError)
-    _, status = raised(wait > run)
+@blocking.step(catching=OSError)
+def _reaped(pid: int) -> int:
+    _, status = waitpid(pid, 0)
     return status
 
 
+def _output() -> IO[str]:
+    return TemporaryFile("w+", encoding="utf-8")
+
+
+def _wait(pid: int) -> int:
+    return raised(pid >> _reaped > run)
+
+
 def _file(stack: ExitStack) -> IO[str]:
-    opened = blocking.call(
-        partial(TemporaryFile, "w+", encoding="utf-8"), catching=OSError
-    )
+    opened = blocking.call(_output, catching=OSError)
     return stack.enter_context(raised(opened > run))
 
 

@@ -194,44 +194,27 @@ def scratch[T, E](
     return done
 
 
-@contextmanager
-def _descriptor(
-    lock: Path,
-    *,
-    flags: int = O_WRONLY | O_APPEND | O_CREAT,
-) -> Generator[int]:
-    opening = partial(os.open, lock, flags, 0o666)
-    descriptor = value(blocking.call(opening) > run)
-    try:
-        yield descriptor
-    finally:
-        value(blocking.call(partial(close, descriptor)) > run)
+@blocking.step(catching=OSError)
+def _opened(lock: Path) -> int:
+    return os.open(lock, O_WRONLY | O_APPEND | O_CREAT, 0o666)
 
 
-def _released(descriptor: int, _error: OSError) -> Effect[None]:
-    return blocking.call(partial(close, descriptor))
+@blocking.step
+def _flocked(descriptor: int, *, mode: int) -> None:
+    flock(descriptor, mode)
 
 
-@do
-def _claimed(lock: Path, *, mode: int, flags: int) -> Steps[int, OSError]:
-    descriptor = yield from blocking.call(partial(os.open, lock, flags, 0o666))
-    locking = blocking.call(partial(flock, descriptor, mode), catching=OSError)
-    _ = yield from locking.on_failure(partial(_released, descriptor))
-    return descriptor
+_closed: Final = blocking.step(close)
 
 
 @contextmanager
-def _locked(
-    lock: Path,
-    *,
-    mode: int,
-    flags: int = O_WRONLY | O_APPEND | O_CREAT,
-) -> Generator[int]:
-    descriptor = raised(_claimed(lock, mode=mode, flags=flags) > run)
+def _locked(lock: Path, *, mode: int) -> Generator[int]:
+    descriptor = raised(lock >> _opened > run)
     try:
+        value(descriptor >> _flocked(mode=mode) > run)
         yield descriptor
     finally:
-        value(blocking.call(partial(close, descriptor)) > run)
+        value(descriptor >> _closed > run)
 
 
 @effect.effect
@@ -240,7 +223,7 @@ async def _register(
     *,
     lifetime: ExitStack,
 ) -> Ok[OrderedSequence[str]]:
-    _ = await blocking.call(partial(flock, directory, LOCK_EX))
+    _ = await (directory >> _flocked(mode=LOCK_EX))
     try:
         earlier = FrozenList.of(
             int(name) for name in listdir(directory) if name.isdecimal()
@@ -254,19 +237,19 @@ async def _register(
         )
         _ = lifetime.callback(close, ticket)
         _ = lifetime.callback(unlink, name, dir_fd=directory)
-        _ = await blocking.call(partial(flock, ticket, LOCK_EX | LOCK_NB))
+        _ = await (ticket >> _flocked(mode=LOCK_EX | LOCK_NB))
         return Ok(
             FrozenList.of(str(item) for item in sorted(earlier, reverse=True))
         )
     finally:
-        _ = await blocking.call(partial(flock, directory, LOCK_UN))
+        _ = await (directory >> _flocked(mode=LOCK_UN))
 
 
 @effect.catching(FileNotFoundError)
 async def _discard_abandoned(directory: int, *, name: str) -> None:
     ticket = os.open(name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK, dir_fd=directory)
     try:
-        _ = await blocking.call(partial(flock, ticket, LOCK_EX | LOCK_NB))
+        _ = await (ticket >> _flocked(mode=LOCK_EX | LOCK_NB))
         unlink(name, dir_fd=directory)
     finally:
         close(ticket)
@@ -281,7 +264,7 @@ async def _acquire(
 ) -> None:
     for name in earlier:
         _ = await _discard_abandoned(directory, name=name)
-    _ = await blocking.call(partial(flock, descriptor, LOCK_EX | LOCK_NB))
+    _ = await (descriptor >> _flocked(mode=LOCK_EX | LOCK_NB))
 
 
 @stateful

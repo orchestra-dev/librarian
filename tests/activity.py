@@ -1,9 +1,8 @@
 from contextlib import contextmanager
-from functools import partial
 lazy from collections.abc import Callable, Generator
 
 from std import blocking
-from std.result import raised
+from std.result import Ok, raised
 from std.runtime import run
 lazy from std.effect import Effect
 
@@ -15,7 +14,7 @@ lazy from librarian.shell.infrastructure.index.activity import IndexMonitor
 @contextmanager
 def tracking(watch: Callable[[str], None]) -> Generator[None]:
     def update(message: str) -> Effect[None]:
-        return blocking.call(partial(watch, message))
+        return Ok(message) >> blocking.step(watch)
 
     previous = tracked()
     track(update)
