@@ -2,6 +2,8 @@ from typing import Final
 lazy from pathlib import Path
 
 from std.collections import FrozenOrderedDict
+from std.result import raised
+from std.runtime import run
 
 from librarian.core.indexers import BuildSources, IndexPlan
 from librarian.shell.infrastructure.index.store import BuildRequest, IndexFiles
@@ -49,7 +51,9 @@ def build(
             commit=None, sources=FrozenOrderedDict((PROBE, source))
         )
 
-    files = IndexFiles.beside(root / "graph.db", override=None, cache=root)
+    files = raised(
+        IndexFiles.beside(root / "graph.db", override=None, cache=root) > run
+    )
     _ = index_builds.build(
         files,
         BuildRequest(root=root, plan=plan, indexer=RecordedIndex(data=data)),

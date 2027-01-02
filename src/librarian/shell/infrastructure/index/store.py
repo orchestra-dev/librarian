@@ -19,7 +19,7 @@ from std.collections import (
 )
 from std.command import Argv, CommandFailed, detached
 from std.effect import Steps, do, settled
-from std.files import File, renamed
+from std.files import File, ensured_directory, renamed
 from std.record import amend, record, stateful, to
 from std.result import (
     Err,
@@ -1542,22 +1542,24 @@ class IndexFiles:
         ))
 
     @classmethod
+    @do
     def beside(
         cls,
         database: Path,
         *,
         override: str | None,
         cache: Path,
-    ) -> IndexFiles:
+    ) -> Steps[IndexFiles, OSError]:
         path = Path(override) if override else database.with_name("index.scip")
         if override:
-            ensure_parents(path.parent)
+            yield from (path.parent >> ensured_directory)
         documents = database.with_suffix(".scip-documents.db")
+        shared = yield from same_place(path, documents)
         return cls(
             store=AnalysisStore(path=path),
             supplied=path if override else None,
             cache=DependencyIndexes(path=cache),
-            documents_db=None if same_place(path, documents) else documents,
+            documents_db=None if shared else documents,
         )
 
     def mounted_dependencies(self) -> Iterator[Dependency]:

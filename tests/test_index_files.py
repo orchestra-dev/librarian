@@ -10,6 +10,8 @@ from typing import Final, final
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import amend, record, to
+from std.result import raised
+from std.runtime import run
 lazy from std.collections import OrderedMapping
 
 from librarian.core.digests import Digest
@@ -308,7 +310,9 @@ def test_a_valid_scip_override_can_use_the_document_cache_filename(
     database = tmp_path / "graph.db"
     chosen = database.with_suffix(".scip-documents.db")
     _ = chosen.write_bytes(billing_index())
-    files = IndexFiles.beside(database, override=str(chosen), cache=tmp_path)
+    files = raised(
+        IndexFiles.beside(database, override=str(chosen), cache=tmp_path) > run
+    )
     assert (
         files.view().contents()
         == amend(files, to(IndexFiles, documents_db=None)).view().contents()

@@ -56,11 +56,11 @@ def resolved(path: Path) -> Path:
     return raised(path >> resolved_path > run)
 
 
-def same_place(first: Path, second: Path) -> bool:
-    resolving = effect.collected(
+@do
+def same_place(first: Path, second: Path) -> Steps[bool, OSError]:
+    here, there = yield from effect.collected(
         path >> resolved_path for path in (first, second)
     )
-    here, there = raised(resolving > run)
     return here == there
 
 

@@ -302,27 +302,13 @@ class Checkout(_WorkingFiles):
         *,
         environment: EnvironmentVariables,
     ) -> Checkout | None:
-        match _repository(start, ceilings=environment.get(CEILING_ENV) or ""):
-            case Err(error):
-                raise UnreadableRepositoryError(start) from error
-            case Ok(Repository() as repository):
-                root = resolved(Path(repository.workdir))
-                return cls(
-                    repository=repository,
-                    root=root,
-                )
-            case _:
-                return None
+        return raised(opening(start, environment=environment) > run)
 
     def shared_dir(self) -> Path:
         return common_git_dir(Path(self.repository.path))
 
-    def is_root(self, start: Path) -> bool:
-        return self.root == resolved(start)
-
-    def places(self, override: str | None) -> Places:
-        placing = _places(self.repository, root=self.root, override=override)
-        return raised(placing > run)
+    def places(self, override: str | None) -> Effect[Places, OSError]:
+        return _places(self.repository, root=self.root, override=override)
 
     @override
     def _index(self) -> Index:
@@ -396,3 +382,19 @@ class Checkout(_WorkingFiles):
         return (
             None if repository.head_is_unborn else str(repository.head.target)
         )
+
+
+@do
+def opening(
+    start: Path,
+    *,
+    environment: EnvironmentVariables,
+) -> Steps[Checkout | None, OSError]:
+    match _repository(start, ceilings=environment.get(CEILING_ENV) or ""):
+        case Err(error):
+            raise UnreadableRepositoryError(start) from error
+        case Ok(Repository() as repository):
+            root = yield from (Path(repository.workdir) >> resolved_path)
+            return Checkout(repository=repository, root=root)
+        case _:
+            return None
