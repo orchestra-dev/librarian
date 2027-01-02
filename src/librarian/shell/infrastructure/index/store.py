@@ -166,10 +166,10 @@ from librarian.shell.infrastructure.index.views import (
 )
 from librarian.shell.infrastructure.shared.database import transaction
 from librarian.shell.infrastructure.shared.files import (
-    contended,
-    occupying,
     cache_home,
+    contended,
     ensure_parents,
+    occupying,
     read_optional,
     same_place,
     scratch,

@@ -32,7 +32,7 @@ from std.record import amend, record, to
 from std.result import Err, Ok, catching, raised
 
 from librarian.core.receipts import Checkout, Receipt
-from librarian.shell.infrastructure.shared.files import waiting
+from librarian.shell.infrastructure.shared.files import occupying
 from librarian.shell.runtime import run
 from tools.measure.paired_observations import (
     Observation,
@@ -404,7 +404,7 @@ def prepare(
     lock: Path,
 ) -> Arm:
     arm = provision(source, folder, runner=runner)
-    with waiting(lock):
+    with occupying(lock):
         warmup = invoke(
             arm.command, arm.root, env=arm.env, prefix=folder / "warmup"
         )
@@ -731,7 +731,7 @@ def execute_pair(
 ) -> Completed:
     baseline_first = order is Order.BASELINE_FIRST
     first, second = (fresh, other) if baseline_first else (other, fresh)
-    with waiting(lock):
+    with occupying(lock):
         first_execution = invoke(
             first.command,
             first.root,
@@ -1205,7 +1205,7 @@ def main() -> int:
 def declare(output: Path, *, plan: Plan) -> None:
     manifest = output / "workload.json"
     rendered = raised(Json(Plan, tags=Tags.OMITTED).render(plan))
-    with waiting(output / "workload.lock"):
+    with occupying(output / "workload.lock"):
         created = (rendered >> New(manifest)).on(FileExistsError) | Ok(manifest)
         _ = raised(created > run)
         saved = raised(

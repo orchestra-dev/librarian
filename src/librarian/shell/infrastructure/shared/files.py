@@ -432,7 +432,8 @@ def when_free[T, E](
 
 
 def contended(lock: Path) -> Effect[bool, OSError]:
-    looked = locked[lock >> shared()](settled(Ok(False)))
+    free = settled(Ok(False))
+    looked = locked[lock >> shared()](free)
     return looked.on(Held) | Ok(True)
 
 

@@ -4,7 +4,7 @@ lazy from collections.abc import Callable
 lazy from pathlib import Path
 
 from std.codec import Json, Tags, decode, encode
-from std.effect import do, effect
+from std.effect import do, effect, settled
 from std.files import (
     File,
     Held,
@@ -26,12 +26,6 @@ from librarian.shell.infrastructure.shared.files import writer_busy
 lazy from librarian.shell.index_progress import StageUpdate
 
 ACTIVITY: Final = Json(IndexActivity, tags=Tags.OMITTED)
-
-
-@effect
-async def _ended(*, previous: StageUpdate | None) -> Ok[None]:
-    track(previous)
-    return Ok(None)
 
 
 @effect
@@ -73,7 +67,7 @@ class IndexMonitor:
         work: Effect[T, E],
     ) -> Steps[Result[T, E], Never]:
         yield from self.updating("Reading compiler inputs")
-        stopping = _ended(previous=tracked())
+        stopping = settled(Ok(tracked())) >> track
         track(self.updating)
         done = yield from _finished(work).ensuring(stopping)
         return done

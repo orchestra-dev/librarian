@@ -23,7 +23,7 @@ from librarian.shell.infrastructure.index.commands import (
     SharedInstalls,
     indexer_cache,
 )
-from librarian.shell.infrastructure.shared.files import waiting
+from librarian.shell.infrastructure.shared.files import occupying
 from librarian.shell.interfaces.library import Keys
 from tests.support import (
     commit,
@@ -184,7 +184,7 @@ def _keyed(clone: Path, environment: OrderedMapping[str, str]) -> Keyed:
 def _ensure_python_indexer() -> None:
     cache = indexer_cache(environ)
     cache.mkdir(parents=True, exist_ok=True)
-    with waiting(cache / "python.lock"):
+    with occupying(cache / "python.lock"):
         _ = SharedInstalls(path=cache).tool(SCIP_PYTHON)
 
 
