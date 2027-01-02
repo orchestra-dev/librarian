@@ -55,13 +55,11 @@ def observing(progress: IndexProgress | None) -> Generator[None]:
 
 @final
 @stateful
-class _Home:
-    """The thread that started the effect, whose request the callbacks serve."""
-
-    thread: int
+class _AskingThread:
+    ident: int
 
     def call[*A](self, callback: Callable[[*A], None], *given: *A) -> None:
-        if get_ident() == self.thread:
+        if get_ident() == self.ident:
             callback(*given)
             return
 
@@ -95,9 +93,9 @@ class _Followers:
 
 @do
 def _observed[T, E](work: Effect[T, E], *, by: _Followers) -> Steps[T, E]:
-    home = _Home(thread=get_ident())
+    asking = _AskingThread(ident=get_ident())
     progress = by.progress
-    _ = _OBSERVER.set(home.carried(progress) if progress else None)
+    _ = _OBSERVER.set(asking.carried(progress) if progress else None)
     track(by.activity)
     done = yield from work
     return done
