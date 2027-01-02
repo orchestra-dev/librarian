@@ -2,22 +2,24 @@ from contextlib import contextmanager
 from enum import Enum, auto
 from functools import partial
 from hashlib import file_digest, sha256
+from itertools import chain
 from os import fsencode, readlink, scandir
 from pathlib import Path
 from shutil import copytree
 from stat import S_ISDIR, S_ISLNK, S_ISREG
 from subprocess import SubprocessError
 from sys import implementation
-from typing import Final
+from typing import Final, Never
 lazy from collections.abc import Generator, Iterable, Iterator
 lazy from os import DirEntry, stat_result
 
 from std import blocking, effect
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.files import File, link_stat, renamed, resolved_path, unlinked
+from std.effect import collected, do, settled
+from std.files import File, link_stat, read, renamed, resolved_path
 from std.record import record
 from std.result import Err, Ok, catching, raised, value
-lazy from std.collections import OrderedSequence
+lazy from std.effect import Effect, Steps
 
 from librarian.shell.file_reads import (
     FILE_LSTAT,
@@ -28,10 +30,9 @@ from librarian.shell.file_reads import (
 from librarian.shell.infrastructure.shared.files import (
     Removal,
     available,
-    read_optional,
-    remove_tree,
-    resolved,
-    scratch_directory,
+    discarded,
+    removed_tree,
+    scratch,
 )
 from librarian.shell.infrastructure.shared.processes import (
     Inherit,
@@ -39,7 +40,10 @@ from librarian.shell.infrastructure.shared.processes import (
     ProcessOutput,
 )
 from librarian.shell.runtime import run
-lazy from librarian.shell.infrastructure.shared.processes import Start
+lazy from librarian.shell.infrastructure.shared.processes import (
+    Start,
+    Stopped,
+)
 
 _LINK: Final = catching(OSError)(readlink)
 _OPEN: Final = catching(OSError)(Path.open)
@@ -134,10 +138,7 @@ async def installation_fingerprint(
 _SUFFIX: Final = f".{implementation.cache_tag}.pyc"
 
 
-@effect.catching(OSError)
-async def _copy(source: Path, *, target: Path) -> None:
-    copied = partial(copytree, source, target, dirs_exist_ok=True)
-    _ = await blocking.call(copied)
+_copied: Final = blocking.step(catching=OSError)(copytree)
 
 
 def _regular(path: Path) -> bool:
@@ -148,25 +149,34 @@ def _regular(path: Path) -> bool:
             return False
 
 
-def _sources(library: Path, *, scratch: Path) -> Iterator[Path]:
+def _source(cached: Path, *, prefix: Path, library: Path) -> Path | None:
+    relative = cached.relative_to(prefix)
+    name = relative.name.removesuffix(_SUFFIX)
+    source = library / relative.with_name(f"{name}.py")
+    return source if _regular(source) else None
+
+
+@do
+def _sources(
+    library: Path,
+    *,
+    scratch: Path,
+) -> Steps[FrozenList[str], Never]:
     prefix = scratch / library.relative_to(library.anchor)
-    names = value(glob_paths(prefix, f"**/*{_SUFFIX}") > run)
-    for cached in names:
-        relative = cached.relative_to(prefix)
-        name = relative.name.removesuffix(_SUFFIX)
-        source = library / relative.with_name(f"{name}.py")
-        if _regular(source):
-            yield source
-
-
-@effect.effect
-async def _paths(sources: OrderedSequence[Path]) -> Ok[FrozenList[str]]:
-    return Ok(
-        FrozenList.of([
-            str(source)
-            for source in sources
-            if await (source >> resolved_path) == Ok(source)
-        ])
+    names = yield from glob_paths(prefix, f"**/*{_SUFFIX}")
+    sources = FrozenList.of(
+        source
+        for cached in names
+        if (source := _source(cached, prefix=prefix, library=library))
+        is not None
+    )
+    places = yield from collected(
+        (source >> resolved_path) | Ok(None) for source in sources
+    )
+    return FrozenList.of(
+        str(source)
+        for source, place in zip(sources, places, strict=True)
+        if place == source
     )
 
 
@@ -176,50 +186,70 @@ class _Bytecode:
     venv: Path
     scratch: Path
 
-    def populate(self) -> None:
-        _ = _copy(self.directory, target=self.scratch) > run
-
-    @catching(OSError, SubprocessError)
-    def compile(self, start: Start) -> None:
-        python = self.venv / "bin" / "python"
-        homes = FrozenOrderedSet(self.venv, resolved(python).parent.parent)
-        requested = FrozenList.of(
-            path
-            for home in homes
-            for path in _sources(home / "lib", scratch=self.scratch)
+    def populate(self) -> Effect[Path, OSError]:
+        return _copied(
+            self.directory, dst=self.scratch, dirs_exist_ok=True
         )
-        sources = value(_paths(requested) > run)
-        if not sources:
-            return
-        with scratch_directory(inside=self.directory.parent) as folder:
-            target = folder / "bytecode"
-            arguments = FrozenList(
-                str(python),
-                "-I",
-                "-S",
-                "-B",
-                "-X",
-                f"pycache_prefix={target}",
-                "-m",
-                "compileall",
-                "-q",
-                "-f",
-                "--invalidation-mode",
-                "checked-hash",
-                "--",
-                *sources,
+
+    @do
+    def _compiled(
+        self,
+        folder: Path,
+        *,
+        sources: FrozenList[str],
+        start: Start,
+    ) -> Steps[None, Stopped]:
+        target = folder / "bytecode"
+        arguments = FrozenList(
+            str(self.venv / "bin" / "python"),
+            "-I",
+            "-S",
+            "-B",
+            "-X",
+            f"pycache_prefix={target}",
+            "-m",
+            "compileall",
+            "-q",
+            "-f",
+            "--invalidation-mode",
+            "checked-hash",
+            "--",
+            *sources,
+        )
+        yield from start(
+            Process(
+                arguments=arguments,
+                cwd=folder,
+                output=ProcessOutput.SILENT,
+                environment=FrozenOrderedDict(),
+                inherit=Inherit.NONE,
             )
-            compiling = start(
-                Process(
-                    arguments=arguments,
-                    cwd=folder,
-                    output=ProcessOutput.SILENT,
-                    environment=FrozenOrderedDict(),
-                    inherit=Inherit.NONE,
-                )
+        )
+        yield from renamed(target, to=self.directory)
+
+    @effect.catching(OSError, SubprocessError)
+    @do
+    def compile(self, start: Start) -> Steps[None, Stopped]:
+        interpreter = yield from (
+            (self.venv / "bin" / "python") >> resolved_path
+        )
+        homes = FrozenOrderedSet(self.venv, interpreter.parent.parent)
+        found = yield from collected(
+            _sources(home / "lib", scratch=self.scratch) for home in homes
+        )
+        sources = FrozenList.of(chain.from_iterable(found))
+        if sources:
+            yield from scratch(
+                partial(self._compiled, sources=sources, start=start),
+                prefix="librarian-",
+                inside=self.directory.parent,
             )
-            _ = raised(compiling > run)
-            raised(renamed(target, to=self.directory) > run)
+
+
+@record
+class _Opened:
+    proof: bytes
+    primed: bool
 
 
 @record
@@ -243,48 +273,80 @@ class Installation:
     def _bytecode(self) -> Path:
         return self.folder / "bytecode"
 
-    @catching(OSError)
-    def _proof(self) -> bytes:
-        synced = raised(FILE_LSTAT(self._sync_point))
+    @do
+    def _proof(self) -> Steps[bytes, OSError]:
+        synced = yield from FILE_LSTAT(self._sync_point)
         if not S_ISREG(synced.st_mode) or synced.st_nlink != 1:
-            raise OSError(self._sync_point)
-        installed = raised(
-            installation_fingerprint(
-                self.path, inputs=self.inputs, synced=synced
-            )
-            > run
+            yield from Err(OSError(self._sync_point))
+        installed = yield from installation_fingerprint(
+            self.path, inputs=self.inputs, synced=synced
         )
-        return installed + self._compiled()
+        compiled = yield from self._compiled()
+        return installed + compiled
 
-    def _compiled(self) -> bytes:
+    @do
+    def _compiled(self) -> Steps[bytes, OSError]:
         match FILE_LSTAT(self._bytecode):
             case Err(FileNotFoundError()):
                 return b""
             case _:
-                return raised(
-                    installation_fingerprint(self._bytecode, inputs=self.inputs)
-                    > run
+                found = yield from installation_fingerprint(
+                    self._bytecode, inputs=self.inputs
                 )
+                return found
 
-    @catching(OSError)
-    def prepare(self) -> None:
+    @effect.catching(OSError)
+    @do
+    def prepare(self) -> Steps[None, OSError]:
         marker = (
-            read_optional(self._marker)
-            if self._marker.is_file(follow_symlinks=False)
+            (yield from ((self._marker >> read) | Ok(None)))
+            if _regular(self._marker)
             else None
         )
-        self._marker.unlink(missing_ok=True)
+        yield from discarded(self._marker)
         if self.folder.is_symlink():
-            raise NotADirectoryError(self.folder)
-        if marker is not None and self._proof() == Ok(marker):
-            return
+            yield from Err(NotADirectoryError(self.folder))
+        if marker is not None:
+            proof = yield from (self._proof() | Ok(None))
+            if proof == marker:
+                return
         if self.folder.exists():
-            remove_tree(self.folder, mode=Removal.REQUIRED)
+            yield from removed_tree(self.folder, mode=Removal.REQUIRED)
 
-    @catching(OSError)
-    def _after_sync(self) -> bytes:
-        _ = raised(b"" >> File(self._sync_point) > run)
-        return raised(self._proof())
+    @do
+    def _opened(self, compiled: _Bytecode) -> Steps[_Opened, OSError]:
+        yield from (b"" >> File(self._sync_point))
+        proof = yield from self._proof()
+        primed = compiled.directory.is_dir()
+        if primed:
+            yield from (compiled.populate() | Ok(None))
+        return _Opened(proof=proof, primed=primed)
+
+    @do
+    def _retained(
+        self,
+        compiled: _Bytecode,
+        *,
+        opened: _Opened,
+        start: Start,
+    ) -> Steps[None, OSError]:
+        data = opened.proof
+        if not opened.primed:
+            proof = yield from (self._proof() | Ok(None))
+            if proof != opened.proof:
+                return
+            failed = yield from compiled.compile(start).merged()
+            if failed is None:
+                bytecode = yield from self._compiled()
+                data = opened.proof + bytecode
+        yield from (data >> File(self._marker))
+
+    def _closed(self) -> Effect[None]:
+        return (
+            settled(Ok(None))
+            if _regular(self._marker)
+            else (discarded(self._sync_point) | Ok(None))
+        )
 
     @contextmanager
     def used(self, *, scratch: Path, start: Start) -> Generator[None]:
@@ -292,42 +354,18 @@ class Installation:
             directory=self._bytecode, venv=self.path, scratch=scratch
         )
         try:
-            match expected := self._after_sync():
-                case Err():
-                    yield
-                    return
+            opened = self._opened(compiled) > run
+            yield
+            match opened:
+                case Ok(found):
+                    retaining = self._retained(
+                        compiled, opened=found, start=start
+                    )
+                    _ = retaining > run
                 case _:
                     pass
-            if compiled.directory.is_dir():
-                compiled.populate()
-                yield
-                self._save(expected.value)
-            else:
-                yield
-                if self._proof() == expected:
-                    _ = self._prime(
-                        compiled, start=start, installed=expected.value
-                    )
         finally:
-            if not self._marker.is_file(follow_symlinks=False):
-                _ = self._sync_point >> unlinked > run
-
-    @catching(OSError)
-    def _prime(
-        self,
-        compiled: _Bytecode,
-        *,
-        start: Start,
-        installed: bytes,
-    ) -> None:
-        match compiled.compile(start):
-            case Err():
-                self._save(installed)
-            case _:
-                self._save(installed + self._compiled())
-
-    def _save(self, digest: bytes) -> None:
-        _ = digest >> File(self._marker) > run
+            _ = self._closed() > run
 
 
 @contextmanager
@@ -344,7 +382,7 @@ def local_installation(
         if not exclusive:
             yield None
             return
-        match install.prepare():
+        match install.prepare() > run:
             case Err():
                 yield None
             case _:
