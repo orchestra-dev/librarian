@@ -717,6 +717,21 @@ UNPACK: Final = (
         (ORDERED, UNORDERED),
         (UNPACK, UNPACK.replace("cost", "amount")),
         (UNPACK, UNPACK.replace(", _", ", remainder")),
+        (UNPACK, UNPACK.replace("cost, _", "cost[0], _")),
+        (UNPACK, UNPACK.replace("cost, _", "cost")),
+        (UNPACK, UNPACK.replace("cost, _", "cost, tax, _")),
+        (UNPACK, UNPACK.replace("cost, _", "cost, __debug__")),
+        (UNPACK, UNPACK.replace("cost, _", "cost, cost")),
+        (UNPACK, UNPACK.replace("cost, _", "cost, pair")),
+        (UNPACK, UNPACK.replace("cost, _", "nonlocal cost\n    cost, _")),
+        (UNPACK, UNPACK.replace("pair\n", "read_pair()\n")),
+        (UNPACK, UNPACK.replace("pair\n", "fallback\n")),
+        (UNPACK, UNPACK.replace("return cost", "yield cost")),
+        (ORDERED, UNORDERED.replace("range(x)", "range(x + 1)")),
+        (ORDERED, UNORDERED.replace("sum(", "max(")),
+        (ORDERED, UNORDERED.replace("len(", "(size := len)(")),
+        (ORDERED, UNORDERED.replace("len(", "(lambda s: len(s))(")),
+        (ORDERED, UNORDERED.replace("return sum", "yield sum")),
         (
             UNPACK,
             UNPACK.replace("cost, _", "price, currency").replace(
@@ -725,7 +740,7 @@ UNPACK: Final = (
         ),
     ),
 )
-def test_a_typed_return_edit_only_reindexes_its_python_document(
+def test_a_typed_body_edit_only_reindexes_its_python_document(
     tmp_path: Path,
     before: str,
     edited: str,
@@ -772,26 +787,11 @@ def test_a_typed_return_edit_only_reindexes_its_python_document(
     ("before", "edited"),
     FrozenList(
         (UNPACK, UNPACK.replace("cost, _", "item.cost, _")),
-        (UNPACK, UNPACK.replace("cost, _", "cost[0], _")),
-        (UNPACK, UNPACK.replace("cost, _", "cost")),
-        (UNPACK, UNPACK.replace("cost, _", "cost, tax, _")),
-        (UNPACK, UNPACK.replace("cost, _", "cost, __debug__")),
-        (UNPACK, UNPACK.replace("cost, _", "cost, cost")),
-        (UNPACK, UNPACK.replace("cost, _", "cost, pair")),
         (UNPACK, UNPACK.replace("cost, _", "global cost\n    cost, _")),
-        (UNPACK, UNPACK.replace("cost, _", "nonlocal cost\n    cost, _")),
-        (UNPACK, UNPACK.replace("pair\n", "read_pair()\n")),
-        (UNPACK, UNPACK.replace("pair\n", "fallback\n")),
         (UNPACK, UNPACK.replace(" -> int", "")),
-        (UNPACK, UNPACK.replace("return cost", "yield cost")),
-        (ORDERED, UNORDERED.replace("range(x)", "range(x + 1)")),
-        (ORDERED, UNORDERED.replace("sum(", "max(")),
-        (ORDERED, UNORDERED.replace("len(", "(size := len)(")),
-        (ORDERED, UNORDERED.replace("len(", "(lambda s: len(s))(")),
-        (ORDERED, UNORDERED.replace("return sum", "yield sum")),
     ),
 )
-def test_a_changed_binding_or_return_contract_requires_a_full_index(
+def test_a_changed_contract_of_an_unindexed_module_requires_a_full_index(
     tmp_path: Path,
     before: str,
     edited: str,
@@ -813,13 +813,11 @@ def test_a_changed_binding_or_return_contract_requires_a_full_index(
     "source",
     FrozenList(
         DISCOUNTED.replace("-> int", "-> float"),
-        DISCOUNTED.replace("return", "yield"),
         DISCOUNTED.replace("return", "global default\n    return"),
         DISCOUNTED.replace(" -> int", ""),
         f"@memoize\n{DISCOUNTED}",
         f"import tax\n{DISCOUNTED}",
         f"{DISCOUNTED}\nTAX = 1\n",
-        DISCOUNTED.replace("x - 1", "cost(x)"),
     ),
 )
 def test_an_edit_that_can_change_resolution_rebuilds_the_whole_plan(

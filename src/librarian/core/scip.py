@@ -314,7 +314,7 @@ class IndexOutput:
 
 @record
 class PythonIndexInput:
-    interface: Digest
+    definitions: FrozenOrderedDict[str, Digest]
     bindings: Digest | None
 
 

@@ -35,6 +35,7 @@ from librarian.core.indexers import (
 )
 from librarian.core.keys import index_behind
 from librarian.core.python_index import python_input
+from librarian.core.python_reach import Edit, affected
 from librarian.core.scip import (
     EncodedDocument,
     IndexContext,
@@ -151,7 +152,7 @@ def analysis_identity(
         part
         for name, data in chain(
             (
-                ("format", b"librarian analysis 10"),
+                ("format", b"librarian analysis 11"),
                 (
                     "parser",
                     environment.parser.encode() if environment.parser else None,
@@ -542,9 +543,8 @@ class PythonPatch:
             *basis.outputs[1:],
         )
         updated = FrozenOrderedDict.of_pairs(
-            (name, amend(prior, to(PythonIndexInput, bindings=None)))
-            for name in self.plan.python_files
-            if (prior := basis.python.get(name)) is not None
+            (name, python_input(name, source=source, doc=None))
+            for name, source in _sources(self.plan.python_files, taken=taken)
         )
         return IndexChange(
             files=FrozenList.of(map(ScipPath, self.plan.python_files)),
@@ -743,6 +743,18 @@ class _Previous:
             return FrozenOrderedDict()
         return found.documents
 
+    def python(self) -> FrozenOrderedDict[str, Document] | None:
+        output, *_ = self.outputs
+        found = _parts(output)
+        if found is None:
+            return None
+        documents = FrozenOrderedDict.of_pairs(
+            (path, parsed.value.document)
+            for path, item in found.documents.items()
+            if isinstance(parsed := decoded_document(item.payload), Ok)
+        )
+        return documents if len(documents) == len(found.documents) else None
+
     def refresh(
         self,
         plan: IndexPlan,
@@ -859,11 +871,16 @@ def _python_change(
                 previous.basis, to(IndexRevision, python=known_python | inputs)
             ),
         )
-    if any(
-        (prior := known_python.get(name)) is None
-        or prior.interface != current.interface
+    edits = FrozenOrderedDict.of_pairs(
+        (name, Edit(before=prior.definitions, after=current.definitions))
         for name, current in inputs.items()
-    ):
+        if (prior := known_python.get(name)) is not None
+    )
+    stored = previous.python()
+    if len(edits) != len(inputs) or stored is None:
+        return language
+    reached = affected(edits, documents=stored, sources=taken.sources)
+    if reached is None:
         return language
     return PythonPatch(
         plan=amend(
@@ -871,7 +888,9 @@ def _python_change(
             to(
                 IndexPlan,
                 commands=plan.commands[:1],
-                python_files=FrozenList.of(changed),
+                python_files=FrozenList.of(
+                    path for path in plan.python_files if path in reached
+                ),
                 tsconfig=None,
             ),
         ),
@@ -948,6 +967,19 @@ def _validated(
     return None
 
 
+def _same(
+    recorded: EncodedDocument | None,
+    *,
+    update: EncodedDocument,
+) -> bool:
+    return recorded == update or (
+        recorded is not None
+        and isinstance(before := decoded_document(recorded.payload), Ok)
+        and isinstance(after := decoded_document(update.payload), Ok)
+        and before.value.document == after.value.document
+    )
+
+
 @record
 class PatchedIndex:
     data: bytes
@@ -970,7 +1002,8 @@ def refreshed_index(
         case _:
             return None
     if any(path not in original.documents for path in changed) or any(
-        path not in changed and original.documents.get(path) != item
+        path not in changed
+        and not _same(original.documents.get(path), update=item)
         for path, item in update.documents.items()
     ):
         return None

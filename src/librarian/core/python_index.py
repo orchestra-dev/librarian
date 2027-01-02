@@ -14,8 +14,9 @@ from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 lazy from tree_sitter import Node
 
-from librarian.core.digests import chunks_digest, content_digest, source_chunks
+from librarian.core.digests import chunks_digest, source_chunks
 from librarian.core.languages import PYTHON, parse, preorder, text
+from librarian.core.python_definitions import definition_digests
 from librarian.core.scip import DEFINITION, LOCAL, PythonIndexInput
 from librarian.core.symbols import end_of, lazy_import, start_of
 lazy from librarian.core.digests import Digest
@@ -36,19 +37,6 @@ LOCAL_EXPRESSIONS: Final = FrozenOrderedSet[str](
     "true",
     "false",
     "none",
-)
-ARGUMENT_EXPRESSIONS: Final = LOCAL_EXPRESSIONS | FrozenOrderedSet[str](
-    "argument_list",
-    "call",
-    "generator_expression",
-    "for_in_clause",
-    "if_clause",
-    "string",
-    "string_start",
-    "string_content",
-    "string_end",
-    "escape_sequence",
-    "interpolation",
 )
 
 
@@ -99,64 +87,6 @@ def _assignment_targets(
         case _:
             pass
     return FrozenList()
-
-
-def _bindings(body: Node, *, function: Node) -> Iterator[Node]:
-    statements = FrozenList.of(
-        _assignment_targets(statement, allowed=LOCAL_EXPRESSIONS)
-        for statement in body.named_children[:-1]
-    )
-    if not statements or not all(statements):
-        return
-    targets = FrozenList.of(chain.from_iterable(statements))
-    names = FrozenOrderedSet.of(target.text for target in targets)
-    if len(names) == len(targets) and not any(
-        part.text in names
-        for child in function.named_children
-        if child.type in {"parameters", "type_parameter"}
-        for part in preorder(child)
-        if part.type == "identifier"
-    ):
-        yield from targets
-
-
-def _local_edits(node: Node) -> Iterator[Node]:
-    body = node.child_by_field_name(PYTHON.body_field)
-    if (
-        body is None
-        or not (last := next(reversed(body.named_children), None))
-        or last.type != "return_statement"
-        or last.start_point.row != last.end_point.row
-    ):
-        return
-    if _local_expression(last, allowed=LOCAL_EXPRESSIONS):
-        yield from _bindings(body, function=node)
-        yield last
-        return
-    match last.named_children:
-        case [call] if (
-            call.type == "call"
-            and (arguments := call.child_by_field_name("arguments"))
-            and _local_expression(arguments, allowed=ARGUMENT_EXPRESSIONS)
-        ):
-            yield arguments
-        case _:
-            pass
-
-
-def _surface(source: bytes, *, root: Node) -> bytes:
-    bodies = (
-        (body.start_byte, body.end_byte)
-        for node in root.named_children
-        if _ordinary_function(node)
-        for body in _local_edits(node)
-    )
-    boundaries = chain(((0, 0),), bodies, ((len(source), len(source)),))
-    return b"".join(
-        chunk
-        for (_, left), (right, _) in pairwise(boundaries)
-        for chunk in source_chunks("", data=source[left:right])
-    )
 
 
 EXPRESSIONS: Final = LOCAL_EXPRESSIONS | FrozenOrderedSet[str](
@@ -359,12 +289,11 @@ def python_input(
     source: bytes,
     doc: Document | None,
 ) -> PythonIndexInput:
-    if not name.endswith(".py"):
-        return PythonIndexInput(interface=content_digest(source), bindings=None)
     root = parse(PYTHON, source=source).root_node
+    digests = definition_digests(source, root=root)
     return PythonIndexInput(
-        interface=content_digest(_surface(source, root=root)),
+        definitions=FrozenOrderedDict.of_pairs(digests),
         bindings=_projected(source, root=root, doc=doc)
-        if doc is not None
+        if doc is not None and name.endswith(".py")
         else None,
     )

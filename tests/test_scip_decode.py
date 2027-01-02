@@ -2,7 +2,7 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 from std.result import Err
 
-from librarian.core.incremental import refreshed_index
+from librarian.core.incremental import PatchedIndex, refreshed_index
 from librarian.core.indexers import BuildSources, PythonSourcePath
 from librarian.core.scip import (
     Document,
@@ -17,10 +17,12 @@ from librarian.core.scip import (
 from librarian.core.symbols import Position
 from librarian.shell.infrastructure.index.store import unwrapped
 from tests.scip_fixtures import (
+    Range,
     doc,
     field_bytes,
     field_int,
     index,
+    occ,
     varint,
 )
 
@@ -355,6 +357,33 @@ def test_a_patch_decodes_only_the_changed_documents() -> None:
     assert patch.data == prefix + untouched + after + suffix
     [changed] = patch.decoded
     assert changed.document.relative_path == "changed.py"
+
+
+def _patched(extra: bytes) -> PatchedIndex | None:
+    other = field_bytes(1, b"other.py")
+    changed = doc("changed.py")
+    stored = field_bytes(2, other)
+    moved = field_bytes(2, other + extra)
+    before = index(stored, changed)
+    after = index(moved, changed)
+    return refreshed_index(
+        before,
+        output=after,
+        files=FrozenList(PythonSourcePath("changed.py")),
+        taken=BuildSources(
+            commit=None,
+            sources=FrozenOrderedDict(("changed.py", b"x = 1")),
+        ),
+    )
+
+
+def test_a_patch_is_refused_when_another_file_resolves_differently() -> None:
+    moved = occ("local 0", Range(line=0, start=0, end=1))
+    assert _patched(field_bytes(2, moved)) is None
+
+
+def test_a_patch_ignores_hover_text_that_moved_to_another_file() -> None:
+    assert _patched(field_bytes(15, b"hover text")) is not None
 
 
 def test_a_patch_requires_source_bytes_for_every_requested_file() -> None:
