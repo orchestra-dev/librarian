@@ -68,7 +68,6 @@ def directory_names(path: Path) -> FrozenList[str]:
             return FrozenList()
 
 
-@final
 @stateful
 class OpenDirectory:
     path: Path
@@ -143,7 +142,6 @@ def _parents(names: OrderedSequence[str]) -> OrderedSet[str]:
     )
 
 
-@final
 @stateful
 class _Listing[T]:
     versions: FrozenList[str]

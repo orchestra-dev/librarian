@@ -1,5 +1,5 @@
 from enum import StrEnum, auto
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Iterable
 
 from std.collections import (
@@ -22,7 +22,6 @@ class InventoryStatus(StrEnum):
     COMPLETE = auto()
 
 
-@final
 @record
 class PytestInvocation:
     directory: str
@@ -31,7 +30,6 @@ class PytestInvocation:
     version: str
 
 
-@final
 @record
 class CollectedCase:
     node: str
@@ -43,7 +41,6 @@ class CollectionResult(StrEnum):
     PARTIAL = auto()
 
 
-@final
 @record
 class RunnerInventory:
     snapshot: Digest
@@ -52,7 +49,6 @@ class RunnerInventory:
     cases: FrozenList[CollectedCase]
 
 
-@final
 @record
 class InventoryReport:
     status: InventoryStatus
@@ -62,7 +58,6 @@ class InventoryReport:
     unmapped_count: int = 0
 
 
-@final
 @record
 class TestInventory:
     report: InventoryReport

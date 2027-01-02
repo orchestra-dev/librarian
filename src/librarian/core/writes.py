@@ -1,7 +1,7 @@
 from enum import Enum
 from functools import reduce
 from pathlib import PurePath
-from typing import Final, NewType, final, override
+from typing import Final, NewType, override
 lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedSet
@@ -20,13 +20,11 @@ HookPath = NewType("HookPath", str)
 SubagentId = NewType("SubagentId", str)
 
 
-@final
 @record
 class ReplaceFirst:
     pass
 
 
-@final
 @record
 class ReplaceAll:
     pass
@@ -38,7 +36,6 @@ REPLACE_FIRST: Final = ReplaceFirst()
 REPLACE_ALL: Final = ReplaceAll()
 
 
-@final
 @record
 class EditInput:
     old_string: str | None = None
@@ -46,7 +43,6 @@ class EditInput:
     replacement: Replacement = REPLACE_FIRST
 
 
-@final
 @record
 class ToolInput:
     old_string: str | None = None
@@ -57,7 +53,6 @@ class ToolInput:
     edits: FrozenList[EditInput] | None = None
 
 
-@final
 @record
 class ToolCall:
     tool_name: str | None = None
@@ -76,7 +71,6 @@ LIBRARIAN_TOOLS: Final = "mcp__librarian__"
 BASH: Final = "Bash"
 
 
-@final
 @record
 class WriteRequest:
     tool: str
@@ -85,7 +79,6 @@ class WriteRequest:
     tool_input: ToolInput
 
 
-@final
 @record
 class Caller:
     tool_use: ToolUseId
@@ -93,7 +86,6 @@ class Caller:
     agent: Identity
 
 
-@final
 @record
 class Unnamed:
     @override

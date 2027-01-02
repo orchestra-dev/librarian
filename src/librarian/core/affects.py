@@ -1,5 +1,4 @@
 from itertools import accumulate, repeat
-from typing import final
 lazy from collections.abc import Callable, Iterable
 
 from std.collections import (
@@ -25,7 +24,6 @@ lazy from librarian.core.tree import RepoPath
 type Callers = Callable[[OrderedSequence[SymbolId]], Iterable[SymbolId]]
 
 
-@final
 @record
 class RecordedTest:
     test: RepoPath

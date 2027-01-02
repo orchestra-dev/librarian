@@ -56,7 +56,6 @@ def _settings(session: Attachment) -> Iterator[tuple[str, str]]:
     yield from ((key, v) for key, v in pairs if v is not None)
 
 
-@final
 @stateful
 class _Connection:
     channel: socket

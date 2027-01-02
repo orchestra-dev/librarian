@@ -130,7 +130,6 @@ def by_path(closures: Closures) -> OrderedMapping[RepoPath, int]:
 type Neighbors[K] = Callable[[K], FrozenOrderedSet[K]]
 
 
-@final
 @record
 class _Layer[K]:
     seen: FrozenOrderedSet[K]

@@ -2,7 +2,7 @@ import re
 from enum import Enum, auto
 from itertools import chain
 from pathlib import PurePosixPath
-from typing import Final, NewType, TypeIs, final
+from typing import Final, NewType, TypeIs
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -53,7 +53,6 @@ class PluginRole(Enum):
     ORDINARY = auto()
 
 
-@final
 @record
 class NoTopLevel:
     pass
@@ -62,7 +61,6 @@ class NoTopLevel:
 NO_TOP_LEVEL: Final = NoTopLevel()
 
 
-@final
 @record
 class Distribution:
     name: str
@@ -71,7 +69,6 @@ class Distribution:
     plugin: PluginRole = PluginRole.ORDINARY
 
 
-@final
 @record
 class Environment:
     listing: FrozenList[str]
@@ -88,7 +85,6 @@ NO_KEYS: Final = FrozenOrderedSet[LockedKey]()
 NO_PATHS: Final = FrozenOrderedSet[KeyPath]()
 
 
-@final
 @record
 class FileLocks:
     module: FrozenOrderedSet[LockedKey]
@@ -106,7 +102,6 @@ class FileLocks:
 NO_LOCKS: Final = FileLocks(module=NO_KEYS, used=FrozenOrderedDict())
 
 
-@final
 @record
 class Configs:
     settings: FrozenOrderedDict[RepoPath, SettingDigests]
@@ -265,7 +260,6 @@ def _locked_under(
             )
 
 
-@final
 @record
 class _Lock:
     path: RepoPath

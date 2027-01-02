@@ -303,16 +303,15 @@ def test_pruning_refuses_missing_branches_and_nonpositive_windows(
     assert (
         main(
             (
-                "--repo",
-                clones.ours.workdir,
-                "notes",
-                "prune-runs",
+                "notes-prune-runs",
                 "--keep-days",
                 "0",
+                "--repo",
+                clones.ours.workdir,
             ),
             environment=LOCAL_ENVIRONMENT,
         )
-        == REFUSED
+        == 2
     )
     assert note_repositories.tip(clones.ours) == tip
     assert note_repositories.tip(clones.remote) is None
@@ -378,7 +377,7 @@ def test_the_notes_sync_command_shares_the_recordings(clones: Clones) -> None:
     RecordingNotes(repository=clones.ours).put(FrozenList(NOTED_RECORDING))
     assert (
         main(
-            ("--repo", clones.ours.workdir, "notes", "sync"),
+            ("notes-sync", "--repo", clones.ours.workdir),
             environment=LOCAL_ENVIRONMENT,
             open_application=FakeOpener(application=None),
         )
@@ -389,7 +388,7 @@ def test_the_notes_sync_command_shares_the_recordings(clones: Clones) -> None:
     )
     assert (
         main(
-            ("--repo", clones.ours.workdir, "notes", "sync", "nowhere"),
+            ("notes-sync", "nowhere", "--repo", clones.ours.workdir),
             environment=LOCAL_ENVIRONMENT,
             open_application=FakeOpener(application=None),
         )

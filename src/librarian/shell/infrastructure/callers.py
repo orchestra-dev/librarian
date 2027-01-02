@@ -1,6 +1,6 @@
 from pathlib import Path
 from time import time
-from typing import Final, assert_never, final
+from typing import Final, assert_never
 lazy from collections.abc import Callable, Iterator
 
 from std.collections import FrozenList
@@ -38,7 +38,6 @@ def callers_path(environment: EnvironmentVariables) -> Path:
     return root / CALLERS_DATABASE
 
 
-@final
 @record
 class Columns:
     session: str | None
@@ -57,7 +56,6 @@ def _columns(agent: Identity) -> Columns:
             assert_never(agent)
 
 
-@final
 @record
 class CallerRow:
     tool_use_id: ToolUseId
@@ -82,7 +80,6 @@ class CallerRow:
 type CallerRows = FrozenList[CallerRow]
 
 
-@final
 @stateful
 class CallerStore:
     path: Path

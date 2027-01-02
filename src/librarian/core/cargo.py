@@ -1,4 +1,4 @@
-from typing import NewType, final
+from typing import NewType
 
 from std.record import record
 lazy from std.collections import FrozenOrderedDict, FrozenOrderedSet
@@ -12,7 +12,6 @@ CargoPackageId = NewType("CargoPackageId", str)
 TargetTriple = NewType("TargetTriple", str)
 
 
-@final
 @record
 class CargoCrate:
     id: CargoPackageId
@@ -24,7 +23,6 @@ class CargoCrate:
     target_kind: str
 
 
-@final
 @record
 class CargoTools:
     cargo: str
@@ -32,14 +30,12 @@ class CargoTools:
     analyzer: str
 
 
-@final
 @record
 class CargoPackage:
     features: FrozenOrderedSet[str]
     dependencies: FrozenOrderedSet[CargoPackageId]
 
 
-@final
 @record
 class CargoBuild:
     crate: CargoCrate

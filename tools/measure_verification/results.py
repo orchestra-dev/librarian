@@ -1,5 +1,4 @@
 from enum import StrEnum, auto
-from typing import final
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
@@ -19,13 +18,11 @@ class Decision(StrEnum):
     INVENTORY_CHANGED = auto()
 
 
-@final
 @record
 class Unkeyable:
     reason: str
 
 
-@final
 @record
 class KeyedUnit:
     node: str

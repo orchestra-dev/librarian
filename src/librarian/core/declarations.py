@@ -1,5 +1,5 @@
 from enum import StrEnum, auto
-from typing import Final, NewType, final, override
+from typing import Final, NewType, override
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -16,14 +16,12 @@ type Literals = FrozenOrderedDict[SymbolId, FrozenOrderedSet[str]]
 ActionName = NewType("ActionName", str)
 
 
-@final
 @record
 class BuildAction:
     name: ActionName
     command: FrozenList[str]
 
 
-@final
 @record
 class Product:
     producer: BuildAction
@@ -65,7 +63,6 @@ class Limit(StrEnum):
     RUNNER_INPUTS = auto()
 
 
-@final
 @record
 class Declarations:
     data: FrozenOrderedSet[RepoPath]
@@ -83,7 +80,6 @@ NO_DECLARATIONS: Final = Declarations(
 NO_LITERALS: Final = FrozenOrderedDict[SymbolId, FrozenOrderedSet[str]]()
 
 
-@final
 @record
 class AlwaysRuns:
     test: SymbolId | RepoPath | None = None
@@ -101,7 +97,6 @@ class AlwaysRuns:
         )
 
 
-@final
 @record
 class Misdeclared:
     entry: str

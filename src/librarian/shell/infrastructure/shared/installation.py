@@ -8,7 +8,7 @@ from shutil import copytree
 from stat import S_ISDIR, S_ISLNK, S_ISREG
 from subprocess import SubprocessError
 from sys import implementation
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Generator, Iterable, Iterator
 lazy from os import DirEntry, stat_result
 
@@ -170,7 +170,6 @@ async def _paths(sources: OrderedSequence[Path]) -> Ok[FrozenList[str]]:
     )
 
 
-@final
 @record
 class _Bytecode:
     directory: Path
@@ -222,7 +221,6 @@ class _Bytecode:
             raised(renamed(target, to=self.directory) > run)
 
 
-@final
 @record
 class Installation:
     folder: Path

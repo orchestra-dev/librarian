@@ -3,7 +3,7 @@ from hashlib import sha256
 from itertools import product
 from pathlib import PurePosixPath
 from shlex import split
-from typing import Final, NewType, final
+from typing import Final, NewType
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -18,19 +18,16 @@ lazy from librarian.core.lockfiles import DistributionFile
 lazy from librarian.core.scip import IndexInfo, IndexMeta
 
 
-@final
 @record
 class Detect:
     pass
 
 
-@final
 @record
 class Disabled:
     pass
 
 
-@final
 @record
 class Commands:
     steps: FrozenList[str]
@@ -151,7 +148,6 @@ class IndexerRuntime(Enum):
     SYSTEM = auto()
 
 
-@final
 @record
 class Indexer:
     language: str
@@ -180,13 +176,11 @@ class Indexer:
         return any(path.match(setting) for setting in self.resolution)
 
 
-@final
 @record
 class InferredTsconfig:
     allow_js: JavaScript
 
 
-@final
 @record
 class IndexPlan:
     project: str
@@ -198,21 +192,18 @@ class IndexPlan:
     python_roots: FrozenList[RepoPath] = FrozenList()
 
 
-@final
 @record
 class CompilerOptions:
     allow_js: JavaScript
     type_roots: FrozenList[str]
 
 
-@final
 @record
 class TypescriptConfig:
     compiler_options: CompilerOptions
     include: FrozenList[str]
 
 
-@final
 @record
 class PyrightConfig:
     python_version: str
@@ -521,7 +512,6 @@ def compatible_index(built: IndexInfo) -> bool:
     return built.indexers == indexer_pins(built.commands)
 
 
-@final
 @record
 class BuildSources:
     commit: str | None
@@ -531,7 +521,6 @@ class BuildSources:
     tracked: FrozenOrderedSet[str] = FrozenOrderedSet[str]()
 
 
-@final
 @record
 class FailedBuild:
     commit: str | None
@@ -541,7 +530,6 @@ class FailedBuild:
 type Build = IndexInfo | FailedBuild
 
 
-@final
 @record
 class IndexSource:
     commands: FrozenList[str]
@@ -571,7 +559,6 @@ def stale(built: Build | None, *, source: IndexSource) -> bool:
             )
 
 
-@final
 @record
 class Package:
     name: str
@@ -579,7 +566,6 @@ class Package:
     files: FrozenList[DistributionFile]
 
 
-@final
 @record
 class PythonEnvironment:
     paths: FrozenList[PythonSearchPath]

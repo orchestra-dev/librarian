@@ -1,6 +1,6 @@
 from os import environ, utime
 from shutil import copytree, rmtree
-from typing import Final, assert_never, final
+from typing import Final, assert_never
 lazy from collections.abc import Iterable, Iterator
 lazy from pathlib import Path
 
@@ -60,6 +60,8 @@ from librarian.shell.infrastructure.trees import TrackedTree
 from librarian.shell.interfaces.library import Keys, MapRun, verification_map
 from librarian.shell.outcome_plan import (
     OutcomePlan,
+    Revision,
+    UnitAddress,
     attest_plan,
     plan_json,
 )
@@ -151,7 +153,6 @@ PYTEST: Final = _check("pytest", Recorded())
 MUTMUT: Final = _check("mutmut", Composed(by=PYTEST))
 
 
-@final
 @record
 class Checkouts:
     origin: Path
@@ -314,7 +315,6 @@ def _matching_functions(keys: Keys) -> OrderedSet[str]:
     )
 
 
-@final
 @record
 class _AuditShops:
     baseline: Path
@@ -352,9 +352,9 @@ def _share_checks(
     static: OrderedMapping[Unit, UnitKey],
 ) -> None:
     plan = OutcomePlan(
-        commit=str(shops.revision),
+        commit=Revision(shops.revision),
         keys=FrozenList.of(
-            key for key in static.values() if isinstance(key, str)
+            UnitAddress(key) for key in static.values() if isinstance(key, str)
         ),
     )
     attest_plan(Repository(shops.baseline), plan)
@@ -703,6 +703,28 @@ def shared():
     assert not _matching_functions(keys)
 
 
+def test_a_read_while_a_module_loads_rejects_only_tests_using_the_module(
+    tmp_path: Path,
+) -> None:
+    shops = _audit_shops(tmp_path)
+    root = shops.baseline
+    _ = (root / "pyproject.toml").write_text(shops.declared)
+    _ = (root / "notes.txt").write_text("read on import")
+    module = root / "tests/test_other.py"
+    _ = module.write_text(
+        f'{module.read_text()}\n\nNOTES = open("notes.txt").read()\n'
+    )
+    _committed(Repository(root), "Read notes while a test module loads")
+    keys = _keys(root, shops.environment)
+    execution = _audit_shop(
+        keys, root, directory=tmp_path, environment=shops.environment
+    )
+    _ = keys.pytest.audit(execution, commit=shops.revision, enforced=ENFORCED)
+    assert _matching_functions(keys) == (
+        REACHING_RATES | REACHING_SCALE
+    ) - FrozenOrderedSet("pytest:tests/test_other.py::test_lazy_second")
+
+
 def test_an_unavailable_pytest_trail_publishes_no_outcome(
     tmp_path: Path,
 ) -> None:
@@ -979,7 +1001,7 @@ def test_installed_library_reads_block_reuse_without_a_lock_file_in_the_key(
     assert not _matching_functions(keys)
 
 
-def test_a_file_outside_the_repository_that_the_run_did_not_create_blocks_reuse(
+def test_a_file_from_outside_the_repository_rejects_only_tests_reading_it(
     tmp_path: Path,
     tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
@@ -993,8 +1015,9 @@ def test_a_file_outside_the_repository_that_the_run_did_not_create_blocks_reuse(
 import pytest
 
 @pytest.fixture(autouse=True)
-def reaching():
-    assert Path({str(foreign)!r}).read_text()
+def reaching(request):
+    if request.node.originalname == "test_quote":
+        assert Path({str(foreign)!r}).read_text()
 """
     )
     _committed(Repository(root), "Track the pytest configuration")
@@ -1002,11 +1025,10 @@ def reaching():
     execution = _audit_shop(
         keys, root, directory=tmp_path, environment=shops.environment
     )
-    result = keys.pytest.audit(
-        execution, commit=shops.revision, enforced=ENFORCED
-    )
-    assert result.gaps == (AuditGap.UNRESOLVED_PATH,)
-    assert not _matching_functions(keys)
+    _ = keys.pytest.audit(execution, commit=shops.revision, enforced=ENFORCED)
+    assert _matching_functions(keys) == (
+        REACHING_RATES | REACHING_SCALE
+    ) - FrozenOrderedSet("pytest:tests/test_billing.py::test_quote")
 
 
 def test_a_nested_project_records_tests_and_reads_from_the_repository_root(
@@ -1414,7 +1436,6 @@ def _outcomes(clone: Path, environment: OrderedMapping[str, str]) -> Outcomes:
     )
 
 
-@final
 @record
 class Rerun:
     keyed: Keyed

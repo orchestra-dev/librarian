@@ -9,7 +9,7 @@ description: The standards' rules for the repository's files. Use whenever you w
 
 ## Verification
 
-- Test changed behavior and affected callers locally. If the merge group runs `checks verify --reuse-proof`, leave the full run to the merge queue. Librarian decides which results still apply.
+- Test changed behavior and affected callers locally. If the merge group runs `checks verify --proof reuse`, leave the full run to the merge queue. Librarian decides which results still apply.
 - If the project requires local proof, use `checks verify` first when evidence may exist. Run `checks run` once for missing evidence, then confirm with `checks verify` in the same checkout.
 - Join an existing run for the same inputs. After submission, start independent work in the same turn. Keep the queued revision unchanged. Defer any watch that ends the turn until all remaining work depends on the result. Never poll. Reproduce failures with focused tests before resubmitting.
 

@@ -1,4 +1,4 @@
-from typing import Final, assert_never, final, override
+from typing import Final, assert_never, override
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import (
@@ -85,7 +85,6 @@ DEFAULT_TTL: Final = 15 * 60
 DEFAULT_MAX_PER_AGENT: Final = 200
 
 
-@final
 @record
 class Module:
     path: RepoPath
@@ -94,7 +93,6 @@ class Module:
 type Target = Symbol | Module | Setting
 
 
-@final
 @record
 class Edit:
     target: Target
@@ -115,14 +113,12 @@ def _scopes(edits: Iterable[Edit]) -> Iterator[SymbolId]:
     )
 
 
-@final
 @record
 class Reading:
     target: Target
     aspect: Aspect
 
 
-@final
 @record
 class Terms:
     edits: FrozenOrderedSet[Edit]
@@ -134,7 +130,6 @@ class Terms:
         return len(self.edits) + len(self.reads)
 
 
-@final
 @record
 class Held:
     id: HoldId
@@ -151,7 +146,6 @@ class Held:
         return name_of(self.holder)
 
 
-@final
 @record
 class EditSources:
     symbols: FrozenOrderedSet[SymbolId]
@@ -177,13 +171,11 @@ def edit_sources(terms: Terms, *, live: Iterable[Held]) -> EditSources:
     )
 
 
-@final
 @record
 class ByName:
     agent: AgentName
 
 
-@final
 @record
 class InSession:
     session: SessionId
@@ -215,7 +207,6 @@ def owns(owner: Owner, *, held: Held) -> bool:
             assert_never(owner)
 
 
-@final
 @record
 class UnknownSymbol:
     symbol: SymbolId
@@ -225,7 +216,6 @@ class UnknownSymbol:
         return f"{self.symbol} is not a symbol; to add it, claim the members of its scope"
 
 
-@final
 @record
 class MissingAspect:
     symbol: Symbol
@@ -236,7 +226,6 @@ class MissingAspect:
         return f"{self.symbol.id} is a {kind_of(self.symbol)} and has no {self.aspect} to write"
 
 
-@final
 @record
 class ReadOnly:
     path: RepoPath
@@ -246,14 +235,12 @@ class ReadOnly:
         return f"{self.path} is installed dependency code and is read-only; change it in its own repository"
 
 
-@final
 @record
 class Grant:
     terms: Terms
     fingerprint: Key
 
 
-@final
 @record
 class ClaimPlan:
     grant: Grant | None
@@ -262,7 +249,6 @@ class ClaimPlan:
     warning: str | None = None
 
 
-@final
 @record
 class ClaimResult:
     granted: FrozenList[Held]
@@ -312,7 +298,6 @@ def resolve(symbol: SymbolId, *, graph: Graph) -> Result[Target, UnknownSymbol]:
                     return Ok(target)
 
 
-@final
 @record
 class SymbolAspect:
     symbol: SymbolId
@@ -329,7 +314,6 @@ class SymbolAspect:
         return Reading(target=target, aspect=self.aspect)
 
 
-@final
 @record
 class ClaimRequest:
     writes: FrozenList[SymbolAspect]

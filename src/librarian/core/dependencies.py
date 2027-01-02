@@ -1,7 +1,7 @@
 from hashlib import sha256
 from json import dumps
 from pathlib import PurePosixPath
-from typing import Final, final, override
+from typing import Final, override
 lazy from collections.abc import Iterator
 
 from std.collections import (
@@ -29,19 +29,16 @@ lazy from librarian.core.scip import IndexManifest
 INSTALLER_WRITTEN: Final = FrozenOrderedSet(".dist-info", "__pycache__", ".pth")
 
 
-@final
 @record
 class Registry:
     pass
 
 
-@final
 @record
 class Git:
     commit: str
 
 
-@final
 @record
 class Local:
     pass
@@ -50,7 +47,6 @@ class Local:
 type Source = Registry | Git | Local
 
 
-@final
 @record
 class Locked:
     name: PackageName
@@ -58,7 +54,6 @@ class Locked:
     source: Source
 
 
-@final
 @record
 class Requires:
     package: PackageName
@@ -68,14 +63,12 @@ class Requires:
     marker: str | None
 
 
-@final
 @record
 class LockGraph:
     roots: FrozenOrderedSet[PackageName]
     requires: FrozenList[Requires]
 
 
-@final
 @record
 class Installed:
     name: PackageName
@@ -85,7 +78,6 @@ class Installed:
     source: Source
 
 
-@final
 @record
 class Dependency:
     name: PackageName
@@ -197,7 +189,6 @@ def _from(source: Source) -> str:
             return "a package index"
 
 
-@final
 @record
 class Reinstalled:
     package: PackageName
@@ -239,7 +230,6 @@ def reinstalled(
     return next(found, None)
 
 
-@final
 @record
 class DependencyUnindexed:
     package: PackageName
@@ -250,7 +240,6 @@ class DependencyUnindexed:
         return f"the index of {self.package} at {self.pin} is missing"
 
 
-@final
 @record
 class DependencyBehind:
     package: Segment

@@ -1,4 +1,4 @@
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Callable
 
 from std.collections import FrozenList, FrozenOrderedDict
@@ -20,7 +20,6 @@ lazy from librarian.core.sync import ParsedFiles
 lazy from librarian.shell.index_wire import WireSnapshot
 
 
-@final
 @record
 class DocumentBlob:
     node: Object
@@ -50,7 +49,6 @@ NO_DOCUMENTS: Final = FrozenOrderedDict[Digest, Document]()
 type ReadDocuments = Callable[[OrderedSequence[Object]], Documents]
 
 
-@final
 @record
 class ParsedInputs:
     documents: Documents = NO_DOCUMENTS
@@ -61,7 +59,6 @@ class ParsedInputs:
 NO_INPUTS: Final = ParsedInputs()
 
 
-@final
 @stateful
 class IndexDocuments:
     versions: FrozenList[DocumentBlob]

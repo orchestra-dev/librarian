@@ -1,4 +1,4 @@
-from typing import Final, final
+from typing import Final
 lazy from pathlib import Path
 
 from std.codec import Json, decode, encode
@@ -25,7 +25,6 @@ lazy from librarian.core.process_inputs import (
 lazy from librarian.core.verification import LocalCheck
 
 
-@final
 @record
 class _Group:
     identity: str
@@ -66,7 +65,6 @@ class _Group:
         )
 
 
-@final
 @record
 class _Stored:
     group: _Group
@@ -76,7 +74,6 @@ class _Stored:
 _STORED: Final = Json(_Stored)
 
 
-@final
 @record
 class ProcessStore:
     location: CheckoutProof

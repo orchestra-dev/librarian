@@ -1,5 +1,5 @@
 from itertools import accumulate, chain, pairwise
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Callable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -36,7 +36,6 @@ def supports_documents(plan: IndexPlan) -> bool:
     return len(pins) == len(plan.commands) and RUST_ANALYZER in pins
 
 
-@final
 @record
 class CheckedProducts:
     products: IndexProducts
@@ -127,7 +126,6 @@ def _complete(data: bytes, *, expected: OrderedSet[str]) -> bool:
             return False
 
 
-@final
 @record
 class _Region:
     command: str
@@ -142,7 +140,6 @@ class _Region:
         return data if content_digest(data) == self.digest else None
 
 
-@final
 @record
 class CommandProofs:
     generation: Digest

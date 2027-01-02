@@ -1,7 +1,7 @@
 from os import utime
 from pathlib import Path
 from shutil import copytree, rmtree
-from typing import Final, final
+from typing import Final
 
 import pytest
 from pygit2 import Repository
@@ -235,7 +235,6 @@ MOUNTED_BASE: Final = symbol("@deps/std/std/base.py::Base")
 MOUNTED_SIZE: Final = symbol("@deps/std/std/collections.py::size")
 
 
-@final
 @stateful
 class DependencyIndexer:
     environment: PythonEnvironment = NO_ENVIRONMENT

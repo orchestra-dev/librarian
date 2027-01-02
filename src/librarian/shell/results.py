@@ -1,4 +1,4 @@
-from typing import Protocol, final
+from typing import Protocol
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenOrderedDict, FrozenOrderedSet
@@ -75,13 +75,11 @@ def has_staged_outcomes(
     )
 
 
-@final
 @record
 class PublicationState:
     main: str | None
 
 
-@final
 @stateful
 class _Verification:
     snapshot: proofs.Snapshot

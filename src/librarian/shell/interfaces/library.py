@@ -176,7 +176,6 @@ class Opener(Protocol):
     ) -> Application | None: ...
 
 
-@final
 @record
 class UnitComparison:
     before: CheckExplanation | None
@@ -185,7 +184,6 @@ class UnitComparison:
     changes: SupportChanges | None
 
 
-@final
 @record
 class _Comparison:
     before: Explaining
@@ -224,7 +222,6 @@ class _Keying:
         return found
 
 
-@final
 @stateful
 class _Checkpoint:
     root: Path
@@ -439,7 +436,6 @@ class VerificationPlans(ABC):
     def analysis(self) -> CheckAnalysis: ...
 
 
-@final
 @stateful
 class Keys(VerificationPlans):
     session: Snapshot
@@ -682,7 +678,6 @@ class Keys(VerificationPlans):
         return PytestRunner(keys=self)
 
 
-@final
 @stateful
 class CheckAnalysis:
     keys: Keys
@@ -851,7 +846,6 @@ def _comparison(
     return _Comparison(before=left, after=right, units=comparisons)
 
 
-@final
 @stateful
 class PytestRunner:
     keys: Keys
@@ -921,7 +915,6 @@ def dependencies(
     )
 
 
-@final
 @record
 class MapRun:
     base: str

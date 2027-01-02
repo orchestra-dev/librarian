@@ -42,7 +42,6 @@ class ProcessOutput(Enum):
     SILENT = auto()
 
 
-@final
 @record
 class Process:
     arguments: FrozenList[str]

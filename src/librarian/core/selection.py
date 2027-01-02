@@ -1,6 +1,6 @@
 from functools import partial
 from itertools import accumulate, chain, islice, takewhile
-from typing import Final, assert_never, final, override
+from typing import Final, assert_never, override
 lazy from collections.abc import (
     Callable,
     Iterable,
@@ -71,60 +71,51 @@ PACKAGE_INIT: Final = Segment("__init__.py")
 CONFTESTS: Final = FrozenOrderedSet(Segment("conftest.py"))
 
 
-@final
 @record
 class Under:
     directory: Directory
 
 
-@final
 @record
 class Exactly:
     file: File
 
 
-@final
 @record
 class OfLanguage:
     of: Selection
     language: Language
 
 
-@final
 @record
 class OfRole:
     of: Selection
     role: Role
 
 
-@final
 @record
 class Imports:
     of: Selection
     within: Selection
 
 
-@final
 @record
 class ImportedBy:
     of: Selection
     within: Selection
 
 
-@final
 @record
 class One:
     symbol: Symbol
 
 
-@final
 @record
 class Named:
     module: ModuleName
     qualname: QualName
 
 
-@final
 @record
 class UnknownName:
     name: Named
@@ -135,7 +126,6 @@ class UnknownName:
         return f"{name.module}:{name.qualname} names no symbol"
 
 
-@final
 @record
 class Unparsed:
     path: RepoPath
@@ -145,7 +135,6 @@ class Unparsed:
         return f"the index reports a syntax error in {self.path}"
 
 
-@final
 @record
 class Defines:
     of: Selection
@@ -155,13 +144,11 @@ def all_symbols(tree: FileTree) -> Defines:
     return Defines(of=Under(directory=tree.root))
 
 
-@final
 @record
 class DefinedIn:
     of: Selection
 
 
-@final
 @record
 class Uses:
     of: Selection
@@ -170,7 +157,6 @@ class Uses:
     sites: FrozenOrderedSet[Site] = ALL_SITES
 
 
-@final
 @record
 class UsedBy:
     of: Selection
@@ -178,13 +164,11 @@ class UsedBy:
     kinds: FrozenOrderedSet[EdgeKind]
 
 
-@final
 @record
 class Dependencies:
     of: Selection
 
 
-@final
 @record
 class Dependents:
     of: Selection
@@ -193,7 +177,6 @@ class Dependents:
 type Step = Uses | UsedBy | Imports | ImportedBy | Dependencies | Dependents
 
 
-@final
 @record
 class Closure:
     step: Step
@@ -202,27 +185,23 @@ class Closure:
 type Walk = Step | Closure
 
 
-@final
 @record
 class Reached:
     of: Selection
 
 
-@final
 @record
 class Settings:
     of: Selection
     under: KeyPath
 
 
-@final
 @record
 class ByPath:
     of: Settings
     files: Selection
 
 
-@final
 @record
 class ByField:
     of: Settings
@@ -230,19 +209,16 @@ class ByField:
     files: Selection
 
 
-@final
 @record
 class Locked:
     of: Selection
 
 
-@final
 @record
 class Union:
     parts: FrozenList[Selection]
 
 
-@final
 @record
 class Minus:
     base: Selection
@@ -277,7 +253,6 @@ type Selection = (
 type Node = File | Symbol | Setting
 
 
-@final
 @record
 class ImportRows:
     files: FrozenList[FileImport]
@@ -288,7 +263,6 @@ type OwnedImports = FrozenOrderedDict[SymbolId, FrozenOrderedSet[RepoPath]]
 NO_IMPORTS: Final = FrozenOrderedDict[SymbolId, FrozenOrderedSet[RepoPath]]()
 
 
-@final
 @record
 class _Reexports:
     bindings: FrozenOrderedSet[FileImport]
@@ -305,7 +279,6 @@ NO_REEXPORTS: Final = _Reexports(
 )
 
 
-@final
 @record
 class ImportGraph:
     imports: FrozenOrderedDict[RepoPath, OwnedImports]
@@ -396,7 +369,6 @@ NO_FILE_IMPORTS: Final = ImportGraph(
 )
 
 
-@final
 @record
 class Graph:
     files: ImportGraph
@@ -801,7 +773,6 @@ def _walk[K](
             return step
 
 
-@final
 @stateful
 class _Within[K, N]:
     allows: Callable[[K], bool]
@@ -1346,13 +1317,11 @@ def _reached_from(
     return found | locked_settings(found, tree=tree, graph=graph)
 
 
-@final
 @record
 class Followed:
     pass
 
 
-@final
 @record
 class Over:
     within: Selection
@@ -1363,7 +1332,6 @@ class Over:
 type Direction = Followed | Over
 
 
-@final
 @record
 class Rooted:
     relation: Direction

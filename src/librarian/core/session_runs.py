@@ -1,11 +1,9 @@
-from typing import final
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
 
 
-@final
 @record
 class Code:
     co_filename: str
@@ -13,7 +11,6 @@ class Code:
     co_firstlineno: int
 
 
-@final
 @record
 class CaseRun:
     path: Path
@@ -23,7 +20,6 @@ class CaseRun:
     opened: FrozenOrderedSet[Path]
 
 
-@final
 @record
 class ModuleRun:
     path: Path
@@ -31,7 +27,6 @@ class ModuleRun:
     opened: FrozenOrderedSet[Path]
 
 
-@final
 @record
 class SessionRuns:
     modules: FrozenList[ModuleRun]

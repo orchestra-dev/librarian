@@ -3,7 +3,7 @@ from enum import StrEnum, auto
 from functools import lru_cache, total_ordering
 from hashlib import sha256
 from itertools import accumulate, chain, pairwise
-from typing import Final, NewType, assert_never, final, override
+from typing import Final, NewType, assert_never, override
 lazy from collections.abc import Callable, Iterable, Iterator
 
 from std.collections import (
@@ -83,7 +83,6 @@ class IdFault(StrEnum):
     NAME = auto()
 
 
-@final
 @total_ordering
 @record
 class QualName:
@@ -116,7 +115,6 @@ TOPLEVEL: Final = QualName(parts=FrozenList(Name("<toplevel>")))
 WHOLE_FILE: Final = QualName(parts=FrozenList(Name("*")))
 
 
-@final
 @total_ordering
 @record
 class SymbolId:
@@ -157,7 +155,6 @@ class SymbolId:
         )
 
 
-@final
 @record
 class InvalidSymbolId:
     text: str
@@ -168,7 +165,6 @@ class InvalidSymbolId:
         return f"{self.text!r} is not a symbol id ({self.fault})"
 
 
-@final
 @total_ordering
 @record
 class Position:
@@ -179,14 +175,12 @@ class Position:
         return (self.line, self.column) < (other.line, other.column)
 
 
-@final
 @record
 class Span:
     start: Position
     end: Position
 
 
-@final
 @record
 class Function:
     id: SymbolId
@@ -197,7 +191,6 @@ class Function:
     body: Digest
 
 
-@final
 @record
 class Class:
     id: SymbolId
@@ -208,7 +201,6 @@ class Class:
     body: Digest
 
 
-@final
 @record
 class Contract:
     id: SymbolId
@@ -218,7 +210,6 @@ class Contract:
     signature: Digest
 
 
-@final
 @record
 class Constant:
     id: SymbolId
@@ -228,7 +219,6 @@ class Constant:
     body: Digest
 
 
-@final
 @record
 class Alias:
     id: SymbolId
@@ -237,7 +227,6 @@ class Alias:
     signature: Digest
 
 
-@final
 @record
 class TopLevel:
     path: RepoPath
@@ -250,7 +239,6 @@ class TopLevel:
         return SymbolId(path=self.path, qualname=TOPLEVEL)
 
 
-@final
 @record
 class File:
     path: RepoPath
@@ -265,7 +253,6 @@ type Declaration = Function | Class | Contract | Constant | Alias
 type Symbol = Declaration | TopLevel | File
 
 
-@final
 @record
 class Scope:
     path: RepoPath
@@ -279,7 +266,6 @@ class Scope:
 type Build = Callable[[Declaring], FrozenList[Symbol]]
 
 
-@final
 @stateful
 class DeclarationSyntax:
     name: Name
@@ -290,7 +276,6 @@ class DeclarationSyntax:
     name_node: Node | None
 
 
-@final
 @stateful
 class Declaring:
     scope: Scope
@@ -303,14 +288,12 @@ class Declaring:
     source: bytes
 
 
-@final
 @stateful
 class Run:
     lead: FrozenList[Node]
     node: Node
 
 
-@final
 @record
 class Found:
     symbols: FrozenList[Symbol]
@@ -564,7 +547,6 @@ def keyed(symbols: Iterable[Symbol]) -> OrderedMapping[SymbolId, Symbol]:
     )
 
 
-@final
 @record
 class _Boundary:
     at: Position
@@ -574,7 +556,6 @@ class _Boundary:
         return _Boundary(at=change.at, ranks=self.ranks ^ change.ranks)
 
 
-@final
 @record
 class _Region:
     start: Position
@@ -605,7 +586,6 @@ def _boundaries(
     )
 
 
-@final
 @record
 class DeclarationIndex:
     toplevel: SymbolId
@@ -645,7 +625,6 @@ class DeclarationIndex:
         return found.id if found is not None else self.toplevel
 
 
-@final
 @stateful
 class ParsedSource:
     path: RepoPath

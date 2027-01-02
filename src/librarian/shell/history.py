@@ -1,7 +1,7 @@
 from contextlib import contextmanager
 from itertools import chain
 from operator import attrgetter
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Generator, Iterable
 lazy from pathlib import Path
 
@@ -42,7 +42,6 @@ lazy from librarian.shell.infrastructure.history_git import GitHistory
 BLOB: Final = b"librarian/blob/1\0"
 
 
-@final
 @record
 class HistoricalView:
     id: Digest
@@ -65,7 +64,6 @@ class HistoricalView:
         return FrozenList.of(self.session.graph.users.get(name, ()))
 
 
-@final
 @record
 class Observation:
     context: str
@@ -97,14 +95,12 @@ class Observation:
         )
 
 
-@final
 @record
 class RevisionInfo:
     author: str
     message: str
 
 
-@final
 @record
 class Revision:
     source: Digest
@@ -112,7 +108,6 @@ class Revision:
     parents: FrozenList[Digest]
 
 
-@final
 @record
 class _Entry:
     path: RepoPath
@@ -120,7 +115,6 @@ class _Entry:
     blob: Digest
 
 
-@final
 @record
 class _Source:
     entries: FrozenList[_Entry]
@@ -151,7 +145,6 @@ def _manifest(
     return Object.encoded(_Source(entries=entries), codec=SOURCE)
 
 
-@final
 @record
 class Advance:
     branch: str
@@ -178,7 +171,6 @@ def _head(branch: str) -> str:
     return f"heads/{branch}"
 
 
-@final
 @stateful
 class History:
     _store: Store

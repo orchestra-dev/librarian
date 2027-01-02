@@ -65,7 +65,6 @@ def _provider_digest(distribution: Distribution) -> Digest:
     return content_digest(data.encode())
 
 
-@final
 @record
 class Providers:
     distributions: FrozenOrderedDict[str, Distribution]
@@ -121,7 +120,6 @@ def applying(graph: LockGraph) -> LockGraph:
     )
 
 
-@final
 @record
 class ProjectLock:
     versions: Lock

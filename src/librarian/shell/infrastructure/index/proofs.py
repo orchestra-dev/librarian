@@ -1,7 +1,7 @@
 from pathlib import Path
 from re import fullmatch
 from stat import S_ISREG
-from typing import Final, final
+from typing import Final
 
 from std.codec import Json, Tags, Utf8, encode
 from std.collections import FrozenList
@@ -48,7 +48,6 @@ _MODULES: Final = FrozenList[str](
 )
 
 
-@final
 @record
 class _Saved:
     location: str
@@ -77,7 +76,6 @@ def _checked(
     return saved
 
 
-@final
 @record
 class CommandStore:
     directory: Path
