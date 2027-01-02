@@ -1,6 +1,5 @@
 from asyncio import TaskGroup
 from contextvars import copy_context
-from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Final
 lazy from asyncio import Task
@@ -370,6 +369,7 @@ def test_a_failed_claim_retries_with_the_requesting_workers_inputs(
 
 @effect
 async def _hosted(server: Librarian, stages: CallLog) -> Ok[ClaimResult]:
+    @blocking.step
     def prepared(reader: PreparationReader) -> PreparedGraph:
         answer = _prepared(server.checkout.root)
         assert reader.progress is not None
@@ -381,7 +381,7 @@ async def _hosted(server: Librarian, stages: CallLog) -> Ok[ClaimResult]:
         reader: PreparationReader,
     ) -> Preparation:
         assert request.root == server.checkout.root
-        return value(await blocking.call(partial(prepared, reader)))
+        return value(await prepared(reader))
 
     def send(stage: str) -> None:
         from_thread.run_sync(stages.add, stage)
@@ -401,7 +401,8 @@ async def _hosted(server: Librarian, stages: CallLog) -> Ok[ClaimResult]:
             with observing(progress):
                 return claim(hosted, "a", Aspect.BODY, TARGET)
 
-        return Ok(value(await blocking.call(asked)))
+        answer = value(await blocking.call(asked))
+    return Ok(answer)
 
 
 def test_a_claim_waits_for_the_index_its_host_prepares(tmp_path: Path) -> None:

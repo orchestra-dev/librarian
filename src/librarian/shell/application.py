@@ -3308,9 +3308,7 @@ class _Indexes:
     @do
     def claiming(
         self,
-    ) -> Steps[
-        _PreparedIndex | EnvironmentFailed | IndexProblem, _Unbuilt
-    ]:
+    ) -> Steps[_PreparedIndex | EnvironmentFailed | IndexProblem, _Unbuilt]:
         preparing = self._prepared(
             IndexTrigger.AUTOMATIC, policy=IndexPolicy.CLAIM
         )
@@ -3382,13 +3380,13 @@ def _resolving(
 
 @do
 def _claim(
-    repo: _Repository,
+    indexes: _Indexes,
     agent: Identity,
     *,
     request: ClaimRequest,
 ) -> Steps[ClaimResult, _Unbuilt]:
     for _ in range(2):
-        match (yield from repo.indexes.claiming()):
+        match (yield from indexes.claiming()):
             case _PreparedIndex() as prepared:
                 if prepared.warning:
                     yield from reporting(prepared.warning)
@@ -3402,7 +3400,9 @@ def _claim(
         yield from reporting(
             "Resolving the claim against the current graph and holds"
         )
-        resolving = _resolving(repo, agent, request=request, prepared=prepared)
+        resolving = _resolving(
+            indexes.repo, agent, request=request, prepared=prepared
+        )
         resolved = yield from resolving.on(_SupersededClaimError) | Ok(None)
         if resolved is not None:
             return resolved
@@ -3435,17 +3435,17 @@ class _Repository(ABC):
 
     @property
     @abstractmethod
-    def indexes(self) -> _Indexes: ...
+    def _indexes(self) -> _Indexes: ...
 
     def build_index(
         self,
         *,
         policy: IndexPolicy = IndexPolicy.BUILD_IF_NEEDED,
     ) -> IndexResult:
-        return self.indexes.result(IndexTrigger.AUTOMATIC, policy=policy)
+        return self._indexes.result(IndexTrigger.AUTOMATIC, policy=policy)
 
     def retry_index(self) -> IndexResult:
-        return self.indexes.result(
+        return self._indexes.result(
             IndexTrigger.RETRY_FAILED, policy=IndexPolicy.CLAIM
         )
 
@@ -3453,7 +3453,7 @@ class _Repository(ABC):
         return _started(_refresh(self))
 
     def claim(self, agent: Identity, *, request: ClaimRequest) -> ClaimResult:
-        return _started(_claim(self, agent, request=request))
+        return _started(_claim(self._indexes, agent, request=request))
 
     def renew(self, agent: AgentName) -> int:
         return self.holds.renew(agent, renewable=renewable)
@@ -3942,7 +3942,7 @@ class Librarian(_Repository):
 
     @property
     @override
-    def indexes(self) -> _Indexes:
+    def _indexes(self) -> _Indexes:
         return _Indexes(
             repo=self, worker=self.claim_worker, claim_policy=self.claim_policy
         )
