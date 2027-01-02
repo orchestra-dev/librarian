@@ -8,7 +8,7 @@ from stat import S_ISREG
 from subprocess import CalledProcessError, SubprocessError
 from sys import executable
 from typing import Final, Protocol, assert_never, final, override
-lazy from collections.abc import Callable, Iterator
+lazy from collections.abc import Callable, Iterable, Iterator
 lazy from sqlite3 import Connection
 
 from std.codec import Json, Tags, Utf8
@@ -439,6 +439,13 @@ class Published:
     parsed: ParsedInputs = NO_INPUTS
 
 
+@final
+@record
+class Staged:
+    path: Path
+    data: bytes
+
+
 def _fresh_inputs(published: Published | None) -> Fresh | None:
     return (
         Fresh(entry=published.entry, parsed=published.parsed)
@@ -516,37 +523,47 @@ class AnalysisStore:
         )
         return value(seeing > run)
 
-    def open(
+    def first(
         self,
-        entry: Reference,
+        candidates: Callable[[Catalog], Iterable[Reference]],
         *,
         commit: str | None,
+        accept: Callable[[Analysis], bool],
     ) -> Analysis | None:
-        opening = self.analyses.open(
-            entry, commit=commit, parser=parser_digested()
+        finding = self.analyses.first(
+            candidates,
+            commit=commit,
+            parser=parser_digested(),
+            accept=accept,
         )
-        return value(opening > run)
+        return value(finding > run)
 
     def publish(
         self,
-        staging: Path,
+        staging: Path | Staged,
         *,
         identity: Digest,
         meta: IndexUpdate,
         dependencies: OrderedSequence[DependencyIndex],
         parsed: ParsedInputs = NO_INPUTS,
     ) -> Published:
+        match staging:
+            case Staged(path=path, data=data):
+                pass
+            case path:
+                data = None
         parser = (
             meta.revision.context.parser
             if meta.revision is not None
             else parser_digest()
         )
         request = Publication(
-            staging=staging,
+            staging=path,
             identity=identity,
             meta=meta,
             dependencies=FrozenList(dependencies),
             parser=parser,
+            data=data,
         )
         placed = raised(self.analyses.publish(request) > run)
         return Published(
@@ -993,25 +1010,11 @@ class _Job:
         )
 
     def retained(self, store: AnalysisStore) -> Analysis | None:
-        catalog = store.catalog()
-        entries = (
-            catalog.recent
-            if len(indexer_pins(self.plan.commands)) == len(self.plan.commands)
-            else catalog.recent[:1]
+        return store.first(
+            partial(_candidates, job=self),
+            commit=self.taken.commit,
+            accept=partial(_reusable, job=self),
         )
-        for entry in entries:
-            if entry.identity != self.identity.exact:
-                continue
-            found = store.open(entry, commit=self.taken.commit)
-            if (
-                found is not None
-                and self.compatible(found)
-                and covers_inputs(
-                    found.stored.meta, plan=self.plan, taken=self.taken
-                )
-            ):
-                return found
-        return None
 
     def analyzed(
         self,
@@ -1165,6 +1168,21 @@ class _Job:
             working=fresh.working,
         )
         return _Analyzed(publication=publication, retained=checked.retained)
+
+
+def _candidates(catalog: Catalog, *, job: _Job) -> Iterator[Reference]:
+    entries = (
+        catalog.recent
+        if len(indexer_pins(job.plan.commands)) == len(job.plan.commands)
+        else catalog.recent[:1]
+    )
+    return (entry for entry in entries if entry.identity == job.identity.exact)
+
+
+def _reusable(found: Analysis, *, job: _Job) -> bool:
+    return job.compatible(found) and covers_inputs(
+        found.stored.meta, plan=job.plan, taken=job.taken
+    )
 
 
 def _validated_inputs(
@@ -1393,14 +1411,9 @@ class _IndexBuild:
             if not job.parser_intact():
                 return IndexFailure(stage=IndexStage.PARSER)
             record_stage("Publishing the validated compiler index")
-            match product.data >> write(bytes) >> staging > run:
-                case Err():
-                    return IndexFailure(stage=IndexStage.PUBLICATION)
-                case _:
-                    pass
             publish = catching(OSError, FailureError)(self.owner.store.publish)
             match publish(
-                staging,
+                Staged(path=staging, data=product.data),
                 identity=job.identity.exact,
                 meta=product.meta,
                 dependencies=job.mounted,
