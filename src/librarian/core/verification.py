@@ -235,6 +235,15 @@ class Plan:
             if item.key is not None and isinstance(item.unit.subject, TestCase)
         )
 
+    def demoted(self, rejected: OrderedSet[Key]) -> Plan:
+        if not rejected or self.refusals:
+            return self
+        checks = FrozenOrderedDict.of_pairs(
+            (name, FrozenList.of(_demoted(item, rejected) for item in work))
+            for name, work in self.checks.items()
+        )
+        return amend(self, to(Plan, checks=checks))
+
     def expected(
         self,
         *,
@@ -269,6 +278,14 @@ class Plan:
             executions=FrozenList.of(self.expected(local=local)),
             bindings=FrozenList.of(shared),
         )
+
+
+def _demoted(item: Planned, rejected: OrderedSet[Key]) -> Planned:
+    match item.unit.subject:
+        case TestCase() if item.key in rejected:
+            return amend(item, to(Planned, required=Requirement.TEST_AUDIT))
+        case _:
+            return item
 
 
 def _binding(part: Part, *, name: str, work: OrderedSequence[Planned]) -> str:

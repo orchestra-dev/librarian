@@ -428,6 +428,25 @@ def _trail(
     return raised(READ_TRAIL.render(trail)).encode()
 
 
+def _audited(
+    keys: Keys,
+    program: execution.Program[str],
+    *,
+    requests: OrderedMapping[str, verification.Request],
+    directory: Path,
+) -> Driver[str, _Events]:
+    audit_units = execution.audit_units(entry(program.plan.checks, CHECK_NAME))
+    request = keys.pytest.prepare_audit(
+        audit_units,
+        root=directory,
+        directory=directory,
+    )
+    _ = request.trail.write_bytes(_trail(request))
+    return _driver(
+        requests=requests, audit=PytestRun(request=request, status=0)
+    )
+
+
 def test_only_a_matching_audit_can_complete_a_reusable_test(
     tmp_path: Path,
 ) -> None:
@@ -439,17 +458,8 @@ def test_only_a_matching_audit_can_complete_a_reusable_test(
         _definitions(requests), part=CHECK_PART, enforced=(profile,)
     )
     [key] = program.plan.keys()
-    audit_units = execution.audit_units(entry(program.plan.checks, CHECK_NAME))
-    request = keys.pytest.prepare_audit(
-        audit_units,
-        root=tmp_path,
-        directory=tmp_path,
-    )
     store = FakeOutcomes()
-    driver = _driver(
-        requests=requests, audit=PytestRun(request=request, status=0)
-    )
-    _ = request.trail.write_bytes(_trail(request))
+    driver = _audited(keys, program, requests=requests, directory=tmp_path)
     done = session.execute(
         program, initial=FrozenList[str](), driver=driver, store=store
     )
@@ -458,11 +468,53 @@ def test_only_a_matching_audit_can_complete_a_reusable_test(
     assert not any(keys.outcomes(done.written).values())
     item_noted = entry(store.noted(done.written), key)
     assert verification.audited(item_noted) is not None
+
+
+def test_a_rejected_audit_completes_the_run_without_a_reusable_pass(
+    tmp_path: Path,
+) -> None:
+    keys = _running()
+    profile = unit_plans.runner_profile()
+    requests = unit_plans.pytest_requests(keys, profile)
+    session = Checks(keys=keys)
+    program = session.prepare(
+        _definitions(requests), part=CHECK_PART, enforced=(profile,)
+    )
+    [key] = program.plan.keys()
+    store = FakeOutcomes()
     store.reject_reads((key,))
+    driver = _audited(keys, program, requests=requests, directory=tmp_path)
     rejected = session.execute(
         program, initial=FrozenList[str](), driver=driver, store=store
     )
-    assert rejected.coverage is None
+    settled = program.plan.demoted(FrozenOrderedSet(key))
+    assert not rejected.refusals
+    assert rejected.coverage == settled.coverage()
+    assert rejected.coverage != program.plan.coverage()
+
+
+def test_a_test_with_a_rejected_audit_is_planned_to_run_every_time() -> None:
+    keys = _running()
+    profile = unit_plans.runner_profile()
+    requests = unit_plans.pytest_requests(keys, profile)
+    session = Checks(keys=keys)
+    before = session.prepare(
+        _definitions(requests), part=CHECK_PART, enforced=(profile,)
+    )
+    [key] = before.plan.keys()
+    keys.application.outcomes.reject_reads((key,))
+    after = session.prepare(
+        _definitions(requests), part=CHECK_PART, enforced=(profile,)
+    )
+    assert not FrozenList.of(after.plan.keys())
+    assert after.plan == before.plan.demoted(FrozenOrderedSet(key))
+    [item] = entry(after.plan.checks, CHECK_NAME)
+    assert item.required is verification.Requirement.TEST_AUDIT
+    proof = verification.Verify(
+        executions=FrozenOrderedSet.of(after.plan.coverage().executions)
+    )
+    (choice, *_) = unit_plans.decisions(keys, after.plan, proof)
+    assert choice.result == Passed()
 
 
 def test_conflicting_observations_cannot_count_as_a_completed_run() -> None:

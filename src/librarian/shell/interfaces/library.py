@@ -362,7 +362,13 @@ class VerificationPlans(ABC):
                 self.analysis.restrictions(keyed, enforced=profiles)
             ),
         )
-        return resolved.plan(work, requests=requests)
+        planned = resolved.plan(work, requests=requests)
+        audited = FrozenOrderedSet.of(planned.audited_keys())
+        if not audited:
+            return planned
+        return planned.demoted(
+            self.application.outcomes.rejected_reads(audited)
+        )
 
     def decisions(
         self,
