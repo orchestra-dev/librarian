@@ -2,7 +2,7 @@ from itertools import zip_longest
 from pathlib import Path, PurePosixPath
 from typing import Final, Literal, final
 
-from std.codec import Json
+from std.codec import Json, Tags
 from std.collections import FrozenList
 from std.files import read
 from std.record import amend, record, to
@@ -98,7 +98,7 @@ class Results:
 
 
 RUN_STAGES: Final = 4
-STREAM: Final = Json(Check | Stage, preserve_type=False)
+STREAM: Final = Json(Check | Stage, tags=Tags.OMITTED)
 
 
 def diagnostic_order(row: Diagnostic) -> FrozenList[str]:

@@ -473,7 +473,8 @@ def test_a_claim_can_read_a_file_before_it_exists() -> None:
 
 
 def test_file_order_does_not_change_the_key() -> None:
-    backwards_items = reversed(FILES.items())
+    listed = FrozenList(FILES.items())
+    backwards_items = reversed(listed)
     files = FrozenOrderedDict[RepoPath, FileDigest](backwards_items)
     assert _fingerprint(_pure()) == _fingerprint(_pure(files))
 

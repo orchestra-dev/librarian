@@ -14,7 +14,7 @@ lazy from os import stat_result
 
 from pygit2 import IndexEntry, Repository
 from std import blocking, effect
-from std.codec import Json
+from std.codec import Json, Tags
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -121,7 +121,7 @@ class Placed:
 
 
 type Manifest = FrozenList[Placed]
-MANIFEST: Final = Json(Manifest, preserve_type=False)
+MANIFEST: Final = Json(Manifest, tags=Tags.OMITTED)
 
 
 def _environment_inputs(placed: OrderedMapping[str, str]) -> bytes | None:

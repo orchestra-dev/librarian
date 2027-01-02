@@ -1,0 +1,16 @@
+name: Outcome close signal
+
+on:
+  pull_request:
+    branches: [main]
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  closed:
+    if: vars.LIBRARIAN_OUTCOME_RETENTION == 'enabled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: echo "Pull request closed."

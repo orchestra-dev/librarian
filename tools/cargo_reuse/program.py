@@ -6,7 +6,7 @@ from sys import stdout
 from tempfile import TemporaryDirectory
 from typing import Final, final, override
 
-from std.codec import Json
+from std.codec import Json, Tags
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import Exited, executed
 from std.effect import effect
@@ -134,7 +134,7 @@ class _Metadata:
     resolve: _Resolve
 
 
-CARGO_METADATA: Final = Json(_Metadata, preserve_type=False)
+CARGO_METADATA: Final = Json(_Metadata, tags=Tags.OMITTED)
 
 
 @final

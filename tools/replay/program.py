@@ -20,7 +20,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.command import INHERIT, MERGED, ToFile, executed
+from std.command import INHERIT, MERGED, Stops, ToFile, executed
 from std.effect import TimedOut, effect
 from std.files import read, write
 from std.record import amend, to
@@ -276,7 +276,7 @@ async def _run_process(
         stdin=INHERIT,
         stdout=ToFile(path=launch.log),
         stderr=MERGED,
-        group=True,
+        stops=Stops.GROUP,
     )
     match await execution.limited(seconds=max(deadline - started, 0)):
         case Err(error=TimedOut()):

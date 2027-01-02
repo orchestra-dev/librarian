@@ -4,7 +4,7 @@ from typing import Final, final
 lazy from collections.abc import Callable, Iterator
 lazy from pathlib import Path
 
-from std.codec import Json, Utf8
+from std.codec import Json, Tags, Utf8
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 from std.result import FailureError, catching, raised
@@ -26,6 +26,9 @@ _MODULES: Final = FrozenList((
     ObjectArchive.__module__,
     "librarian.shell.history_objects",
     "librarian.shell.infrastructure.graph",
+    "librarian.shell.infrastructure.index.analyses",
+    "librarian.shell.infrastructure.index.catalog",
+    "librarian.shell.infrastructure.index.snapshots",
     "librarian.shell.infrastructure.index.store",
 ))
 type Install = Callable[[OrderedSequence[Object]], None]
@@ -59,7 +62,7 @@ class _Inputs:
         )
 
 
-_INPUTS: Final = Json(_Inputs, preserve_type=False)
+_INPUTS: Final = Json(_Inputs, tags=Tags.OMITTED)
 
 
 @final

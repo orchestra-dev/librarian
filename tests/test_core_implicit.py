@@ -4,7 +4,7 @@ from typing import Final, final
 lazy from collections.abc import Iterable
 
 import pytest
-from std.codec import Json
+from std.codec import Json, Tags
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -1136,7 +1136,7 @@ def test_a_container_builtin_or_mapping_method_yields_its_declared_part(
 
 def test_a_dispatch_reads_back_as_it_was_written() -> None:
     found = dispatch_of(CONTAINERS)
-    adapter = Json(WireDispatch, preserve_type=False)
+    adapter = Json(WireDispatch, tags=Tags.OMITTED)
     wire = wire_dispatch(found)
     written = raised(adapter.render(wire))
     assert raised(adapter.parse(written)).dispatch == found

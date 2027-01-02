@@ -4,14 +4,14 @@ from importlib.resources import as_file, files
 from string import Template
 from typing import Final
 
-from std.codec import Json
+from std.codec import Json, Tags
 from std.files import read
 from std.result import raised
 
 from librarian.core.codemap import CodeMap, MapData, map_data, title
 from librarian.shell.runtime import run
 
-MAP: Final = Json(MapData, preserve_type=False)
+MAP: Final = Json(MapData, tags=Tags.OMITTED)
 
 
 def embedded(data: MapData) -> str:

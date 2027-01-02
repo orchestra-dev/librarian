@@ -8,7 +8,7 @@ from sys import stdout
 from tempfile import TemporaryDirectory
 from typing import Final, final
 
-from std.codec import Json
+from std.codec import Json, Tags
 from std.collections import FrozenOrderedDict
 from std.command import INHERIT, executed
 from std.effect import effect
@@ -82,7 +82,7 @@ class Report:
     refs: FrozenOrderedDict[str, Counts]
 
 
-REPORT: Final = Json(Report, preserve_type=False)
+REPORT: Final = Json(Report, tags=Tags.OMITTED)
 
 
 async def git(

@@ -71,6 +71,7 @@ from librarian.shell.index_inputs import IndexDocuments
 from librarian.shell.index_progress import IndexProgress, observing, tracking
 from librarian.shell.index_wire import EncodedMeta
 from librarian.shell.infrastructure.graph import GraphStore
+from librarian.shell.infrastructure.index.catalog import RETAINED
 from librarian.shell.infrastructure.index.commands import (
     CONFIG,
     ENVIRONMENT,
@@ -87,7 +88,6 @@ from librarian.shell.infrastructure.index.payload import InvalidAnalysisError
 from librarian.shell.infrastructure.index.proofs import PROOF_SUFFIX
 from librarian.shell.infrastructure.index.runtime import Packages
 from librarian.shell.infrastructure.index.store import (
-    RETAINED,
     SNAPSHOTS,
     AnalysisStore,
     DependencyIndexes,

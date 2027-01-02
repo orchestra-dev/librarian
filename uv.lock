@@ -6,6 +6,9 @@ resolution-markers = [
     "platform_python_implementation == 'PyPy'",
 ]
 
+[manifest]
+overrides = [{ name = "std", extras = ["protobuf", "shell"], git = "https://github.com/orchestra-dev/std.git?rev=f62edd43752628d6a049b3485f7dc1a04d9d1a4d" }]
+
 [[package]]
 name = "annotated-types"
 version = "0.8.0"
@@ -451,8 +454,8 @@ requires-dist = [
     { name = "mfusepy", marker = "sys_platform == 'linux'", specifier = ">=3.2,<4" },
     { name = "packaging", specifier = ">=26" },
     { name = "pygit2", specifier = ">=1.21" },
-    { name = "standards-cli", git = "https://github.com/orchestra-dev/standards.git?subdirectory=packages%2Fcli&rev=09822377528a2e29fa6a4205f61e8b9c878b3c5c" },
-    { name = "std", extras = ["protobuf", "shell"], git = "https://github.com/orchestra-dev/std.git?rev=7bab586967a417923aa972da9c88b44dbdfa0cad" },
+    { name = "standards-cli", git = "https://github.com/orchestra-dev/standards.git?subdirectory=packages%2Fcli&rev=51e79a7e03fa7010350fb5f32325ef57e6a3d30c" },
+    { name = "std", extras = ["protobuf", "shell"], git = "https://github.com/orchestra-dev/std.git?rev=f62edd43752628d6a049b3485f7dc1a04d9d1a4d" },
     { name = "tree-sitter", specifier = ">=0.23" },
     { name = "tree-sitter-python", specifier = ">=0.23" },
     { name = "tree-sitter-rust", specifier = ">=0.23" },
@@ -992,9 +995,9 @@ wheels = [
 [[package]]
 name = "standards-cli"
 version = "0.1.0"
-source = { git = "https://github.com/orchestra-dev/standards.git?subdirectory=packages%2Fcli&rev=09822377528a2e29fa6a4205f61e8b9c878b3c5c#09822377528a2e29fa6a4205f61e8b9c878b3c5c" }
+source = { git = "https://github.com/orchestra-dev/standards.git?subdirectory=packages%2Fcli&rev=51e79a7e03fa7010350fb5f32325ef57e6a3d30c#51e79a7e03fa7010350fb5f32325ef57e6a3d30c" }
 dependencies = [
-    { name = "std", extra = ["shell"] },
+    { name = "std", extra = ["protobuf", "shell"] },
 ]
 
 [[package]]
@@ -1012,7 +1015,7 @@ wheels = [
 [[package]]
 name = "std"
 version = "0.1.0"
-source = { git = "https://github.com/orchestra-dev/std.git?rev=7bab586967a417923aa972da9c88b44dbdfa0cad#7bab586967a417923aa972da9c88b44dbdfa0cad" }
+source = { git = "https://github.com/orchestra-dev/std.git?rev=f62edd43752628d6a049b3485f7dc1a04d9d1a4d#f62edd43752628d6a049b3485f7dc1a04d9d1a4d" }
 dependencies = [
     { name = "anyio" },
 ]

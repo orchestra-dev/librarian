@@ -1,6 +1,6 @@
 from typing import Final, final
 
-from std.codec import Json
+from std.codec import Json, Tags
 from std.record import record
 
 OPTION: Final = "--measure-into"
@@ -19,4 +19,4 @@ class Call:
     caller_line: int
 
 
-CALL: Final = Json(Call, preserve_type=False)
+CALL: Final = Json(Call, tags=Tags.OMITTED)

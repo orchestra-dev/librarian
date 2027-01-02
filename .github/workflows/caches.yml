@@ -1,0 +1,99 @@
+name: Caches
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  fill:
+    name: fill
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: orchestra-dev/standards
+          ref: 51e79a7e03fa7010350fb5f32325ef57e6a3d30c
+          path: .standards
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version-file: .standards/pyproject.toml
+
+      - working-directory: .standards
+        run: uv python install
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .standards/packages/typescript/src/standards_typescript/config/tools/package.json
+
+      - run: npm ci --ignore-scripts --prefix viewer
+
+      - run: uv sync --frozen
+
+      - id: tools
+        name: Look for the pinned tools an earlier run saved
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          lookup-only: true
+          key: librarian-tools-ubuntu-24.04-${{ hashFiles('.standards/checks.toml') }}
+          path: |
+            ${{ runner.temp }}/standards-tools
+            ~/.rustup/toolchains/nightly-*
+            ~/.rustup/update-hashes/nightly-*
+            ~/.cache/go-build
+            ~/go/pkg/mod
+
+      - id: indexes
+        name: Look for the indexers and dependency indexes an earlier run saved
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          lookup-only: true
+          key: librarian-indexes-ubuntu-24.04-${{ hashFiles('uv.lock', '.standards/uv.lock', '.standards/.python-version', '.standards/packages/typescript/src/standards_typescript/config/tools/package.json') }}
+          path: |
+            ~/.cache/librarian/indexers
+            ~/.cache/librarian/deps
+
+      - name: Install the pinned tools
+        if: steps.tools.outputs.cache-hit != 'true'
+        env:
+          GOBIN: ${{ runner.temp }}/standards-tools
+        run: uv run --frozen -q --all-packages --project .standards/checks python -I -m checks.runtime.queue_tools
+
+      - name: Save the pinned tools for the merge queue
+        if: steps.tools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: ${{ steps.tools.outputs.cache-primary-key }}
+          path: |
+            ${{ runner.temp }}/standards-tools
+            ~/.rustup/toolchains/nightly-*
+            ~/.rustup/update-hashes/nightly-*
+            ~/.cache/go-build
+            ~/go/pkg/mod
+
+      - name: Build the indexes by planning this commit
+        if: steps.indexes.outputs.cache-hit != 'true'
+        env:
+          COMMIT: ${{ github.sha }}
+        run: uv run --frozen -q --all-packages --project .standards/checks python -I -m checks outcome-plan "$COMMIT" > /dev/null
+
+      - name: Save the indexers and dependency indexes for the merge queue
+        if: steps.indexes.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: ${{ steps.indexes.outputs.cache-primary-key }}
+          path: |
+            ~/.cache/librarian/indexers
+            ~/.cache/librarian/deps

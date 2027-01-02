@@ -3,7 +3,7 @@ from pathlib import PurePosixPath
 from typing import Final, assert_never, final
 lazy from collections.abc import Iterator
 
-from std.codec import Json
+from std.codec import Json, Tags
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import amend, record, replace, to
 from std.result import Err, Ok, collected
@@ -65,7 +65,7 @@ lazy from librarian.core.scip import (
 )
 lazy from librarian.core.sync import ParsedFile, ParsedFiles
 
-PLAN: Final = Json(IndexPlan, preserve_type=False)
+PLAN: Final = Json(IndexPlan, tags=Tags.OMITTED)
 PYTHON_COMMANDS: Final = FrozenOrderedSet(
     command_for(
         PYTHON_INDEXER, has_tsconfig=TsconfigPresence.PRESENT, has_uv_lock=lock

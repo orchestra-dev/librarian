@@ -195,9 +195,10 @@ def _extended[K](
     frontier: OrderedMapping[K, FrozenList[K]],
     layer: _Layer[K],
 ) -> OrderedMapping[K, FrozenList[K]]:
+    reached = FrozenList(frontier.items())
     return FrozenOrderedDict(
         (target, FrozenList((*route, target)))
-        for node, route in reversed(frontier.items())
+        for node, route in reversed(reached)
         for target in layer.outgoing.get(node, ())
         if target not in layer.seen
     )

@@ -7,7 +7,7 @@ from typing import Final, Protocol, final
 lazy from collections.abc import Iterator
 
 import pytest
-from std.codec import Json, validated
+from std.codec import Json, Tags, validated
 from std.collections import FrozenList, FrozenOrderedDict, OrderedSequence
 from std.files import write
 from std.record import record
@@ -71,7 +71,7 @@ class Suite:
 
 
 RESULT_ENV: Final = "LIBRARIAN_REPLAY_RESULTS"
-RESULTS: Final = Json(Suite, preserve_type=False)
+RESULTS: Final = Json(Suite, tags=Tags.OMITTED)
 type TestStatus = (
     tuple[str, str, str | tuple[str, FrozenOrderedDict[str, bool]]] | None
 )

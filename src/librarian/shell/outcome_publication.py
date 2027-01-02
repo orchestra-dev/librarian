@@ -6,7 +6,7 @@ from shutil import which
 from typing import Final, Literal, final
 
 from pygit2 import Commit, Oid, Repository
-from std.codec import Json, Utf8
+from std.codec import Json, Tags, Utf8
 from std.collections import FrozenList, FrozenOrderedDict
 from std.command import executed
 from std.record import record
@@ -68,7 +68,7 @@ class MergedPull:
 
 type PullRequest = OpenPull | ClosedPull | MergedPull
 
-PULL: Final = Json(PullRequest, preserve_type=False)
+PULL: Final = Json(PullRequest, tags=Tags.OMITTED)
 PULL_FIELDS: Final = """
 if .state == "open" and .merged == false then
     {state: "open", base: .base.ref, head: .head.sha}

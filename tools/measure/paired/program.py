@@ -9,7 +9,7 @@ from time import monotonic
 from typing import Final, Literal, assert_never, final
 
 from std import blocking
-from std.codec import Codec, Json
+from std.codec import Codec, Json, Tags
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -17,7 +17,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.command import ToFile, executed
+from std.command import Stops, ToFile, executed
 from std.files import (
     ensured_directory,
     read,
@@ -303,7 +303,7 @@ def timed(
         FrozenList(command),
         cwd=cwd,
         env=env,
-        group=True,
+        stops=Stops.GROUP,
         stdout=ToFile(path=prefix.with_suffix(".jsonl"), mode="truncate"),
         stderr=ToFile(path=prefix.with_suffix(".stderr"), mode="truncate"),
     )
@@ -316,7 +316,7 @@ def timed(
     save_report(
         prefix.with_suffix(".execution.json"),
         execution,
-        codec=Json(Execution, preserve_type=False),
+        codec=Json(Execution, tags=Tags.OMITTED),
     )
     return execution
 
@@ -400,7 +400,7 @@ def edited(arm: Arm, *, edit: Edit) -> Arm:
     save_report(
         folder / "checkout.json",
         identity,
-        codec=Json(Checkout, preserve_type=False),
+        codec=Json(Checkout, tags=Tags.OMITTED),
     )
     save_text(folder / "launcher", str(arm.command))
     return amend(arm, to(Arm, checkout=identity))
@@ -495,7 +495,7 @@ def save_sample(arm: Arm, execution: Execution) -> Sample:
     save_report(
         arm.folder / "sample.json",
         sample,
-        codec=Json(Sample, preserve_type=False),
+        codec=Json(Sample, tags=Tags.OMITTED),
     )
     return sample
 
@@ -719,7 +719,7 @@ def paired(
     save_report(
         slot / "comparison.json",
         reported,
-        codec=Json(Pair, preserve_type=False),
+        codec=Json(Pair, tags=Tags.OMITTED),
     )
     save_text(
         slot / "state",
@@ -863,7 +863,7 @@ def confirmed_receipt(log: Path, receipt: Receipt) -> bool:
 def verified_results(arm: Arm, receipt: Receipt) -> Results | None:
     execution = optional_report(
         arm.folder / "verify.execution.json",
-        codec=Json(Execution, preserve_type=False),
+        codec=Json(Execution, tags=Tags.OMITTED),
     )
     if execution is None or execution.status != 0:
         return None
@@ -939,7 +939,7 @@ def edit_issue(arm: Arm, edit: Edit) -> str | None:
 def saved_execution(folder: Path) -> Execution | None:
     execution = optional_report(
         folder / "run.execution.json",
-        codec=Json(Execution, preserve_type=False),
+        codec=Json(Execution, tags=Tags.OMITTED),
     )
     if (
         execution is None
@@ -960,7 +960,7 @@ def optional_report[T](path: Path, *, codec: Codec[str, T]) -> T | None:
 
 def score(output: Path) -> Score:
     plan = optional_report(
-        output / "workload.json", codec=Json(Plan, preserve_type=False)
+        output / "workload.json", codec=Json(Plan, tags=Tags.OMITTED)
     )
     declared = plan == planned()
     pairs = FrozenList(
@@ -1056,7 +1056,7 @@ def pair_difference(pair: Pair) -> float | None:
 
 def saved_arm(folder: Path, *, revision: str) -> Arm | None:
     identity = optional_report(
-        folder / "checkout.json", codec=Json(Checkout, preserve_type=False)
+        folder / "checkout.json", codec=Json(Checkout, tags=Tags.OMITTED)
     )
     launcher = raised(
         ((folder / "launcher") >> read(str)).on(FileNotFoundError) | Ok("")
@@ -1176,7 +1176,7 @@ def main() -> int:
     match argv[1:]:
         case ["score", destination]:
             report = score(Path(destination))
-            payload = raised(Json(Score, preserve_type=False).render(report))
+            payload = raised(Json(Score, tags=Tags.OMITTED).render(report))
             _ = stdout.write(f"{payload}\n")
             _ = stderr.write(f"{score_summary(report)}\n")
             return 0 if report.decision == "release" else 1
@@ -1215,13 +1215,13 @@ def main() -> int:
 
 def declare(output: Path, *, plan: Plan) -> None:
     manifest = output / "workload.json"
-    rendered = raised(Json(Plan, preserve_type=False).render(plan))
+    rendered = raised(Json(Plan, tags=Tags.OMITTED).render(plan))
     with waiting(output / "workload.lock"):
         created = (rendered >> write(str, mode="exclusive") >> manifest).on(
             FileExistsError
         ) | Ok(manifest)
         _ = raised(created > run)
-        saved = raised(manifest >> read(Json(Plan, preserve_type=False)) > run)
+        saved = raised(manifest >> read(Json(Plan, tags=Tags.OMITTED)) > run)
     if (
         saved != plan
         or saved.independent_pairs != len(saved.edits)
