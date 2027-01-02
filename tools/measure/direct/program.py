@@ -152,7 +152,8 @@ def paired_samples(folder: Path) -> Paired:
 
 def pair_completed(paired: Path) -> bool:
     state = raised(
-        ((paired / "state") >> read >> text).on(FileNotFoundError) | Ok("") > run
+        ((paired / "state") >> read >> text).on(FileNotFoundError) | Ok("")
+        > run
     )
     return state.strip() == "completed"
 

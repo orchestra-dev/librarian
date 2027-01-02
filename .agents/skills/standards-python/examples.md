@@ -1824,7 +1824,7 @@ from std.files import read
 
 
 def contents(path: Path) -> Effect[bytes, OSError]:
-    return path >> read(bytes)
+    return path >> read
 ```
 
 ## `function-with-many-type-guards`
@@ -2533,6 +2533,26 @@ def label(node: Name | Index) -> str:
             assert_never(node)
 ```
 
+## `type-the-reader-by-its-target`
+
+Fails:
+
+```python
+names = FrozenList[str].of(found)
+```
+
+Passes:
+
+```python
+from collections.abc import Iterable
+
+from std.collections import FrozenList, OrderedSequence
+
+
+def names(found: Iterable[str]) -> OrderedSequence[str]:
+    return FrozenList.of(found)
+```
+
 ## `typeis-predicate`
 
 Fails:
@@ -2700,7 +2720,7 @@ from std.files import read
 
 
 def contents(path: Path) -> Effect[bytes, OSError]:
-    return path >> read(bytes)
+    return path >> read
 ```
 
 ## `no-try-except`
@@ -3058,6 +3078,31 @@ def amount(rows: OrderedMapping[str, int]) -> int:
             return 0
         case found:
             return found
+```
+
+## `hand-built-relation`
+
+Fails:
+
+```python
+def f(pairs):
+    found = {}
+    for key, value in pairs:
+        found.setdefault(key, set()).add(value)
+    return found
+```
+
+Passes:
+
+```python
+from collections.abc import Iterable
+
+from std.collections import Relation
+from std.consumers import related
+
+
+def owners(pairs: Iterable[tuple[str, str]]) -> Relation[str, str]:
+    return pairs ^ related()
 ```
 
 ## `len-as-condition`

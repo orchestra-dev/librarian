@@ -45,11 +45,7 @@ class Journal:
         coverage: Coverage,
     ) -> Effect[str, Unsaved]:
         group = Contribution(run=self.run, step=step, coverage=coverage)
-        return (
-            Ok(group)
-            >> encode(CONTRIBUTION)
-            >> New(self._path(step))
-        )
+        return Ok(group) >> encode(CONTRIBUTION) >> New(self._path(step))
 
     @do
     def _read(self, step: Step) -> Steps[Contribution | None, OSError]:

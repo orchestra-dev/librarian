@@ -178,7 +178,7 @@ class Results:
             if exitstatus in FINISHED
             else f"pytest exited {exitstatus}",
         )
-        raised(suite >> encode(RESULTS) >> File(self.target) > run)
+        _ = raised(suite >> encode(RESULTS) >> File(self.target) > run)
 
 
 def pytest_configure(config: pytest.Config) -> None:

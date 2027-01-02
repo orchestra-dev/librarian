@@ -9,11 +9,12 @@ from sys import stdout
 from time import monotonic
 from typing import Final, assert_never, final
 
-from std.codec import decode
+import std.files
 import std.record
 from pygit2 import Oid, Repository, init_repository
 from pygit2.enums import ResetMode, SortMode
 from std import blocking
+from std.codec import decode
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -23,7 +24,7 @@ from std.collections import (
 )
 from std.command import INHERIT, MERGED, Argv, Stops, ToFile, executed
 from std.effect import TimedOut, effect
-from std.files import File, read, text
+from std.files import read, text
 from std.record import amend, to
 from std.result import Err, Ok, raised, value
 
@@ -709,7 +710,7 @@ def _clone(project: Repository, *, into: Path, at: str) -> Repository:
     clone = init_repository(into)
     alternates = Path(clone.path) / ALTERNATES
     ensure_parents(alternates.parent)
-    raised(f"{_objects(project)}\n" >> File(alternates) > run)
+    _ = raised(f"{_objects(project)}\n" >> std.files.File(alternates) > run)
     repository = Repository(into)
     _checkout(repository, commit=at)
     return repository

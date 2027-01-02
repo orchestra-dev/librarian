@@ -1,4 +1,3 @@
-import std.files
 from enum import StrEnum, auto
 from itertools import chain
 from secrets import token_hex
@@ -6,6 +5,7 @@ from typing import final, override
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
+import std.files
 from std.codec import decode, encode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.consumers import related

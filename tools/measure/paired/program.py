@@ -1,4 +1,3 @@
-import std.files
 from enum import StrEnum, auto
 from functools import partial
 from hashlib import sha256
@@ -9,6 +8,7 @@ from sys import argv, stderr, stdout
 from time import monotonic
 from typing import Final, Literal, assert_never, final
 
+import std.files
 from std import blocking
 from std.codec import Codec, Json, Tags, decode
 from std.collections import (
@@ -19,7 +19,15 @@ from std.collections import (
     OrderedSequence,
 )
 from std.command import Argv, Stops, ToFile, executed
-from std.files import File, New, ensured_directory, read, renamed, resolved_path, unlinked
+from std.files import (
+    File,
+    New,
+    ensured_directory,
+    read,
+    renamed,
+    resolved_path,
+    unlinked,
+)
 from std.record import amend, record, to
 from std.result import Err, Ok, catching, raised
 
@@ -143,11 +151,11 @@ def make_directory(path: Path) -> None:
 
 
 def save_text(path: Path, text: str) -> None:
-    raised(text >> File(path) > run)
+    _ = raised(text >> File(path) > run)
 
 
 def save_bytes(path: Path, data: bytes) -> None:
-    raised(data >> File(path) > run)
+    _ = raised(data >> File(path) > run)
 
 
 def save_report[T](path: Path, report: T, *, codec: Codec[str, T]) -> None:
@@ -469,9 +477,7 @@ def receipt_issue(
 
 def capture_receipt(arm: Arm) -> None:
     receipt = arm.root / RECEIPT
-    content = raised(
-        (receipt >> read).on(FileNotFoundError) | Ok(None) > run
-    )
+    content = raised((receipt >> read).on(FileNotFoundError) | Ok(None) > run)
     if content is not None:
         save_bytes(arm.folder / "receipt.json", content)
 
@@ -567,9 +573,13 @@ def arm_issue(arm: Arm, sample: Sample) -> str | None:
     ):
         return "checkout changed during execution"
     run_name = raised(
-        ((arm.root / CURRENT) >> read >> std.files.text).on(FileNotFoundError) | Ok("") > run
+        ((arm.root / CURRENT) >> read >> std.files.text).on(FileNotFoundError)
+        | Ok("")
+        > run
     )
-    warm_run = raised((arm.folder / "warmup.run") >> read >> std.files.text > run)
+    warm_run = raised(
+        (arm.folder / "warmup.run") >> read >> std.files.text > run
+    )
     if not run_name or warm_run == run_name:
         return "missing or unchanged run marker"
     live = optional_report(arm.root / RECEIPT, codec=Json(Receipt))
@@ -842,7 +852,9 @@ def verify_success(arm: Arm, execution: Execution) -> None:
 
 
 def confirmed_receipt(log: Path, receipt: Receipt) -> bool:
-    text = raised((log >> read >> std.files.text).on(FileNotFoundError) | Ok("") > run)
+    text = raised(
+        (log >> read >> std.files.text).on(FileNotFoundError) | Ok("") > run
+    )
     marker = f"checks verify: confirming fresh results from {receipt.run} for tree {receipt.checkout.tree}"
     return marker in text.splitlines()
 
@@ -938,7 +950,7 @@ def saved_execution(folder: Path) -> Execution | None:
 
 
 def optional_report[T](path: Path, *, codec: Codec[str, T]) -> T | None:
-    match path >> read >> decode(codec) > run:
+    match path >> read >> std.files.text >> decode(codec) > run:
         case Ok(report):
             return report
         case _:
@@ -1046,7 +1058,8 @@ def saved_arm(folder: Path, *, revision: str) -> Arm | None:
         folder / "checkout.json", codec=Json(Checkout, tags=Tags.OMITTED)
     )
     launcher = raised(
-        ((folder / "launcher") >> read >> std.files.text).on(FileNotFoundError) | Ok("")
+        ((folder / "launcher") >> read >> std.files.text).on(FileNotFoundError)
+        | Ok("")
         > run
     )
     if identity is None or not launcher:
@@ -1123,9 +1136,9 @@ def audited_slot(
                 candidate=read_sample(other, candidate),
             )
             observer_status = raised(
-                ((fresh.folder / "observer.status") >> read >> std.files.text).on(
-                    FileNotFoundError
-                )
+                (
+                    (fresh.folder / "observer.status") >> read >> std.files.text
+                ).on(FileNotFoundError)
                 | Ok("")
                 > run
             )
@@ -1204,11 +1217,11 @@ def declare(output: Path, *, plan: Plan) -> None:
     manifest = output / "workload.json"
     rendered = raised(Json(Plan, tags=Tags.OMITTED).render(plan))
     with waiting(output / "workload.lock"):
-        created = (rendered >> New(manifest)).on(
-            FileExistsError
-        ) | Ok(manifest)
+        created = (rendered >> New(manifest)).on(FileExistsError) | Ok(manifest)
         _ = raised(created > run)
-        saved = raised(manifest >> read >> decode(Json(Plan, tags=Tags.OMITTED)) > run)
+        saved = raised(
+            manifest >> read >> decode(Json(Plan, tags=Tags.OMITTED)) > run
+        )
     if (
         saved != plan
         or saved.independent_pairs != len(saved.edits)

@@ -167,9 +167,7 @@ class ReadView:
                 return Ok(None)
             result = await execute(mount)
             release = (
-                Argv(UNMOUNT, "-u", str(mount))
-                >> executed(env=ENV)
-                >> checked
+                Argv(UNMOUNT, "-u", str(mount)) >> executed(env=ENV) >> checked
             )
             match await release:
                 case Err():

@@ -1,10 +1,10 @@
-import std.files
 from os import stat_result
 from pathlib import Path
 from stat import S_ISREG
 from typing import Final, Never, final
 lazy from collections.abc import Callable
 
+import std.files
 from std import effect
 from std.collections import FrozenOrderedDict
 from std.effect import do, settled

@@ -82,7 +82,7 @@ async def _copy(root: Path, sources: OrderedMapping[str, bytes]) -> Ok[None]:
     for name, content in sources.items():
         path = root / name
         raised(await (path.parent >> ensured_directory))
-        raised(await (content >> File(path)))
+        _ = raised(await (content >> File(path)))
     return Ok(None)
 
 

@@ -381,9 +381,6 @@ class AnalysisFiles:
         )
         target = self.directory / entry.generation
         yield from renamed(request.staging, to=target.with_suffix(".scip"))
-        yield from (
-            payload
-            >> File(target.with_suffix(".json"))
-        )
+        yield from (payload >> File(target.with_suffix(".json")))
         yield from self.catalog.select(entry, commit=meta.commit)
         return Placed(entry=entry, snapshots=encoded.snapshots)

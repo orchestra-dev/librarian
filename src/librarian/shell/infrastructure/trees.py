@@ -467,7 +467,9 @@ class _Projection:
 
     @do
     def _known(self) -> Steps[OrderedMapping[str, str], Never]:
-        placed = yield from ((self._manifest >> read >> decode(MANIFEST)) | Ok(None))
+        placed = yield from (
+            (self._manifest >> read >> decode(MANIFEST)) | Ok(None)
+        )
         if placed is None:
             return NOTHING_PLACED
         match parse_paths(str(each.path) for each in placed):

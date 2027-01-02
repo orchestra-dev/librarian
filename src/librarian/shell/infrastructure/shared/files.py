@@ -26,7 +26,13 @@ lazy from collections.abc import Callable, Generator
 from std import blocking, effect
 from std.collections import FrozenList
 from std.effect import do
-from std.files import allocate_directory, ensured_directory, file_stat, read, resolved_path
+from std.files import (
+    allocate_directory,
+    ensured_directory,
+    file_stat,
+    read,
+    resolved_path,
+)
 from std.record import stateful
 from std.result import Err, Ok, catching, raised, value
 lazy from std.collections import OrderedSequence

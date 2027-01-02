@@ -144,9 +144,7 @@ class Controls:
                 partial(link.symlink_to, checkout, target_is_directory=True)
             )
         for name, data in self.files.items():
-            _ = raised(
-                await (data >> File(folder / name))
-            )
+            _ = raised(await (data >> File(folder / name)))
 
 
 def settings(search: str) -> FrozenOrderedDict[str, str]:

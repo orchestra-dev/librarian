@@ -146,16 +146,12 @@ class CatalogFiles:
         if stamp is None:
             return None
         report = _FailureReport(stamp=stamp, problem=problem)
-        reporting = (
-            report >> encode(FAILURE_REPORT) >> File(self.failure_path)
-        )
+        reporting = report >> encode(FAILURE_REPORT) >> File(self.failure_path)
         yield from (reporting | Ok(None))
         if inputs is None:
             return None
         recorded = _FailedInputs(stamp=stamp, digest=inputs)
-        recording = (
-            recorded >> encode(FAILED_INPUTS) >> File(self.inputs_path)
-        )
+        recording = recorded >> encode(FAILED_INPUTS) >> File(self.inputs_path)
         yield from (recording | Ok(None))
         return None
 

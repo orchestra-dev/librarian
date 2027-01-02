@@ -58,9 +58,7 @@ class IndexMonitor:
 
     def _update(self, message: str) -> None:
         activity = IndexActivity(stage=message, started_at=self.clock())
-        match (
-            Ok(activity) >> encode(ACTIVITY) >> File(self.path) > run
-        ):
+        match Ok(activity) >> encode(ACTIVITY) >> File(self.path) > run:
             case Err():
                 _ = self.path >> unlinked > run
             case _:

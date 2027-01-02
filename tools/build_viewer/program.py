@@ -22,8 +22,7 @@ class Options:
 
 def bundle() -> bytes:
     compiled = raised(
-        Argv("npm", "run", "--silent", "bundle") >> executed(cwd=VIEWER)
-        > run
+        Argv("npm", "run", "--silent", "bundle") >> executed(cwd=VIEWER) > run
     )
     if compiled.stderr:
         _ = stderr.buffer.write(compiled.stderr)
@@ -49,8 +48,5 @@ def main() -> int:
                 "stale map viewer. Run uv run --frozen python -m tools.build_viewer"
             )
     else:
-        raised(
-            compress(compiled, mtime=0) >> File(ASSET)
-            > run
-        )
+        _ = raised(compress(compiled, mtime=0) >> File(ASSET) > run)
     return 0

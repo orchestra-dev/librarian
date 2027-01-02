@@ -1,8 +1,8 @@
-import std.files
 from pathlib import Path
 from sys import argv, stderr
 from typing import Final
 
+import std.files
 from std.collections import FrozenOrderedDict, FrozenOrderedSet
 from std.files import read, resolved_path
 from std.record import amend, to
@@ -113,7 +113,9 @@ def passing(arm: Arm) -> None:
         ("test", "test_example.py::test_first"),
         ("test", "test_example.py::test_second"),
     )
-    stderr = raised((arm.folder / "pass.stderr") >> read >> std.files.text > run)
+    stderr = raised(
+        (arm.folder / "pass.stderr") >> read >> std.files.text > run
+    )
     if (
         execution.status
         or scopes != expected

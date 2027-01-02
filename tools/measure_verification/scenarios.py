@@ -97,7 +97,7 @@ def baseline(
 @effect
 async def _write(path: Path, *, content: bytes) -> Ok[None]:
     raised(await (path.parent >> ensured_directory))
-    raised(await (content >> File(path)))
+    _ = raised(await (content >> File(path)))
     return Ok(None)
 
 

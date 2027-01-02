@@ -1,4 +1,3 @@
-import std.files
 from functools import partial
 from pathlib import Path
 from shutil import copytree, ignore_patterns
@@ -7,6 +6,7 @@ from time import monotonic
 from typing import Final, final
 lazy from collections.abc import Iterator
 
+import std.files
 from pygit2 import Oid, Repository, Signature, init_repository
 from pygit2.enums import ResetMode
 from std import blocking
@@ -135,7 +135,7 @@ async def _edit(tree: Path, edit: Edit) -> None:
             raised(await (target >> unlinked))
         case text:
             raised(await (target.parent >> ensured_directory))
-            raised(await (text >> File(target)))
+            _ = raised(await (text >> File(target)))
 
 
 def _read(tree: Path, relative: Path) -> str:
