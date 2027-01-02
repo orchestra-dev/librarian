@@ -391,10 +391,12 @@ async def glob_paths(
     path: Path,
     pattern: str,
 ) -> Result[FrozenList[Path], Never]:
-    def listing(glob: Callable[[str], Iterable[Path]]) -> FrozenList[Path]:
+    glob = path.glob
+
+    def listing() -> FrozenList[Path]:
         return FrozenList.of(glob(pattern))
 
-    return await blocking.call(partial(listing, path.glob))
+    return await blocking.call(listing)
 
 
 @effect.effect
@@ -526,14 +528,13 @@ def _missing(path: Path) -> bool:
     return isinstance(found, Err) and isinstance(found.error, FileNotFoundError)
 
 
-@effect.effect
-async def _absent(paths: Iterable[Path]) -> Result[bool, Never]:
-    missing = map(_missing, paths)
-    return await blocking.call(partial(all, missing))
+@blocking.step
+def _absent(root: Path, *, path_names: Iterable[str]) -> bool:
+    return all(_missing(root / name) for name in path_names)
 
 
 def paths_absent(root: Path, path_names: Iterable[str]) -> bool:
-    return value(_absent(_paths(root, path_names).values()) > run)
+    return value(root >> _absent(path_names=path_names) > run)
 
 
 def absolute(path: Path) -> Path:

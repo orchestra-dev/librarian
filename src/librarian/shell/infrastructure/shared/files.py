@@ -50,6 +50,7 @@ CACHE_ENV: Final = "XDG_CACHE_HOME"
 HOME_CACHE: Final = ".cache"
 STATE_DIR: Final = "librarian"
 LOCK_POLL_SECONDS: Final = 0.25
+created: Final = blocking.step(Path.mkdir)
 
 
 def read_optional(path: Path) -> bytes | None:
@@ -90,8 +91,8 @@ def ensure_parents(path: Path) -> None:
 async def directories_below(root: Path, target: Path) -> Ok[None]:
     relative = target.relative_to(root)
     for parent in reversed(relative.parents[:-1]):
-        _ = await blocking.call(partial((root / parent).mkdir, exist_ok=True))
-    _ = await blocking.call(partial(target.mkdir, exist_ok=True))
+        _ = await ((root / parent) >> created(exist_ok=True))
+    _ = await (target >> created(exist_ok=True))
     return Ok(None)
 
 
@@ -158,9 +159,8 @@ class Removal(Enum):
 
 @effect.effect
 async def removed_tree(path: Path, *, mode: Removal) -> Ok[None]:
-    _ = await blocking.call(
-        partial(rmtree, path, ignore_errors=mode is Removal.BEST_EFFORT)
-    )
+    remove = partial(rmtree, ignore_errors=mode is Removal.BEST_EFFORT)
+    _ = await (path >> blocking.step(remove))
     return Ok(None)
 
 

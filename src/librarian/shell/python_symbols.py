@@ -1,11 +1,9 @@
-from functools import partial
 from typing import final, override
 lazy from ast import Module
 lazy from pathlib import Path
 
-from std import blocking
 from std.effect import Steps, do
-from std.result import Err
+from std.result import Err, Ok
 
 from librarian.core.python_bindings import ModuleImports, module_imports
 from librarian.core.symbol_kinds import SymbolKinds
@@ -52,7 +50,7 @@ def package_imports(
     package: str,
 ) -> Steps[ModuleImports, OSError | SyntaxError | ValueError]:
     files = yield from glob_paths(source / package, "**/*.py")
-    sources = yield from blocking.call(
-        partial(python_sources.package_sources, files, root=source)
+    sources = yield from (
+        Ok(files) >> python_sources.package_sources(root=source)
     )
     return module_imports(sources)
