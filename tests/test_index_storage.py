@@ -103,7 +103,7 @@ from librarian.shell.infrastructure.index.store import (
     busy,
 )
 from librarian.shell.infrastructure.shared.processes import Process
-from tests import index_builds, projections, settings_inputs
+from tests import billing_workspace, index_builds, projections, settings_inputs
 from tests.calls import CallLog, call
 from tests.claiming import claim
 from tests.commands import Command, Invocation
@@ -134,6 +134,7 @@ from tests.scip_fixtures import (
     index,
     occ,
 )
+from tests.stores import FakeWorktree
 from tests.support import (
     BILLING,
     add_worktree,
@@ -1402,6 +1403,31 @@ def test_linked_first_claims_can_read_one_graph_and_keep_separate_owners(
         assert not _source_store(two).nodes.exists()
         assert raised(two.index_status() > run).last_generation is None
         assert two.release(AGENT_B) == 1
+
+
+def test_a_refresh_that_fails_in_a_step_releases_the_graph(
+    tmp_path: Path,
+) -> None:
+    worktree = FakeWorktree(tmp_path, billing_workspace.FILES)
+    server = amend(
+        billing_workspace.librarian(worktree),
+        to(
+            Librarian,
+            graph=GraphStore(
+                path=tmp_path / "graph.db", nodes=tmp_path / "nodes.db"
+            ),
+        ),
+    )
+
+    def broken(names: OrderedSequence[str]) -> None:
+        if billing_workspace.P in names:
+            raise RuntimeError
+
+    worktree.before_contents = broken
+    with pytest.raises(RuntimeError):
+        _ = server.refresh()
+    worktree.before_contents = None
+    assert server.refresh().files.parsed
 
 
 def test_linked_worktrees_share_parses_when_they_refresh(

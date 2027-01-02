@@ -9,6 +9,7 @@ from typing import Final, Protocol, final, override
 lazy from collections.abc import Callable, Iterable, Iterator
 lazy from pathlib import PurePath
 
+from std import blocking
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -112,8 +113,15 @@ class FakeReads:
         self,
         path_names: Iterable[str],
     ) -> Effect[OrderedMapping[str, bytes]]:
-        found = self._worktree.contents(path_names)
-        return settled(Ok(found))
+        names = FrozenList.of(path_names)
+        before = self._worktree.before_contents
+
+        def reading() -> OrderedMapping[str, bytes]:
+            if before is not None:
+                before(names)
+            return self._worktree.contents(names)
+
+        return blocking.call(reading)
 
     def digests(
         self,
@@ -148,6 +156,9 @@ class _WorkingCopy(ABC):
         )
         self.read_paths: FrozenList[str] = FrozenList[str]()
         self.after_digests: Callable[[], None] | None = None
+        self.before_contents: (
+            Callable[[OrderedSequence[str]], None] | None
+        ) = None
 
     def write(self, path_text: str, data: bytes | None) -> None:
         self._files = (
