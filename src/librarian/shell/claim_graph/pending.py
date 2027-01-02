@@ -8,17 +8,18 @@ lazy from contextlib import ExitStack
 lazy from pathlib import Path
 
 from std.collections import FrozenOrderedDict
+from std.effect import Steps, do
 from std.record import record
 from std.result import Ok
+lazy from std.effect import Effect
 
 from librarian.core.collection import fixture_config
 from librarian.core.graph import NO_INDEX
 from librarian.core.languages import spec_for
 from librarian.core.resync import SyncedFilePath
-from librarian.shell.graph_nodes import project_parses
+from librarian.shell.graph_nodes import project_parses, sharing_parses
 from librarian.shell.index_progress import check_request, report
 from librarian.shell.infrastructure.shared.files import LOCK_POLL_SECONDS
-from librarian.shell.syntax import parser_digest
 lazy from librarian.core.collection import PytestDiscovery
 lazy from librarian.core.digests import Digest
 lazy from librarian.core.resync import Synced
@@ -70,7 +71,12 @@ class _PendingGraph:
                 store=store, projection=root.projection, stamp=stamp
             )
 
-    def read(self, session: ExitStack) -> PinnedGraph | None:
+    def read(
+        self,
+        session: ExitStack,
+        *,
+        parser: Digest | None,
+    ) -> PinnedGraph | None:
         saved = self.saved
         if saved is None:
             return None
@@ -78,7 +84,7 @@ class _PendingGraph:
             case Ok(graph) if graph is not None and (
                 graph.root.projection == saved.projection
                 and self.source.matches(graph.root)
-                and parser_digest() == self.source.parser
+                and parser == self.source.parser
             ):
                 report("Using the matching source graph from a linked worktree")
                 return graph
@@ -106,18 +112,32 @@ def project_graphs() -> Generator[None]:
         yield
 
 
+@do
+def _in_project[T, E](
+    work: Effect[T, E],
+    *,
+    graphs: PendingGraphs | None,
+) -> Steps[T, E]:
+    _ = _PENDING.set(graphs)
+    done = yield from work
+    return done
+
+
+def in_project[T, E](work: Effect[T, E]) -> Effect[T, E]:
+    return _in_project(sharing_parses(work), graphs=_PENDING.get())
+
+
 @contextmanager
 def pending_graph(
     shared: ClaimSources | None,
     *,
     status: WorktreeStatus,
     collection: PytestDiscovery,
+    parser: Digest | None,
 ) -> Generator[_PendingGraph | None]:
     match _PENDING.get(), shared:
         case project, available if (
-            project is not None
-            and available is not None
-            and (parser := parser_digest()) is not None
+            project is not None and available is not None and parser is not None
         ):
             pass
         case _:

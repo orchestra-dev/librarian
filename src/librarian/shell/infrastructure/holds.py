@@ -6,8 +6,10 @@ lazy from sqlite3 import Connection
 
 from std.codec import Json, Tags, json
 from std.collections import FrozenList, FrozenOrderedSet
+from std.effect import Steps, do
 from std.record import field, record, stateful
 from std.result import raised
+lazy from std.effect import Effect
 
 from librarian.core.agents import Named, Session, Subagent, name_of
 from librarian.core.claims import (
@@ -316,14 +318,15 @@ class HoldStore:
     def __post_init__(self) -> None:
         SCHEMA.ensure(self.path)
 
-    def claim(
+    @do
+    def claiming[E](
         self,
         agent: Identity,
         *,
-        plan: Callable[[FrozenList[Held], int], ClaimPlan],
+        plan: Callable[[FrozenList[Held], int], Effect[ClaimPlan, E]],
         base: Commit | None,
         worktree: WorktreeRoot,
-    ) -> ClaimResult:
+    ) -> Steps[ClaimResult, E]:
         now = self.clock()
         with transaction(self.path) as db:
             _purge(db, now=now)
@@ -332,7 +335,7 @@ class HoldStore:
                 sql=HELD,
                 parameters=(WARNING,),
             )
-            planned = plan(FrozenList.of(live), self.max_per_agent)
+            planned = yield from plan(FrozenList.of(live), self.max_per_agent)
             match planned.grant:
                 case None:
                     return ClaimResult(

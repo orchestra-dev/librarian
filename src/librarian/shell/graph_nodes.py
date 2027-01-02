@@ -9,9 +9,11 @@ lazy from collections.abc import Callable, Generator, Iterable, Iterator
 from std.codec import Json, Tags
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.consumers import related
+from std.effect import Steps, do
 from std.record import amend, record, stateful, to
 from std.result import raised
 lazy from std.collections import OrderedMapping
+lazy from std.effect import Effect
 
 from librarian.core.digests import Digest
 from librarian.core.imports import UsedBy, WholeModule
@@ -230,6 +232,21 @@ def project_parses() -> Generator[None]:
 
     with _PROJECT.set(shared):
         yield
+
+
+@do
+def _sharing[T, E](
+    work: Effect[T, E],
+    *,
+    parses: ProjectParses | None,
+) -> Steps[T, E]:
+    _ = _PROJECT.set(parses)
+    done = yield from work
+    return done
+
+
+def sharing_parses[T, E](work: Effect[T, E]) -> Effect[T, E]:
+    return _sharing(work, parses=_PROJECT.get())
 
 
 @stateful
