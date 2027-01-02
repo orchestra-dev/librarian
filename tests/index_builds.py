@@ -237,8 +237,14 @@ UI: Final = doc("ui.ts")
 class ShopIndex:
     prepare = staticmethod(fixture_environment)
 
-    def __init__(self, *, partial_output: bytes | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        partial_output: bytes | None = None,
+        companion: bytes | None = None,
+    ) -> None:
         self.log = CallLog()
+        self.companion = companion if companion is not None else index(UI)
         self.partial_output = partial_output
 
     def index(
@@ -261,9 +267,14 @@ class ShopIndex:
             if plan.commands == PYTHON_SHOP.commands:
                 return compiled(index(USE, item))
             return compiled(index(USE, item), index(UI))
-        if self.partial_output is not None:
-            return compiled(self.partial_output)
-        return compiled(index(item, USE))
+        patch = (
+            self.partial_output
+            if self.partial_output is not None
+            else index(item, USE)
+        )
+        if plan.commands == SHOP.commands:
+            return compiled(patch, self.companion)
+        return compiled(patch)
 
     def index_dependency(
         self,

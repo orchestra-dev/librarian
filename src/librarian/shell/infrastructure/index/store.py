@@ -1007,9 +1007,12 @@ class _Job:
         match (yield from self._output(update.plan, staging=partly)):
             case IndexFailure() as failure:
                 return failure
-            case [patch]:
+            case [patch, *rest] if update.confirmed(FrozenList.of(rest)):
                 applying = blocking.step(update.apply)
                 result = yield from (patch >> applying(taken=self.taken))
+            case [_, *_] if isinstance(update, PythonPatch):
+                whole = yield from self.complete(staging)
+                return whole
             case _:
                 return IndexFailure(stage=IndexStage.OUTPUT)
         match result, update:

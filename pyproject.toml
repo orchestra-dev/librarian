@@ -40,7 +40,7 @@ required-version = ">=0.13"
 override-dependencies = ["std[protobuf,shell]"]
 
 [tool.uv.sources]
-std = { git = "https://github.com/orchestra-dev/std.git", rev = "a0f1dc0812b3ae10de1383d51ab7e90a0cfa4d62" }
+std = { git = "https://github.com/orchestra-dev/std.git", rev = "2e3279bb914e682f279b1362ef99e824741c3fe4" }
 
 [tool.importlinter]
 root_package = "librarian"
