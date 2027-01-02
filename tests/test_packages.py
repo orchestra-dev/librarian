@@ -26,7 +26,7 @@ from librarian.core.tree import file_tree
 from tests.manifests import manifest_of
 from tests.support import repo_path, tracked_file
 
-SOURCES: Final = FrozenOrderedDict[str, str]((
+SOURCES: Final = FrozenOrderedDict[str, str](
     (
         "Cargo.toml",
         """
@@ -110,7 +110,7 @@ lib-core = { workspace = true }
     ),
     ("web/ts/package.json", '{"name": "@w/ts"}'),
     ("web/fixture/package.json", '{"name": "@w/fixture"}'),
-))
+)
 EXPORTS: Final = """{
     "exports": {
         "./sub": [{"default": "./d.js", "types": "./t.d.ts"}],
@@ -118,7 +118,7 @@ EXPORTS: Final = """{
     },
     "main": "./m.js"
 }"""
-_ITEMS: Final = FrozenList(map(repo_path, SOURCES))
+_ITEMS: Final = FrozenList.of(map(repo_path, SOURCES))
 TREE: Final = file_tree(_ITEMS)
 
 
@@ -126,10 +126,10 @@ def _packages(
     sources: OrderedMapping[str, str],
 ) -> PackageGraph | DuplicatePackage:
     found = (manifest_of(path, text=text) for path, text in sources.items())
-    items = FrozenList(map(repo_path, sources))
+    items = FrozenList.of(map(repo_path, sources))
     tree = file_tree(items)
     return package_graph(
-        FrozenList(manifest for manifest in found if manifest is not None),
+        FrozenList.of(manifest for manifest in found if manifest is not None),
         tree=tree,
     )
 
@@ -151,7 +151,7 @@ def _selected(selection: Selection) -> FrozenList[str]:
         packages=_graph(),
     )
     found = files_of(select(selection, tree=TREE, graph=graph))
-    return FrozenList(sorted(str(file.path) for file in found))
+    return FrozenList.of(sorted(str(file.path) for file in found))
 
 
 def _of(path_text: str) -> Exactly:
@@ -159,12 +159,12 @@ def _of(path_text: str) -> Exactly:
 
 
 def test_members_depend_on_the_members_their_manifests_reach() -> None:
-    assert FrozenList(
+    assert FrozenList.of(
         sorted(
             " ".join((name, "->", *sorted(targets)))
             for name, targets in _graph().depends.items()
         )
-    ) == FrozenList((
+    ) == FrozenList(
         "@w/ts ->",
         "@w/ui -> @w/ts",
         "app -> core testing",
@@ -177,17 +177,17 @@ def test_members_depend_on_the_members_their_manifests_reach() -> None:
         "root -> app",
         "testing ->",
         "web ->",
-    ))
+    )
 
 
 def test_two_members_with_one_name_are_a_duplicate() -> None:
-    sources = FrozenOrderedDict[str, str]((
+    sources = FrozenOrderedDict[str, str](
         *SOURCES.items(),
         ("crates/other/Cargo.toml", '[package]\nname = "core"\n'),
-    ))
+    )
     assert _packages(sources) == DuplicatePackage(
         name=PackageName("core"),
-        manifests=FrozenList(
+        manifests=FrozenList.of(
             map(
                 repo_path, ("crates/core/Cargo.toml", "crates/other/Cargo.toml")
             )
@@ -196,41 +196,40 @@ def test_two_members_with_one_name_are_a_duplicate() -> None:
 
 
 def test_a_member_star_reaches_one_folder_deep() -> None:
-    sources = FrozenOrderedDict[str, str]((
+    sources = FrozenOrderedDict[str, str](
         *SOURCES.items(),
         ("crates/app/vendored/Cargo.toml", '[package]\nname = "core"\n'),
-    ))
+    )
     assert isinstance(_packages(sources), PackageGraph)
 
 
 def test_closure_of_dependencies_gives_every_package_it_reaches() -> None:
     assert _selected(
         Closure(step=Dependencies(of=_of("crates/app/Cargo.toml")))
-    ) == FrozenList((
+    ) == FrozenList(
         "crates/base/Cargo.toml",
         "crates/core/Cargo.toml",
         "crates/core/src/lib.rs",
         "crates/testing/Cargo.toml",
-    ))
+    )
 
 
 def test_dependencies_take_one_step_from_any_file_of_a_package() -> None:
     assert _selected(Dependencies(of=_of("crates/app/src/main.rs"))) == (
-        FrozenList((
+        FrozenList(
             "crates/core/Cargo.toml",
             "crates/core/src/lib.rs",
             "crates/testing/Cargo.toml",
-        ))
+        )
     )
 
 
 def test_dependents_select_the_packages_that_depend_on_one() -> None:
     assert _selected(
         Dependents(of=_of("python/packages/lib-core/pyproject.toml"))
-    ) == FrozenList((
-        "python/packages/app/app.py",
-        "python/packages/app/pyproject.toml",
-    ))
+    ) == FrozenList(
+        "python/packages/app/app.py", "python/packages/app/pyproject.toml"
+    )
 
 
 def test_a_malformed_manifest_declares_nothing() -> None:
@@ -240,23 +239,23 @@ def test_a_malformed_manifest_declares_nothing() -> None:
 def test_package_json_entries_prefer_types_then_import_then_default() -> None:
     manifest = manifest_of("package.json", text=EXPORTS)
     assert manifest is not None
-    assert manifest.entries == FrozenOrderedDict((
-        ("./sub", FrozenList(("./t.d.ts", "./d.js"))),
-        (".", FrozenList(("./i.js", "./m.js"))),
-    ))
+    assert manifest.entries == FrozenOrderedDict(
+        ("./sub", FrozenList("./t.d.ts", "./d.js")),
+        (".", FrozenList("./i.js", "./m.js")),
+    )
 
 
 def test_package_links_keep_unknown_seeds_and_cross_cycles_once() -> None:
     links = PackageLinks.of((("a", ("b",)), ("b", ("a", "c")), ("c", ())))
-    dependencies = links.dependencies(FrozenOrderedSet(("a", "d")))
-    assert FrozenList(dependencies) == (
+    dependencies = links.dependencies(FrozenOrderedSet("a", "d"))
+    assert FrozenList.of(dependencies) == (
         "a",
         "d",
         "b",
         "c",
     )
-    dependents = links.dependents(FrozenOrderedSet(("c",)))
-    assert FrozenList(dependents) == (
+    dependents = links.dependents(FrozenOrderedSet("c"))
+    assert FrozenList.of(dependents) == (
         "c",
         "b",
         "a",

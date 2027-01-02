@@ -18,7 +18,7 @@ def test_two_starts(tmp_path: Path) -> None:
     for _ in range(2):
         _ = tmp_path >> file_stat > run
 """
-COUNTED: Final = FrozenList(("runtime starts: 2",))
+COUNTED: Final = FrozenList("runtime starts: 2")
 
 
 def _leave_a_counted_run() -> None:

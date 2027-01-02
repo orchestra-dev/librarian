@@ -47,19 +47,19 @@ def snapshot(
     text: str = TEXT,
     extra: Iterable[Edge] = (),
 ) -> Snapshot:
-    tree = file_tree(FrozenList((SOURCE.path,)))
+    tree = file_tree(FrozenList(SOURCE.path))
     definitions = extract(SOURCE.path, source=text.encode())
     edge = Edge(src=CALLER, dst=target, kind=EdgeKind.CALL, path=SOURCE.path)
     imports = import_graph(FrozenList(), tree=tree)
-    symbols = FrozenList(definitions.values())
+    symbols = FrozenList.of(definitions.values())
     graph = Graph.of(
         imports,
         symbols=symbols,
-        edges=FrozenList((edge, *extra)),
+        edges=FrozenList(edge, *extra),
     )
     return Snapshot(
         tree=tree,
-        files=FrozenOrderedDict(((SOURCE.path, written(text)),)),
+        files=FrozenOrderedDict((SOURCE.path, written(text))),
         pins=PINS,
         graph=graph,
     )

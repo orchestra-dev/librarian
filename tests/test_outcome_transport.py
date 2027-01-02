@@ -112,7 +112,7 @@ def repos(tmp_path: Path) -> Repositories:
         [local_main, updated_pr],
     )
     Outcomes(repository=local).put(
-        FrozenOrderedDict(
+        FrozenOrderedDict.of_pairs(
             (key, OBSERVATION) for key in (OLD, ONLY_PR, DROPPED, MERGED)
         )
     )
@@ -225,7 +225,7 @@ class NotesBackup:
 def _git_at(path: Path, *arguments: str) -> str:
     return start_process(
         Process(
-            arguments=FrozenList(("git", f"--git-dir={path}", *arguments)),
+            arguments=FrozenList("git", f"--git-dir={path}", *arguments),
             cwd=path,
             environment=FrozenOrderedDict[str, str](),
             output=ProcessOutput.CAPTURE,
@@ -260,11 +260,7 @@ def _observe_current_main(server: Repository, backup: NotesBackup) -> None:
     )
     assert noted(
         reader.repository, keys=(OLD, ONLY_PR, MERGED), sources=reader.sources()
-    ) == FrozenOrderedDict((
-        (OLD, OBSERVATION),
-        (ONLY_PR, None),
-        (MERGED, None),
-    ))
+    ) == FrozenOrderedDict((OLD, OBSERVATION), (ONLY_PR, None), (MERGED, None))
 
 
 def _open_pr(repos: Repositories, *, revision: Oid, key: Key) -> None:
@@ -339,7 +335,7 @@ def _refresh_pr_backup(
         refreshed.repository,
         keys=(ONLY_PR, MERGED),
         sources=(current.id,),
-    ) == FrozenOrderedDict(((ONLY_PR, None), (MERGED, OBSERVATION)))
+    ) == FrozenOrderedDict((ONLY_PR, None), (MERGED, OBSERVATION))
 
     return prior, current
 
@@ -401,7 +397,7 @@ def test_newer_main_publication_wins_against_stale_writer(
     )
     snapshot = repos.server.lookup_reference(MAIN_REF).peel(Commit)
     assert str(repos.merged) in snapshot.message
-    assert not FrozenList(snapshot.tree)
+    assert not FrozenList.of(snapshot.tree)
 
 
 def _initial_main(repos: Repositories) -> None:
@@ -516,7 +512,7 @@ class CloseReason(Enum):
 
 
 @pytest.mark.parametrize(
-    "reason", FrozenList((CloseReason.ABANDONED, CloseReason.MERGED))
+    "reason", FrozenList(CloseReason.ABANDONED, CloseReason.MERGED)
 )
 def test_pr_close_inside_push_window_respects_merge_evidence(
     repos: Repositories,

@@ -6,7 +6,7 @@ lazy from collections.abc import Iterator
 
 from std import blocking
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record, replace
+from std.record import amend, record, to
 from std.result import Ok, catching, raised
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 lazy from std.effect import Effect
@@ -55,12 +55,12 @@ def stage_dependency(
     *,
     sources: OrderedMapping[str, bytes],
 ) -> Effect[None, OSError]:
-    parents = FrozenOrderedSet(
+    parents = FrozenOrderedSet.of(
         str(parent)
         for name in sources
         for parent in PurePosixPath(name).parents[:-1]
     )
-    directories = FrozenList(sorted(parents))
+    directories = FrozenList.of(sorted(parents))
     return _stage_inputs(root, directories=directories, contents=sources)
 
 
@@ -70,10 +70,10 @@ def _tree(root: Path, *, generated: Path | None = None) -> _Tree:
     if resolved(root) != root or not S_ISDIR(found.st_mode):
         raise OSError(root)
     entries = raised(tree_modes(root, generated=generated) > run)
-    directories = FrozenList(
+    directories = FrozenList.of(
         sorted(name for name, mode in entries.items() if S_ISDIR(mode))
     )
-    files = FrozenList(
+    files = FrozenList.of(
         sorted(name for name, mode in entries.items() if S_ISREG(mode))
     )
     if len(directories) + len(files) != len(entries):
@@ -114,7 +114,7 @@ class ProjectInputs:
         *,
         sources: OrderedSet[str],
     ) -> Effect[None, OSError]:
-        contents = FrozenOrderedDict(self.visible(sources))
+        contents = FrozenOrderedDict.of_pairs(self.visible(sources))
         return _stage_inputs(
             root, directories=self.tree.directories, contents=contents
         )
@@ -132,9 +132,9 @@ def read_project(
         case _:
             return None
     known = taken.sources | taken.settings
-    extra = FrozenList(name for name in tree.contents if name not in known)
+    extra = FrozenList.of(name for name in tree.contents if name not in known)
     if (
-        taken.tracked != FrozenOrderedSet(tree.contents)
+        taken.tracked != FrozenOrderedSet.of(tree.contents)
         or any(
             tree.contents.get(name) != data
             for group in (taken.sources, taken.settings)
@@ -143,7 +143,7 @@ def read_project(
         or any(indexed(name) or index_setting(name) for name in extra)
     ):
         return None
-    settings = FrozenOrderedDict(
+    settings = FrozenOrderedDict.of_pairs(
         (name, data)
         for name, data in tree.contents.items()
         if name not in taken.sources or name in taken.settings
@@ -151,5 +151,5 @@ def read_project(
     return ProjectInputs(
         tree=tree,
         selection=FrozenOrderedDict.of(selection),
-        captured=replace(taken, settings=settings),
+        captured=amend(taken, to(BuildSources, settings=settings)),
     )

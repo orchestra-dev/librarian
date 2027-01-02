@@ -78,7 +78,7 @@ def test_a_subagent_is_named_by_its_session_and_its_id() -> None:
     )
 
 
-@pytest.mark.parametrize("tool", FrozenList(("mcp__librarian__claim", "Bash")))
+@pytest.mark.parametrize("tool", FrozenList("mcp__librarian__claim", "Bash"))
 def test_a_librarian_tool_or_bash_call_names_its_caller(tool: str) -> None:
     payload = ToolCall(
         tool_name=tool,
@@ -169,7 +169,7 @@ def test_an_edit_that_does_not_apply_gives_nothing() -> None:
 
 
 def test_multi_edit_applies_each_edit_in_order() -> None:
-    edits = FrozenList((edit("a", "c"), edit("c = 1", "c = 3")))
+    edits = FrozenList(edit("a", "c"), edit("c = 1", "c = 3"))
     assert (
         new_content(
             "MultiEdit", tool_input=ToolInput(edits=edits), current=TEXT

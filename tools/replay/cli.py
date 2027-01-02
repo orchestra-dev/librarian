@@ -9,7 +9,7 @@ from tools.replay.program import history_main
 
 
 def main(arguments: Iterable[str] | None = None) -> int:
-    match FrozenList(arguments if arguments is not None else argv[1:]):
+    match FrozenList.of(arguments if arguments is not None else argv[1:]):
         case ["--correctness"]:
             return correctness.main(Path.cwd())
         case given:

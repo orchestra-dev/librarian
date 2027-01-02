@@ -12,7 +12,7 @@ def test_sources_are_counted_per_symbol_and_other_files_skipped() -> None:
         "lib.rs": b"fn f() {}\n",
     })
     counted = source_counts(sources, measures=BUILT_IN)
-    assert FrozenOrderedDict(counted) == FrozenOrderedDict.of({
+    assert FrozenOrderedDict.of_pairs(counted) == FrozenOrderedDict.of({
         "a.py::X": FrozenOrderedDict.of({
             TOKENS: 3,
             LINES: 1,

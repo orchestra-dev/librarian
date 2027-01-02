@@ -43,18 +43,16 @@ TEST_AMOUNT: Final = symbol("tests/test_billing.py::test_amount")
 BODY_EDIT: Final = BILLING.replace("sum(i.price", "math.fsum(i.price").encode()
 
 
-FILES: Final = FrozenOrderedDict[str, str]((
-    (P, BILLING),
-    ("caller.py", CALLER),
-    ("tests/test_billing.py", TESTS),
-))
+FILES: Final = FrozenOrderedDict[str, str](
+    (P, BILLING), ("caller.py", CALLER), ("tests/test_billing.py", TESTS)
+)
 
 
 def billing_contents() -> IndexContents:
     meta = index_meta(
         None,
         commands=FrozenList(),
-        sources=FrozenOrderedDict(
+        sources=FrozenOrderedDict.of_pairs(
             (path, text.encode()) for path, text in FILES.items()
         ),
     )
@@ -67,7 +65,7 @@ def billing_contents() -> IndexContents:
     input_decoded = decode_index(billing_index())
     assert isinstance(input_decoded, Ok)
     edges = scip_edges(input_decoded.value, meta=meta)
-    return IndexContents(edges=FrozenList((*edges, tested)), meta=meta)
+    return IndexContents(edges=FrozenList(*edges, tested), meta=meta)
 
 
 def librarian(

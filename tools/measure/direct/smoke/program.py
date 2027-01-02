@@ -4,7 +4,7 @@ from typing import Final
 
 from std.collections import FrozenOrderedDict, FrozenOrderedSet
 from std.files import read, resolved_path
-from std.record import replace
+from std.record import amend, to
 from std.result import raised
 
 from librarian.shell.runtime import run
@@ -101,17 +101,17 @@ def passing(arm: Arm) -> None:
         name="pass",
     )
     results = check_results(arm.folder / "pass.jsonl")
-    scopes = FrozenOrderedSet(
+    scopes = FrozenOrderedSet.of(
         (row.check, str(row.scope))
         for row in results.checks
         if row.status == "passed"
     )
-    expected = FrozenOrderedSet((
+    expected = FrozenOrderedSet(
         ("bool-rules", "."),
         ("fixture", "."),
         ("test", "test_example.py::test_first"),
         ("test", "test_example.py::test_second"),
-    ))
+    )
     stderr = raised((arm.folder / "pass.stderr") >> read(str) > run)
     if (
         execution.status
@@ -126,9 +126,12 @@ def failing(passing_arm: Arm) -> Arm:
     save_text(passing_arm.root / "example.py", FAILING)
     _ = git(passing_arm.root, passing_arm.env, "add", "example.py")
     _ = git(passing_arm.root, passing_arm.env, "commit", "-m", "failing")
-    arm = replace(
+    arm = amend(
         passing_arm,
-        checkout=checkout_identity(passing_arm.root, passing_arm.env),
+        to(
+            Arm,
+            checkout=checkout_identity(passing_arm.root, passing_arm.env),
+        ),
     )
     command = direct_command(arm.command.with_name("python"))
     execution = invoke(
@@ -137,10 +140,10 @@ def failing(passing_arm: Arm) -> Arm:
         name="fail",
     )
     results = check_results(arm.folder / "fail.jsonl")
-    rules = FrozenOrderedSet(
+    rules = FrozenOrderedSet.of(
         finding.rule for row in results.checks for finding in row.findings
     )
-    if execution.status != 1 or rules != FrozenOrderedSet(("bool-parameter",)):
+    if execution.status != 1 or rules != FrozenOrderedSet("bool-parameter"):
         message = f"Expected a Boolean finding in {arm.folder}"
         raise ValueError(message)
     return arm

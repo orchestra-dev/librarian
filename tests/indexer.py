@@ -34,7 +34,7 @@ class RecordedIndex:
         /,
         **_options: object,
     ) -> FrozenList[bytes]:
-        return FrozenList((self.data,))
+        return FrozenList(self.data)
 
     def index_dependency(
         self,

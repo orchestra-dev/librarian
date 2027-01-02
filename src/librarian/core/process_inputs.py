@@ -7,7 +7,7 @@ lazy from collections.abc import Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.consumers import related
-from std.record import record, replace
+from std.record import amend, record, to
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.closures import connected
@@ -27,7 +27,7 @@ def invocation_digest(
     *,
     environment: OrderedMapping[str, str],
 ) -> Digest:
-    inputs = FrozenList(command), FrozenList(environment.items())
+    inputs = FrozenList.of(command), FrozenList.of(environment.items())
     return content_digest(dumps(inputs, separators=(",", ":")).encode())
 
 
@@ -54,12 +54,12 @@ class FileCalls:
     arguments: FrozenOrderedDict[PurePosixPath, Digest]
 
     def program(self) -> Digest:
-        operations = FrozenList(self.operations.items())
+        operations = FrozenList.of(self.operations.items())
         data = dumps((self.context, operations), separators=(",", ":"))
         return content_digest(data.encode())
 
     def fingerprint(self) -> Digest:
-        entries = FrozenList(
+        entries = FrozenList.of(
             (str(path), digest) for path, digest in self.arguments.items()
         )
         return content_digest(
@@ -77,9 +77,9 @@ class FileCalls:
         self,
         previous: OrderedSequence[Evaluated],
     ) -> OrderedMapping[PurePosixPath, FrozenOrderedSet[str]]:
-        full = FrozenOrderedSet(self.operations)
-        compatible = FrozenList(
-            (item, FrozenOrderedSet(self._changed(item.calls)))
+        full = FrozenOrderedSet.of(self.operations)
+        compatible = FrozenList.of(
+            (item, FrozenOrderedSet.of(self._changed(item.calls)))
             for item in previous
             if item.calls.context == self.context and item.covered()
         )
@@ -88,7 +88,7 @@ class FileCalls:
             path: PurePosixPath,
             argument: Digest,
         ) -> FrozenOrderedSet[str]:
-            matches = FrozenList(
+            matches = FrozenList.of(
                 (item.outcomes.get(path, CallOutcome.INCOMPLETE), changed)
                 for item, changed in compatible
                 if item.calls.arguments.get(path) == argument
@@ -99,7 +99,7 @@ class FileCalls:
                 (changed for _, changed in matches), key=len, default=full
             )
 
-        return FrozenOrderedDict(
+        return FrozenOrderedDict.of_pairs(
             (path, needed(path, digest))
             for path, digest in self.arguments.items()
         )
@@ -129,7 +129,8 @@ class Evaluated:
         return (
             bool(self.calls.operations)
             and bool(self.calls.arguments)
-            and FrozenList(self.calls.arguments) == FrozenList(self.outcomes)
+            and FrozenList.of(self.calls.arguments)
+            == FrozenList.of(self.outcomes)
         )
 
     def results(self) -> Iterator[tuple[Digest, CallOutcome]]:
@@ -140,7 +141,10 @@ class Evaluated:
         )
 
     def fingerprint(self) -> Digest:
-        payload = self.calls.fingerprint(), FrozenList(self.outcomes.values())
+        payload = (
+            self.calls.fingerprint(),
+            FrozenList.of(self.outcomes.values()),
+        )
         return content_digest(dumps(payload, separators=(",", ":")).encode())
 
 
@@ -167,11 +171,11 @@ class FileAnalysis:
     interfaces: FrozenOrderedDict[PurePosixPath, Digest]
 
     def covered(self) -> bool:
-        checked = FrozenOrderedSet(self.checked)
+        checked = FrozenOrderedSet.of(self.checked)
         return (
             bool(checked)
             and len(checked) == len(self.checked)
-            and len(FrozenOrderedSet(self.ambient)) == len(self.ambient)
+            and len(FrozenOrderedSet.of(self.ambient)) == len(self.ambient)
             and all(path not in self.imports for path in self.ambient)
             and all(path in self.imports for path in (*checked, *self.shared))
             and all(
@@ -196,7 +200,7 @@ class FileAnalysis:
         ) ^ related()
         affected = connected(changes, edges=consumers)
         if any(path in affected for path in self.shared):
-            return FrozenOrderedSet(self.imports)
+            return FrozenOrderedSet.of(self.imports)
         return affected
 
     def limited(
@@ -207,10 +211,10 @@ class FileAnalysis:
     ) -> InterfaceMatch | None:
         if len(selected) == len(changes):
             return None
-        affected = FrozenOrderedSet(selected)
+        affected = FrozenOrderedSet.of(selected)
         if any(name in affected for name in self.shared):
             return None
-        guards = FrozenOrderedDict(
+        guards = FrozenOrderedDict.of_pairs(
             (name, digest)
             for name, digest in self.interfaces.items()
             if name in changes
@@ -218,11 +222,11 @@ class FileAnalysis:
         )
         if not guards:
             return None
-        remaining = FrozenOrderedSet(
+        remaining = FrozenOrderedSet.of(
             name for name in changes if name not in guards
         )
         required = self.affected(remaining) if remaining else remaining
-        checked = FrozenList(
+        checked = FrozenList.of(
             path for path in selected if path in guards or path in required
         )
         if checked == selected:
@@ -231,13 +235,13 @@ class FileAnalysis:
 
     def fingerprint(self) -> Digest:
         inputs = (
-            FrozenList(map(str, self.checked)),
+            FrozenList.of(map(str, self.checked)),
             sorted(
                 (str(path), sorted(map(str, providers)))
                 for path, providers in self.imports.items()
             ),
             sorted(map(str, self.shared)),
-            FrozenList(map(str, self.ambient)),
+            FrozenList.of(map(str, self.ambient)),
             sorted(
                 (str(name), digest) for name, digest in self.interfaces.items()
             ),
@@ -308,9 +312,9 @@ class Recheck:
         )
 
     def _reported(self, update: FileAnalysis, *, queries: FileQueries) -> bool:
-        selected = FrozenOrderedSet(update.checked)
+        selected = FrozenOrderedSet.of(update.checked)
         return (
-            FrozenOrderedSet(update.imports) == selected
+            FrozenOrderedSet.of(update.imports) == selected
             and all(path in selected for path in update.interfaces)
             and update.ambient == self.analysis.ambient
             and all(
@@ -332,18 +336,23 @@ class Recheck:
         combined = self.queries.merged(fresh.queries)
         if combined is None:
             return None
-        retained = FrozenOrderedDict(
+        retained = FrozenOrderedDict.of_pairs(
             (name, digest)
             for name, digest in self.analysis.interfaces.items()
             if name not in update.imports
         )
-        analysis = replace(
+        analysis = amend(
             self.analysis,
-            checked=update.checked,
-            imports=self.analysis.imports | update.imports,
-            interfaces=retained | update.interfaces,
+            to(
+                FileAnalysis,
+                checked=update.checked,
+                imports=self.analysis.imports | update.imports,
+                interfaces=retained | update.interfaces,
+            ),
         )
-        result = replace(fresh, queries=combined, analysis=analysis)
+        result = amend(
+            fresh, to(ExternalResult, queries=combined, analysis=analysis)
+        )
         return result if result.covered() else None
 
 

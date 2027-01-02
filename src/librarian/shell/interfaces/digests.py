@@ -17,6 +17,6 @@ def file_content_digest(path: Path) -> Effect[Digest, OSError]:
 def directory_listing(path: Path) -> Effect[FrozenList[str], OSError]:
     def names(opened: OpenDirectory) -> FrozenList[str]:
         entries = opened.listing()
-        return FrozenList(sorted(entries))
+        return FrozenList.of(sorted(entries))
 
     return in_directory(path, read=names)

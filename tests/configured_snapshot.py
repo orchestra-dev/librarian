@@ -14,7 +14,7 @@ from tests.settings_inputs import PYPROJECT
 from tests.support import PINS, regular, repo_path
 lazy from librarian.core.settings import SettingDigests
 
-TREE: Final = file_tree(FrozenList((repo_path(PYPROJECT), repo_path("a.py"))))
+TREE: Final = file_tree(FrozenList(repo_path(PYPROJECT), repo_path("a.py")))
 
 
 def settings(text: str, path_text: str = PYPROJECT) -> SettingDigests:
@@ -23,7 +23,7 @@ def settings(text: str, path_text: str = PYPROJECT) -> SettingDigests:
 
 
 def configs(settings: Iterable[tuple[RepoPath, SettingDigests]]) -> Configs:
-    return Configs.of(FrozenOrderedDict(settings))
+    return Configs.of(FrozenOrderedDict.of_pairs(settings))
 
 
 def snapshot(text: str) -> Snapshot:
@@ -36,6 +36,6 @@ def snapshot(text: str) -> Snapshot:
             edges=FrozenList(),
             configs=configs(((repo_path(PYPROJECT), settings(text)),)),
         ),
-        files=FrozenOrderedDict(((repo_path(PYPROJECT), regular(text)),)),
+        files=FrozenOrderedDict((repo_path(PYPROJECT), regular(text))),
         pins=PINS,
     )

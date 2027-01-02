@@ -11,7 +11,7 @@ from std.collections import (
     FrozenOrderedSet,
 )
 from std.consumers import grouped, related, tallied
-from std.record import record, replace
+from std.record import amend, record, to
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.closures import connected, fixed_point
@@ -158,7 +158,7 @@ def _total(counts: Iterable[Counts]) -> Counts:
     amounts = (pair for found in counts for pair in found.items()) ^ grouped(
         by=_name
     )
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (name, sum(amount for _, amount in pairs))
         for name, pairs in amounts.items()
     )
@@ -193,11 +193,11 @@ def _graph_node(
     profile: Profile,
 ) -> GraphNode:
     kind, file = _described(members, level=level)
-    counts = FrozenOrderedDict(
+    counts = FrozenOrderedDict.of_pairs(
         (category, _total(each.counts for each in found))
         for category, found in (members ^ grouped(by=_category_of)).items()
     )
-    packages = FrozenOrderedSet(each.package.name for each in members)
+    packages = FrozenOrderedSet.of(each.package.name for each in members)
     kinds = sorted(each.symbol.kind for each in members)
     return GraphNode(
         id=name,
@@ -260,14 +260,16 @@ def _reversed(links: Links) -> Links:
 
 
 def _trimmed(links: Links, _: None = None) -> Links:
-    targets = FrozenOrderedSet(
+    targets = FrozenOrderedSet.of(
         target for found in links.values() for target in found
     )
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (source, kept)
         for source, found in links.items()
         if source in targets
-        and (kept := FrozenOrderedSet(each for each in found if each in links))
+        and (
+            kept := FrozenOrderedSet.of(each for each in found if each in links)
+        )
     )
 
 
@@ -292,29 +294,29 @@ def cycles(links: Links) -> FrozenList[FrozenList[int]]:
     def joined(found: _Found, node: int) -> _Found:
         if node in found.seen:
             return found
-        start = FrozenOrderedSet((node,))
+        start = FrozenOrderedSet(node)
         ahead = connected(start, edges=core)
         behind = connected(start, edges=back)
-        members = FrozenOrderedSet(
+        members = FrozenOrderedSet.of(
             sorted(each for each in ahead if each in behind)
         )
         recurring = (
-            (FrozenList(members),) if _recurs(members, links=core) else ()
+            (FrozenList.of(members),) if _recurs(members, links=core) else ()
         )
         return _Found(
             seen=found.seen | members,
-            cycles=FrozenList((*found.cycles, *recurring)),
+            cycles=FrozenList(*found.cycles, *recurring),
         )
 
     return reduce(joined, sorted(core), _Found()).cycles
 
 
 def _cycled(node: GraphNode, *, cycle: int | None) -> GraphNode:
-    return replace(node, cycle=cycle)
+    return amend(node, to(GraphNode, cycle=cycle))
 
 
 def _categories(profile: Profile) -> OrderedSet[str]:
-    return FrozenOrderedSet((*(each.name for each in profile.categories), CODE))
+    return FrozenOrderedSet(*(each.name for each in profile.categories), CODE)
 
 
 def code_graph(
@@ -326,15 +328,15 @@ def code_graph(
 ) -> CodeGraph:
     placed = _placed(data, measured=measured, profile=profile, level=level)
     members = sorted((placed ^ grouped(by=_node_of)).items())
-    places = FrozenOrderedDict(
+    places = FrozenOrderedDict.of_pairs(
         (str(each.symbol.id), place)
         for place, (_, found) in enumerate(members)
         for each in found
     )
     linked = _linked(data, places=places, level=level)
-    links = FrozenList(_graph_links(linked))
+    links = FrozenList.of(_graph_links(linked))
     found = cycles(((link.source, link.target) for link in links) ^ related())
-    cycle_of = FrozenOrderedDict(
+    cycle_of = FrozenOrderedDict.of_pairs(
         (node, cycle) for cycle, nodes in enumerate(found) for node in nodes
     )
     nodes = (
@@ -343,10 +345,10 @@ def code_graph(
     )
     return CodeGraph(
         level=level,
-        measures=FrozenList(measure_names(profile)),
-        categories=FrozenList(_categories(profile)),
+        measures=FrozenList.of(measure_names(profile)),
+        categories=FrozenList.of(_categories(profile)),
         scales=profile.scales,
-        nodes=FrozenList(
+        nodes=FrozenList.of(
             _cycled(node, cycle=cycle_of.get(place))
             for place, node in enumerate(nodes)
         ),

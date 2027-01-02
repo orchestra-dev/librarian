@@ -22,14 +22,14 @@ from tests.test_scip_edges import DEFINITION, document, edges, occurrence
 
 @pytest.mark.parametrize(
     ("prefix", "column", "encoding"),
-    FrozenList((
+    FrozenList(
         ("x", 14, b""),
         ("é", 14, field_int(6, 2)),
         ("🟣", 15, b""),
         ("🟣", 17, field_int(6, 1)),
         ("é🟣", 16, field_int(6, 2)),
         ("é🟣", 15, field_int(6, 3)),
-    )),
+    ),
 )
 def test_a_reference_binds_to_the_definition_after_the_prefix(
     prefix: str,
@@ -39,12 +39,12 @@ def test_a_reference_binds_to_the_definition_after_the_prefix(
     source = position_index.probe(prefix, 7).encode()
     [edge] = edges(
         position_index.column_index(column, encoding),
-        FrozenOrderedDict(((PROBE, source),)),
+        FrozenOrderedDict((PROBE, source)),
     )
     assert edge.dst == symbol("test_probe.py::expected")
 
 
-@pytest.mark.parametrize("encoding", FrozenList((b"", field_int(6, 25))))
+@pytest.mark.parametrize("encoding", FrozenList(b"", field_int(6, 25)))
 def test_ambiguous_or_unsupported_columns_cannot_publish_an_index(
     tmp_path: Path,
     encoding: bytes,
@@ -61,14 +61,14 @@ def test_ambiguous_or_unsupported_columns_cannot_publish_an_index(
 
 @pytest.mark.parametrize(
     ("column", "encoding"),
-    FrozenList(((11, 2), (11, 1), (13, 1))),
+    FrozenList((11, 2), (11, 1), (13, 1)),
 )
 def test_a_column_inside_a_character_cannot_supply_a_binding(
     tmp_path: Path,
     column: int,
     encoding: int,
 ) -> None:
-    plan = detected(FrozenList((PROBE,)), project="probe")
+    plan = detected(FrozenList(PROBE), project="probe")
     data = position_index.column_index(column, field_int(6, encoding))
     files = position_index.build(
         tmp_path,
@@ -104,7 +104,7 @@ def test_a_retained_source_cannot_validate_new_incorrect_columns(
 def test_an_index_cannot_claim_utf16_positions_in_undecodable_source(
     tmp_path: Path,
 ) -> None:
-    plan = detected(FrozenList((PROBE,)), project="probe")
+    plan = detected(FrozenList(PROBE), project="probe")
     data = position_index.column_index(14, field_int(6, 2))
     files = position_index.build(
         tmp_path,
@@ -119,10 +119,11 @@ def test_an_incremental_update_checks_columns_against_the_new_source() -> None:
     taken = BuildSources(
         commit=None,
         sources=FrozenOrderedDict((
-            (PROBE, position_index.probe("🟣", 8).encode()),
+            PROBE,
+            position_index.probe("🟣", 8).encode(),
         )),
     )
-    files = FrozenList((PythonSourcePath(PROBE),))
+    files = FrozenList(PythonSourcePath(PROBE))
     original = position_index.column_index(14)
     assert (
         refreshed_index(
@@ -155,7 +156,7 @@ def test_both_ends_of_an_implicit_constructor_call_use_byte_columns() -> None:
         infos=field_int(6, 2),
     )
     data = index(source_document)
-    found = edges(data, FrozenOrderedDict((("a.py", source.encode()),)))
-    assert symbol("a.py::C.__init__") in FrozenOrderedSet(
+    found = edges(data, FrozenOrderedDict(("a.py", source.encode())))
+    assert symbol("a.py::C.__init__") in FrozenOrderedSet.of(
         edge.dst for edge in found
     )

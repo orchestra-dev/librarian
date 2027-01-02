@@ -17,7 +17,7 @@ from std.collections import (
 )
 from std.effect import effect
 from std.files import read, write
-from std.record import replace
+from std.record import amend, to
 from std.result import Ok, catching, raised
 
 from librarian.core.symbols import SymbolId
@@ -41,7 +41,7 @@ from librarian.shell.pytest_audit_trail import (
 from librarian.shell.runtime import run
 from librarian.shell.tracked_files import tracked_digests
 
-PROCESS_EVENTS: Final = FrozenOrderedSet((
+PROCESS_EVENTS: Final = FrozenOrderedSet(
     "subprocess.Popen",
     "os.exec",
     "os.fork",
@@ -52,29 +52,26 @@ PROCESS_EVENTS: Final = FrozenOrderedSet((
     "os.startfile",
     "os.startfile/2",
     "_winapi.CreateProcess",
-))
-NATIVE_EVENTS: Final = FrozenOrderedSet((
-    "ctypes.dlopen",
-    "ctypes.dlsym",
-    "mmap.__new__",
-    "sqlite3.connect",
-))
-NETWORK_EVENTS: Final = FrozenOrderedSet((
+)
+NATIVE_EVENTS: Final = FrozenOrderedSet(
+    "ctypes.dlopen", "ctypes.dlsym", "mmap.__new__", "sqlite3.connect"
+)
+NETWORK_EVENTS: Final = FrozenOrderedSet(
     "socket.connect",
     "socket.bind",
     "socket.getaddrinfo",
     "socket.gethostbyname",
     "socket.gethostbyaddr",
     "socket.sendto",
-))
-EFFECTS: Final = FrozenOrderedDict[str, AuditGap]((
+)
+EFFECTS: Final = FrozenOrderedDict[str, AuditGap](
     *((event, AuditGap.SUBPROCESS) for event in PROCESS_EVENTS),
     *((event, AuditGap.NATIVE_IO) for event in NATIVE_EVENTS),
     *((event, AuditGap.NETWORK) for event in NETWORK_EVENTS),
-))
-ACCESS_EVENTS: Final = FrozenOrderedSet((*EFFECTS, "open"))
+)
+ACCESS_EVENTS: Final = FrozenOrderedSet(*EFFECTS, "open")
 type Phase = Literal["setup", "call", "teardown"]
-PHASES: Final = FrozenOrderedSet[Phase](("setup", "call", "teardown"))
+PHASES: Final = FrozenOrderedSet[Phase]("setup", "call", "teardown")
 PROBE: Final = "librarian.pytest_reads.probe"
 AUDIT: Final = pytest.StashKey["_Audit"]()
 
@@ -146,7 +143,7 @@ def _inputs(trail: Path, *, session: str) -> AuditInputs | None:
 
 
 def _matches(inputs: AuditInputs, *, root: Path) -> bool:
-    expected = FrozenOrderedDict(inputs.files)
+    expected = FrozenOrderedDict.of_pairs(inputs.files)
     return tracked_digests(root, expected) == expected and paths_absent(
         root, map(str, inputs.absent)
     )
@@ -167,7 +164,7 @@ class _Audit:
         self.scope = ContextVar[SymbolId | None]("librarian_test", default=None)
         self.active = True
         self.probed = False
-        items_walk_stack = FrozenList(walk_stack(None))
+        items_walk_stack = FrozenList.of(walk_stack(None))
         backwards = reversed(items_walk_stack)
         outer, _ = next(backwards)
         self.owner = id(outer)
@@ -189,7 +186,7 @@ class _Audit:
             self.gap(AuditGap.SNAPSHOT_CHANGED)
 
     def gap(self, gap: AuditGap, *, test: SymbolId | None = None) -> None:
-        self.gaps |= FrozenOrderedSet(((test, gap),))
+        self.gaps |= FrozenOrderedSet((test, gap))
 
     def listen(self, event: str, arguments: Iterable[object]) -> None:
         if not self.active:
@@ -206,7 +203,7 @@ class _Audit:
             self.foreign_reads = True
             return
         if event == "open":
-            self._opened(FrozenList(arguments), frame=caller)
+            self._opened(FrozenList.of(arguments), frame=caller)
         else:
             self._touched(event, frame=caller)
 
@@ -242,28 +239,27 @@ class _Audit:
             case Ok(value=RepoPath() as path):
                 own = self.scope.get()
                 test = None if own is None or _module(frame) else own
-                self.reads |= FrozenOrderedSet((
-                    FileRead(path=path, test=test),
-                ))
+                self.reads |= FrozenOrderedSet(FileRead(path=path, test=test))
             case _:
                 self.gap(AuditGap.UNRESOLVED_PATH)
 
     def collect(self, item: pytest.Item) -> None:
         if not (identity := collected_symbol(item, root=self.root)):
             return
-        self.tests |= FrozenOrderedDict(((item.nodeid, identity),))
+        self.tests |= FrozenOrderedDict((item.nodeid, identity))
         if item.get_closest_marker("xfail") is None:
             return
-        self.nonpassing |= FrozenOrderedSet((item.nodeid,))
+        self.nonpassing |= FrozenOrderedSet(item.nodeid)
 
     def report(self, report: pytest.TestReport) -> None:
         seen = self.phases.get(report.nodeid, FrozenOrderedSet())
         if not report.passed or report.when in seen:
-            self.nonpassing |= FrozenOrderedSet((report.nodeid,))
+            self.nonpassing |= FrozenOrderedSet(report.nodeid)
         if report.failed:
-            self.failed |= FrozenOrderedSet((report.nodeid,))
+            self.failed |= FrozenOrderedSet(report.nodeid)
         self.phases |= FrozenOrderedDict((
-            (report.nodeid, seen | FrozenOrderedSet((report.when,))),
+            report.nodeid,
+            seen | FrozenOrderedSet(report.when),
         ))
 
     def result(self, nodeid: str) -> CaseResult:
@@ -280,11 +276,13 @@ class _Audit:
             self.gap(AuditGap.CONCURRENT_IO)
         if status not in TEST_RESULTS:
             self.gap(AuditGap.UNSUPPORTED_RUN)
-        cases = FrozenList(
+        cases = FrozenList.of(
             Case(
                 test=test,
                 result=self.result(nodeid),
-                gaps=FrozenList(gap for own, gap in self.gaps if own == test),
+                gaps=FrozenList.of(
+                    gap for own, gap in self.gaps if own == test
+                ),
             )
             for nodeid, test in self.tests.items()
         )
@@ -294,8 +292,8 @@ class _Audit:
             session=self.session,
             status=status,
             cases=cases,
-            reads=FrozenList(self.reads),
-            gaps=FrozenList(gap for own, gap in self.gaps if own is None),
+            reads=FrozenList.of(self.reads),
+            gaps=FrozenList.of(gap for own, gap in self.gaps if own is None),
         )
         raised(_write(self.trail, trail) > run)
 
@@ -317,9 +315,15 @@ def _module(frame: FrameType) -> bool:
 @effect
 async def _write(path: Path, trail: ReadTrail) -> Ok[None]:
     root = Path(trail.root)
-    paths = FrozenOrderedSet(root / str(read.path) for read in trail.reads)
+    paths = FrozenOrderedSet.of(root / str(read.path) for read in trail.reads)
     complete = (
-        replace(trail, gaps=FrozenList((*trail.gaps, AuditGap.UNRESOLVED_PATH)))
+        amend(
+            trail,
+            to(
+                ReadTrail,
+                gaps=FrozenList(*trail.gaps, AuditGap.UNRESOLVED_PATH),
+            ),
+        )
         if any(opened != opened.resolve() for opened in paths)
         else trail
     )

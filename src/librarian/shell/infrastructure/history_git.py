@@ -86,10 +86,10 @@ class GitHistory:
         objects: Iterable[Object],
     ) -> Oid:
         roots = _roots(previous)
-        changes = FrozenList(updates)
+        changes = FrozenList.of(updates)
         for update in changes:
             update.check(roots.get(update.name))
-        after = roots | FrozenOrderedDict(
+        after = roots | FrozenOrderedDict.of_pairs(
             (change.name, change.target) for change in changes
         )
         tree = (

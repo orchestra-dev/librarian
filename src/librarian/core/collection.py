@@ -16,7 +16,7 @@ from librarian.core.tree import ROOT, SEPARATOR, File, RepoPath, Segment
 
 CollectionGlob = NewType("CollectionGlob", str)
 
-PYTEST_CONFIGS: Final = FrozenOrderedSet((
+PYTEST_CONFIGS: Final = FrozenOrderedSet(
     Segment("pytest.toml"),
     Segment(".pytest.toml"),
     Segment("pytest.ini"),
@@ -24,9 +24,9 @@ PYTEST_CONFIGS: Final = FrozenOrderedSet((
     Segment("pyproject.toml"),
     Segment("tox.ini"),
     Segment("setup.cfg"),
-))
+)
 PYTHON_SUFFIX: Final = ".py"
-GLOB_MARKS: Final = FrozenOrderedSet(("*", "?", "["))
+GLOB_MARKS: Final = FrozenOrderedSet("*", "?", "[")
 
 
 @final
@@ -44,14 +44,11 @@ class CollectionSettings:
 
 
 DEFAULT_COLLECTION: Final = CollectionSettings(
-    files=FrozenList((
-        CollectionGlob("test_*.py"),
-        CollectionGlob("*_test.py"),
-    )),
-    classes=FrozenList(("Test",)),
-    functions=FrozenList(("test",)),
+    files=FrozenList(CollectionGlob("test_*.py"), CollectionGlob("*_test.py")),
+    classes=FrozenList("Test"),
+    functions=FrozenList("test"),
     paths=FrozenList(),
-    skipped=FrozenList((
+    skipped=FrozenList(
         "*.egg",
         ".*",
         "_darcs",
@@ -61,7 +58,7 @@ DEFAULT_COLLECTION: Final = CollectionSettings(
         "node_modules",
         "venv",
         "{arch}",
-    )),
+    ),
     ignored=FrozenOrderedSet(),
     ignored_globs=FrozenList(),
 )
@@ -86,16 +83,16 @@ class PytestDiscovery:
 
     @classmethod
     def at_root(cls, settings: CollectionSettings) -> PytestDiscovery:
-        return cls(settings=FrozenOrderedDict(((ROOT, settings),)))
+        return cls(settings=FrozenOrderedDict((ROOT, settings)))
 
     @property
     def python_roots(self) -> FrozenList[RepoPath]:
-        roots = FrozenOrderedSet(
+        roots = FrozenOrderedSet.of(
             root
             for _, settings in sorted(self.settings.items())
             for root in settings.pythonpath
         )
-        return FrozenList(roots)
+        return FrozenList.of(roots)
 
     def for_path(self, path: RepoPath) -> CollectionSettings:
         return next(
@@ -120,7 +117,7 @@ DEFAULT_DISCOVERY: Final = PytestDiscovery.at_root(DEFAULT_COLLECTION)
 
 
 def fixture_config(collection: PytestDiscovery) -> Digest:
-    settings = FrozenList(
+    settings = FrozenList.of(
         (
             str(root),
             local.functions,
@@ -128,16 +125,16 @@ def fixture_config(collection: PytestDiscovery) -> Digest:
             local.files,
             local.paths,
             local.skipped,
-            FrozenList(map(str, local.ignored)),
+            FrozenList.of(map(str, local.ignored)),
             local.ignored_globs,
-            FrozenList(map(str, local.pythonpath)),
+            FrozenList.of(map(str, local.pythonpath)),
         )
         for root, local in sorted(collection.settings.items())
     )
     return content_digest(
         dumps((
             settings,
-            FrozenList(map(str, collection.ignored)),
+            FrozenList.of(map(str, collection.ignored)),
             collection.ignored_globs,
         )).encode()
     )
@@ -147,7 +144,7 @@ def _within(path: RepoPath) -> FrozenList[RepoPath]:
     portion = islice(
         accumulate(path.parts, RepoPath.child, initial=ROOT), 1, None
     )
-    return FrozenList(portion)
+    return FrozenList.of(portion)
 
 
 def _matches(pattern: str, *, path: RepoPath) -> bool:
@@ -207,7 +204,7 @@ def _skipped(
 
 def collected_file(file: File, *, collection: CollectionSettings) -> bool:
     path = RepoPath(
-        parts=FrozenList(file.path.parts[len(collection.root.parts) :])
+        parts=FrozenList.of(file.path.parts[len(collection.root.parts) :])
     )
     return (
         file.role.collectable

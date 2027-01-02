@@ -3,19 +3,26 @@ lazy from pathlib import Path
 
 import pytest
 from std.collections import FrozenList
-from std.record import replace
+from std.record import amend, to
 
-from librarian.core.receipts import Checkout, Coverage, Refused, Step, coverage
+from librarian.core.receipts import (
+    Checkout,
+    Coverage,
+    Receipt,
+    Refused,
+    Step,
+    coverage,
+)
 from librarian.shell.execution import Runs, collect, record
 
 CHECKOUT: Final = Checkout(commit="commit", tree="tree", index="index")
 FIRST: Final = Step(project="part", stage="fast")
 LAST: Final = Step(project="part", stage="slow")
-BOTH: Final = FrozenList((FIRST, LAST))
+BOTH: Final = FrozenList(FIRST, LAST)
 
 
 def _fresh(*names: str) -> Coverage:
-    return Coverage(executions=FrozenList(names))
+    return Coverage(executions=FrozenList.of(names))
 
 
 def _runs(folder: Path) -> Runs:
@@ -50,7 +57,7 @@ def test_only_the_current_run_can_install_or_reuse_a_receipt(
     assert runs.accepted() is None
 
 
-@pytest.mark.parametrize("field", FrozenList(("commit", "tree", "index")))
+@pytest.mark.parametrize("field", FrozenList("commit", "tree", "index"))
 def test_each_checkout_projection_must_stay_fixed(
     tmp_path: Path,
     field: str,
@@ -60,12 +67,12 @@ def test_each_checkout_projection_must_stay_fixed(
     assert before is not None
     record(FIRST, run=before.run, folder=tmp_path, coverage=Coverage())
     record(LAST, run=before.run, folder=tmp_path, coverage=_fresh("pass"))
-    checked = replace(CHECKOUT, **{field: "changed"})
+    checked = amend(CHECKOUT, to(Checkout, **{field: "changed"}))
 
     def checkout() -> Checkout:
         return checked
 
-    changed = replace(runs, checkout=checkout)
+    changed = amend(runs, to(Runs, checkout=checkout))
     assert (
         changed.finish(before, folder=tmp_path, steps=BOTH) is Refused.CHANGED
     )
@@ -89,10 +96,12 @@ def test_read_only_import_requires_an_exact_checkout_and_no_local_run(
     remote = _runs(tmp_path / "remote")
     assert remote.accepted(imported=proof) == proof
     assert not remote.current.parent.exists()
-    assert remote.accepted(imported=replace(proof, run="")) is None
-    doubled = replace(proof, coverage=_fresh("same", "same"))
+    assert remote.accepted(imported=amend(proof, to(Receipt, run=""))) is None
+    doubled = amend(proof, to(Receipt, coverage=_fresh("same", "same")))
     assert remote.accepted(imported=doubled) is None
-    other = replace(proof, checkout=replace(CHECKOUT, tree="old"))
+    other = amend(
+        proof, to(Receipt, checkout=amend(CHECKOUT, to(Checkout, tree="old")))
+    )
     assert remote.accepted(imported=other) is None
 
 
@@ -154,7 +163,7 @@ def test_a_checkout_probe_cannot_confirm_a_superseded_receipt(
         _ = local.start()
         return CHECKOUT
 
-    assert replace(local, checkout=changed).accepted() is None
+    assert amend(local, to(Runs, checkout=changed)).accepted() is None
     remote = _runs(tmp_path / "other")
     remote.current.parent.mkdir()
 
@@ -162,7 +171,10 @@ def test_a_checkout_probe_cannot_confirm_a_superseded_receipt(
         _ = remote.start()
         return CHECKOUT
 
-    assert replace(remote, checkout=activated).accepted(imported=proof) is None
+    assert (
+        amend(remote, to(Runs, checkout=activated)).accepted(imported=proof)
+        is None
+    )
 
 
 def test_several_new_runs_cannot_revive_a_superseded_step(
@@ -186,7 +198,7 @@ def test_several_new_runs_cannot_revive_a_superseded_step(
 
 
 def test_a_mixed_receipt_depends_on_reusable_work_in_other_stages() -> None:
-    reusable = Coverage(bindings=FrozenList(("lint",)))
+    reusable = Coverage(bindings=FrozenList("lint"))
     fresh = _fresh("pytest")
     assert coverage((reusable,)) == Coverage()
     assert coverage((reusable, fresh)) == coverage((fresh, reusable))

@@ -21,7 +21,7 @@ from librarian.shell.file_reads import (
     stat_paths,
 )
 
-MODULES: Final = FrozenList[str]((
+MODULES: Final = FrozenList[str](
     "librarian.core.collection",
     "librarian.core.columns",
     "librarian.core.declarations",
@@ -68,7 +68,7 @@ MODULES: Final = FrozenList[str]((
     "tree_sitter_rust._binding",
     "tree_sitter_typescript",
     "tree_sitter_typescript._binding",
-))
+)
 
 
 def _inputs(data: OrderedMapping[str, bytes]) -> Iterator[bytes]:
@@ -98,7 +98,7 @@ def _stamped(files: OrderedMapping[str, Path]) -> ParserFiles:
     stats = stat_paths(files)
     if stats.keys() != files.keys():
         raise OSError
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (name, (path, file_stamp(found)))
         for name, path in files.items()
         if (found := stats.get(name)) is not None
@@ -107,7 +107,7 @@ def _stamped(files: OrderedMapping[str, Path]) -> ParserFiles:
 
 @lru_cache(maxsize=2)
 def _fingerprint(sources: ParserFiles, *, read: ReadParser) -> Digest:
-    files = FrozenOrderedDict(
+    files = FrozenOrderedDict.of_pairs(
         (name, path) for name, (path, _) in sources.items()
     )
     data = read(files)
@@ -133,7 +133,7 @@ class ParserIdentity:
         reader: ReadParser = read_paths,
     ) -> ParserIdentity:
         sources = _stamped(files)
-        paths = FrozenList(files.values())
+        paths = FrozenList.of(files.values())
         return cls(paths=paths, digest=_fingerprint(sources, read=reader))
 
     def current(self, files: OrderedMapping[str, Path]) -> Digest | None:
@@ -141,7 +141,7 @@ class ParserIdentity:
 
 
 def _paths(names: OrderedSequence[str] = MODULES) -> OrderedMapping[str, Path]:
-    return FrozenOrderedDict((name, _source(name)) for name in names)
+    return FrozenOrderedDict.of_pairs((name, _source(name)) for name in names)
 
 
 @cache
@@ -151,7 +151,7 @@ def _loaded(names: OrderedSequence[str]) -> ParserIdentity:
 
 @catching(OSError, ValueError)
 def _current(names: OrderedSequence[str]) -> Digest | None:
-    selected = FrozenList(names)
+    selected = FrozenList.of(names)
     return _loaded(selected).current(_paths(selected))
 
 
@@ -175,7 +175,7 @@ class _Remembered:
 
     @property
     def files(self) -> OrderedMapping[str, Path]:
-        return FrozenOrderedDict(
+        return FrozenOrderedDict.of_pairs(
             (name, path) for name, (path, _) in self.sources.items()
         )
 
@@ -193,7 +193,7 @@ def _remembered(names: OrderedSequence[str]) -> _Remembered:
 def _unchanged_digest(known: _Remembered) -> Steps[Digest | None, Never]:
     files = known.files
     stats = yield from observed(files, read=FILE_STAT)
-    now = FrozenOrderedDict(
+    now = FrozenOrderedDict.of_pairs(
         (name, (path, file_stamp(found)))
         for name, path in files.items()
         if (found := stats.get(name)) is not None
@@ -201,14 +201,14 @@ def _unchanged_digest(known: _Remembered) -> Steps[Digest | None, Never]:
     return (
         known.digest
         if now == known.sources
-        else implementation_digest(FrozenList(known.files))
+        else implementation_digest(FrozenList.of(known.files))
     )
 
 
 def implementation_digested(
     names: OrderedSequence[str],
 ) -> Effect[Digest | None]:
-    match catching(OSError, ValueError)(_remembered)(FrozenList(names)):
+    match catching(OSError, ValueError)(_remembered)(FrozenList.of(names)):
         case Ok(known):
             return _unchanged_digest(known)
         case _:
