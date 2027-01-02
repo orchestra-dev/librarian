@@ -1,6 +1,6 @@
 from asyncio import CancelledError
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from functools import partial
 from threading import get_ident
@@ -10,6 +10,7 @@ lazy from collections.abc import Generator
 from anyio import from_thread
 from std.effect import Steps, do
 from std.record import record, stateful
+from std.result import catching, raised
 lazy from std.effect import Effect
 
 from librarian.core.index_view import IndexPending
@@ -53,6 +54,18 @@ def observing(progress: IndexProgress | None) -> Generator[None]:
         yield
 
 
+def _completed[*A](callback: Callable[[*A], None], *given: *A) -> bool:
+    with suppress(CancelledError):
+        callback(*given)
+        return True
+    return False
+
+
+@catching(RuntimeError)
+def _on_loop[*A](callback: Callable[[*A], None], *given: *A) -> bool:
+    return from_thread.run_sync(_completed, callback, *given)
+
+
 @final
 @stateful
 class _AskingThread:
@@ -62,17 +75,8 @@ class _AskingThread:
         if get_ident() == self.ident:
             callback(*given)
             return
-
-        def attempt() -> CancelledError | None:
-            try:
-                callback(*given)
-            except CancelledError as cancelled:
-                return cancelled
-            return None
-
-        cancelled = from_thread.run_sync(attempt)
-        if cancelled is not None:
-            raise cancelled
+        if not raised(_on_loop(callback, *given)):
+            raise CancelledError
 
     def carried(self, progress: IndexProgress) -> IndexProgress:
         pending, release = progress.pending, progress.release
