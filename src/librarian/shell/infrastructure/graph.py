@@ -1750,11 +1750,7 @@ class GraphUpdate:
         contents: Callable[[], IndexInput],
     ) -> bool:
         db = self.db
-        previous = (
-            SCHEMA.get(db, key="stamp")
-            if self.parser and self.parser == SCHEMA.get(db, key=INDEX_PARSER)
-            else None
-        )
+        previous = self._previous()
         if previous == stamp:
             return False
         current = self._stamp(stamp)
@@ -1802,7 +1798,23 @@ class GraphUpdate:
         _insert(self.db, files=files, found=found)
         return found.parsed
 
-    def _retained(
+    def _previous(self) -> str | None:
+        db = self.db
+        if self.parser and self.parser == SCHEMA.get(db, key=INDEX_PARSER):
+            return SCHEMA.get(db, key="stamp")
+        return None
+
+    def wants_index(self, stamp: str) -> bool:
+        previous = self._previous()
+        current = self._stamp(stamp)
+        cached = previous is None and self.claim_cache is not None
+        return previous != stamp and (
+            current is None
+            or cached
+            or not self.history.target(f"indexes/2/{current}")
+        )
+
+    def _kept(
         self,
         prior: OrderedMapping[str, StoredFile],
     ) -> OrderedMapping[str, StoredFile]:
@@ -1810,8 +1822,25 @@ class GraphUpdate:
             self.db, key=SOURCE_PARSER
         ):
             return prior
-        SCHEMA.set(self.db, key=SOURCE_PARSER, value=self.parser or "")
         return FrozenOrderedDict()
+
+    def unread(
+        self,
+        present: OrderedMapping[str, FileStat],
+        *,
+        status: WorktreeStatus | None = None,
+    ) -> OrderedMapping[str, FileStat]:
+        stored = self._kept(_stored(self.db))
+        return to_read(stored, present=present, status=status)
+
+    def _retained(
+        self,
+        prior: OrderedMapping[str, StoredFile],
+    ) -> OrderedMapping[str, StoredFile]:
+        kept = self._kept(prior)
+        if not kept:
+            SCHEMA.set(self.db, key=SOURCE_PARSER, value=self.parser or "")
+        return kept
 
     def store(
         self,
@@ -1859,6 +1888,21 @@ class GraphUpdate:
         )
 
 
+def parser_changed() -> HistoryError:
+    return HistoryError(reason="Parser changed during graph update")
+
+
+@contextmanager
+def updating(store: GraphStore) -> Generator[GraphUpdate]:
+    parser = parser_digest()
+    with store.update(parser) as writer:
+        try:
+            yield writer
+        finally:
+            if parser is not None and parser != parser_digest():
+                raise parser_changed()
+
+
 @final
 @record
 class GraphStore(_GraphQueries):
@@ -1876,23 +1920,16 @@ class GraphStore(_GraphQueries):
         )
 
     @contextmanager
-    def updating(self) -> Generator[GraphUpdate]:
-        parser = parser_digest()
+    def update(self, parser: Digest | None) -> Generator[GraphUpdate]:
         with transaction(self.path) as db, connect(self.nodes) as objects:
             history = SQLiteHistory(db=objects)
             with history.writing():
-                try:
-                    yield GraphUpdate(
-                        db=db,
-                        history=history,
-                        parser=parser,
-                        claim_cache=self.claim_cache,
-                    )
-                finally:
-                    if parser is not None and parser != parser_digest():
-                        raise HistoryError(
-                            reason="Parser changed during graph update"
-                        )
+                yield GraphUpdate(
+                    db=db,
+                    history=history,
+                    parser=parser,
+                    claim_cache=self.claim_cache,
+                )
 
     def direct_uses(self, sources: EditSources) -> Graph:
         with connect(self.path) as db, db:

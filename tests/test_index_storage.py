@@ -72,7 +72,11 @@ from librarian.shell.graph_nodes import project_parses
 from librarian.shell.index_inputs import IndexDocuments
 from librarian.shell.index_progress import IndexProgress, observing, tracking
 from librarian.shell.index_wire import EncodedMeta
-from librarian.shell.infrastructure.graph import GraphStore, GraphUpdate
+from librarian.shell.infrastructure.graph import (
+    GraphStore,
+    GraphUpdate,
+    updating,
+)
 from librarian.shell.infrastructure.index.catalog import RETAINED
 from librarian.shell.infrastructure.index.commands import (
     CONFIG,
@@ -187,13 +191,13 @@ def test_reopening_keeps_only_snapshot_references_until_resolution(
     published = index_builds.publish(files, billing_index())
     graph = GraphStore.open(tmp_path / "graph.db")
     first = files.view()
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         assert writer.load_index(first.state.stamp, contents=first.load)
     reopened = index_builds.files(tmp_path)
     view = reopened.view()
     assert reopened.built() == reopened.last_build() == published
     assert view.state.stamp == first.state.stamp
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         assert not writer.load_index(view.state.stamp, contents=view.load)
     assert FrozenList.of(str(ref.path) for ref in published.files) == (
         "billing.py",
@@ -232,7 +236,7 @@ def test_an_edit_skips_cached_payloads_and_keeps_them_for_later_reads(
     graph = GraphStore.open(tmp_path / "graph.db")
     _ = index_builds.publish(files, ONE + TWO)
     first = files.view()
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         assert writer.load_index(first.state.stamp, contents=first.load)
     skipped = field_bytes(1, b"two.py")
     _damage_document(database, payload=skipped)
@@ -244,7 +248,7 @@ def test_an_edit_skips_cached_payloads_and_keeps_them_for_later_reads(
 
     _ = index_builds.publish(files, ONE + TWO + doc("added.py"))
     edited = files.view(decode=decode)
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         assert writer.load_index(edited.state.stamp, contents=edited.load)
     added = call("decode", field_bytes(1, b"added.py"))
     assert log.calls == FrozenList(added)
@@ -1772,7 +1776,7 @@ def test_a_host_shares_only_matching_tracked_parses_between_worktrees(
     ) -> int:
         graph = GraphStore.open(tmp_path / name)
         files = FrozenOrderedDict[str, bytes]((path, data))
-        with graph.updating() as writer:
+        with updating(graph) as writer:
             current = (
                 amend(writer, to(GraphUpdate, parser=parser))
                 if parser
