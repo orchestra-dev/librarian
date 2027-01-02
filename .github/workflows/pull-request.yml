@@ -5,10 +5,77 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verdict:
     name: gate / verdict
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      GIT_TERMINAL_PROMPT: "0"
     steps:
-      - run: echo "The merge queue verifies this pull request once, merged onto main." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: orchestra-dev/standards
+          ref: 2d64f8a1dd81f93d0f52df42e87ab450d8cfd1c0
+          path: .standards
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version-file: .standards/pyproject.toml
+
+      - working-directory: .standards
+        run: uv python install
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .standards/packages/typescript/src/standards_typescript/config/tools/package.json
+
+      - run: npm ci --ignore-scripts --prefix viewer
+
+      - run: uv sync --frozen
+
+      - name: Restore the pinned tools that main saved
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: librarian-tools-ubuntu-24.04-${{ hashFiles('.standards/checks.toml') }}
+          path: |
+            ${{ runner.temp }}/standards-tools
+            ~/.rustup/toolchains/nightly-*
+            ~/.rustup/update-hashes/nightly-*
+            ~/.cache/go-build
+            ~/go/pkg/mod
+
+      - name: Restore the indexers and dependency indexes that main saved
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: librarian-indexes-ubuntu-24.04-${{ hashFiles('uv.lock', '.standards/uv.lock', '.standards/.python-version', '.standards/packages/typescript/src/standards_typescript/config/tools/package.json') }}
+          path: |
+            ~/.cache/librarian/indexers
+            ~/.cache/librarian/deps
+
+      - name: Install tools for the static checks
+        env:
+          GOBIN: ${{ runner.temp }}/standards-tools
+        run: |
+          uv run --frozen -q --all-packages --project .standards/checks python -I -m checks.runtime.queue_tools
+          echo "$RUNNER_TEMP/standards-tools" >> "$GITHUB_PATH"
+
+      - name: Hide stored passes so every static check runs
+        run: |
+          git init --quiet --bare "$RUNNER_TEMP/no-passes.git"
+          git remote set-url origin "$RUNNER_TEMP/no-passes.git"
+          git remote set-url --push origin no-push
+
+      - name: Run the static checks on the merged tree
+        run: uv run --frozen -q --all-packages --project .standards/checks python -I -m checks run --static
