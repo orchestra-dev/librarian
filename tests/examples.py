@@ -57,6 +57,22 @@ def library_files() -> RecordingFiles:
     )
 
 
+def reach_files() -> RecordingFiles:
+    return RecordingFiles(
+        repo=ROOT / "tests/data/repos/reach",
+        metadata=ROOT / "tests/data/indexes/reach.json",
+        index=ROOT / "tests/data/indexes/reach.scip",
+    )
+
+
+def reach_after_files() -> RecordingFiles:
+    return RecordingFiles(
+        repo=ROOT / "tests/data/repos/reach-after",
+        metadata=ROOT / "tests/data/indexes/reach-after.json",
+        index=ROOT / "tests/data/indexes/reach-after.scip",
+    )
+
+
 def names_files() -> RecordingFiles:
     return RecordingFiles(
         repo=ROOT / "tests/data/repos/names",

@@ -717,6 +717,21 @@ UNPACK: Final = (
         (ORDERED, UNORDERED),
         (UNPACK, UNPACK.replace("cost", "amount")),
         (UNPACK, UNPACK.replace(", _", ", remainder")),
+        (UNPACK, UNPACK.replace("cost, _", "cost[0], _")),
+        (UNPACK, UNPACK.replace("cost, _", "cost")),
+        (UNPACK, UNPACK.replace("cost, _", "cost, tax, _")),
+        (UNPACK, UNPACK.replace("cost, _", "cost, __debug__")),
+        (UNPACK, UNPACK.replace("cost, _", "cost, cost")),
+        (UNPACK, UNPACK.replace("cost, _", "cost, pair")),
+        (UNPACK, UNPACK.replace("cost, _", "nonlocal cost\n    cost, _")),
+        (UNPACK, UNPACK.replace("pair\n", "read_pair()\n")),
+        (UNPACK, UNPACK.replace("pair\n", "fallback\n")),
+        (UNPACK, UNPACK.replace("return cost", "yield cost")),
+        (ORDERED, UNORDERED.replace("range(x)", "range(x + 1)")),
+        (ORDERED, UNORDERED.replace("sum(", "max(")),
+        (ORDERED, UNORDERED.replace("len(", "(size := len)(")),
+        (ORDERED, UNORDERED.replace("len(", "(lambda s: len(s))(")),
+        (ORDERED, UNORDERED.replace("return sum", "yield sum")),
         (
             UNPACK,
             UNPACK.replace("cost, _", "price, currency").replace(
@@ -725,7 +740,7 @@ UNPACK: Final = (
         ),
     ),
 )
-def test_a_typed_return_edit_only_reindexes_its_python_document(
+def test_a_typed_body_edit_only_reindexes_its_python_document(
     tmp_path: Path,
     before: str,
     edited: str,
@@ -772,26 +787,11 @@ def test_a_typed_return_edit_only_reindexes_its_python_document(
     ("before", "edited"),
     FrozenList(
         (UNPACK, UNPACK.replace("cost, _", "item.cost, _")),
-        (UNPACK, UNPACK.replace("cost, _", "cost[0], _")),
-        (UNPACK, UNPACK.replace("cost, _", "cost")),
-        (UNPACK, UNPACK.replace("cost, _", "cost, tax, _")),
-        (UNPACK, UNPACK.replace("cost, _", "cost, __debug__")),
-        (UNPACK, UNPACK.replace("cost, _", "cost, cost")),
-        (UNPACK, UNPACK.replace("cost, _", "cost, pair")),
         (UNPACK, UNPACK.replace("cost, _", "global cost\n    cost, _")),
-        (UNPACK, UNPACK.replace("cost, _", "nonlocal cost\n    cost, _")),
-        (UNPACK, UNPACK.replace("pair\n", "read_pair()\n")),
-        (UNPACK, UNPACK.replace("pair\n", "fallback\n")),
         (UNPACK, UNPACK.replace(" -> int", "")),
-        (UNPACK, UNPACK.replace("return cost", "yield cost")),
-        (ORDERED, UNORDERED.replace("range(x)", "range(x + 1)")),
-        (ORDERED, UNORDERED.replace("sum(", "max(")),
-        (ORDERED, UNORDERED.replace("len(", "(size := len)(")),
-        (ORDERED, UNORDERED.replace("len(", "(lambda s: len(s))(")),
-        (ORDERED, UNORDERED.replace("return sum", "yield sum")),
     ),
 )
-def test_a_changed_binding_or_return_contract_requires_a_full_index(
+def test_a_changed_contract_of_an_unindexed_module_requires_a_full_index(
     tmp_path: Path,
     before: str,
     edited: str,
@@ -813,13 +813,11 @@ def test_a_changed_binding_or_return_contract_requires_a_full_index(
     "source",
     FrozenList(
         DISCOUNTED.replace("-> int", "-> float"),
-        DISCOUNTED.replace("return", "yield"),
         DISCOUNTED.replace("return", "global default\n    return"),
         DISCOUNTED.replace(" -> int", ""),
         f"@memoize\n{DISCOUNTED}",
         f"import tax\n{DISCOUNTED}",
         f"{DISCOUNTED}\nTAX = 1\n",
-        DISCOUNTED.replace("x - 1", "cost(x)"),
     ),
 )
 def test_an_edit_that_can_change_resolution_rebuilds_the_whole_plan(
@@ -892,18 +890,49 @@ def test_new_resolution_inputs_prevent_reusing_a_typed_body(
     assert indexer.log.calls == FrozenList(full, full)
 
 
-def test_a_body_edit_alone_cannot_keep_an_unisolated_typescript_output(
+def _edited_beside_typescript(
     tmp_path: Path,
-) -> None:
+    *,
+    companion: bytes,
+) -> ShopIndex:
     root = index_builds.project(tmp_path)
     index_builds.shop(root)
     files = index_builds.files(tmp_path)
-    indexer = ShopIndex()
+    indexer = ShopIndex(companion=companion)
     _ = index_builds.shop_build(root, files=files, indexer=indexer)
     _ = (root / "item.py").write_text(DISCOUNTED)
     _ = index_builds.shop_build(root, files=files, indexer=indexer)
+    fresh = index_builds.files(root)
+    _ = index_builds.shop_build(root, files=fresh, indexer=ShopIndex())
+    assert files.view().contents() == fresh.view().contents()
+    assert (
+        index_builds.published(files).read_bytes()
+        == index_builds.published(fresh).read_bytes()
+    )
+    return indexer
+
+
+def test_a_body_edit_runs_typescript_again_to_confirm_its_output(
+    tmp_path: Path,
+) -> None:
+    indexer = _edited_beside_typescript(tmp_path, companion=index(UI))
+    item = FrozenList(PythonSourcePath("item.py"))
+    assert indexer.log.calls == FrozenList(
+        call("index", SHOP.python_files, SHOP.commands),
+        call("index", item, SHOP.commands),
+    )
+
+
+def test_a_typescript_output_that_moved_with_python_requires_a_full_index(
+    tmp_path: Path,
+) -> None:
+    moved = index(UI) + field_bytes(3, b"moved")
+    indexer = _edited_beside_typescript(tmp_path, companion=moved)
     full = call("index", SHOP.python_files, SHOP.commands)
-    assert indexer.log.calls == FrozenList(full, full)
+    item = FrozenList(PythonSourcePath("item.py"))
+    assert indexer.log.calls == FrozenList(
+        full, call("index", item, SHOP.commands), full
+    )
 
 
 def test_a_simultaneous_typescript_change_keeps_both_indexers(
