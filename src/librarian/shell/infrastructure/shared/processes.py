@@ -108,4 +108,5 @@ async def start_process(
         stdin=None if exact else INHERIT,
         env=process.variables(inherited),
     )
-    return raised(process.checked_output(raised(await launch)))
+    exited = raised(await launch)
+    return raised(process.checked_output(exited))
