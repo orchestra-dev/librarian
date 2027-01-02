@@ -15,6 +15,8 @@ from librarian.core.outcomes import Observed, Passed
 from librarian.shell.interfaces import cli
 from librarian.shell.outcome_plan import (
     OutcomePlan,
+    Revision,
+    UnitAddress,
     attest_plan,
     plan_json,
 )
@@ -22,8 +24,8 @@ from librarian.shell.outcome_scope import OUTCOME_SCOPE
 from librarian.shell.results import Results, outcomes_at
 from tests.support import push_head
 
-LIVE: Final = "1" * 64
-REMOVED: Final = "2" * 64
+LIVE: Final = UnitAddress("1" * 64)
+REMOVED: Final = UnitAddress("2" * 64)
 OTHER: Final = "3" * 40
 NO_ENVIRONMENT: Final = FrozenOrderedDict[str, str]()
 
@@ -40,7 +42,7 @@ def checkout(tmp_path: Path) -> Repository:
 
 def _plan(repository: Repository) -> OutcomePlan:
     return OutcomePlan(
-        commit=str(repository.head.peel(Commit).id),
+        commit=Revision(str(repository.head.peel(Commit).id)),
         keys=FrozenList(LIVE, REMOVED),
     )
 

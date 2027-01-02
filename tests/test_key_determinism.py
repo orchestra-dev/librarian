@@ -60,6 +60,8 @@ from librarian.shell.infrastructure.trees import TrackedTree
 from librarian.shell.interfaces.library import Keys, MapRun, verification_map
 from librarian.shell.outcome_plan import (
     OutcomePlan,
+    Revision,
+    UnitAddress,
     attest_plan,
     plan_json,
 )
@@ -350,9 +352,9 @@ def _share_checks(
     static: OrderedMapping[Unit, UnitKey],
 ) -> None:
     plan = OutcomePlan(
-        commit=str(shops.revision),
+        commit=Revision(shops.revision),
         keys=FrozenList.of(
-            key for key in static.values() if isinstance(key, str)
+            UnitAddress(key) for key in static.values() if isinstance(key, str)
         ),
     )
     attest_plan(Repository(shops.baseline), plan)

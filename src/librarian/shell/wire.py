@@ -1,4 +1,4 @@
-from typing import Annotated, Literal, assert_never, final
+from typing import Literal, assert_never, final
 
 from std.collections import FrozenList
 from std.record import record
@@ -317,7 +317,7 @@ class WirePassed:
 @record
 class WireFailed:
     kind: Literal["failed"]
-    findings: Annotated[FrozenList[WireFinding], Length(least=1)]
+    findings: Length[FrozenList[WireFinding]] = Length(least=1)
 
     @property
     def outcome(self) -> Failed:
