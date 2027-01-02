@@ -17,7 +17,12 @@ from librarian.core.declarations import AlwaysRuns
 from librarian.core.digests import content_digest
 from librarian.core.holds import unit_key
 from librarian.core.keys import Key
-from librarian.core.outcomes import Evidence, Observed, Passed
+from librarian.core.outcomes import (
+    Evidence,
+    NonDeterministic,
+    Observed,
+    Passed,
+)
 from librarian.core.reaches import execution_required
 from librarian.core.receipts import Coverage
 from librarian.core.tree import NotADirectory, Untracked
@@ -195,6 +200,12 @@ class Planned:
     def key(self) -> Key | None:
         return None if self.required is not None else self.fingerprint
 
+    @property
+    def needs_run(self) -> bool:
+        return self.required is not None or isinstance(
+            self.unit.subject, TestCase
+        )
+
 
 @record
 class Refusal:
@@ -266,7 +277,10 @@ class Plan:
         shared = (
             _binding(self.part, name=name, work=work)
             for name, work in self.checks.items()
-            if any(item.key is not None for item in work)
+            if any(
+                item.key is not None or isinstance(item.unit.subject, TestCase)
+                for item in work
+            )
         )
         return Coverage(
             executions=FrozenList.of(self.expected(local=local)),
@@ -284,8 +298,7 @@ def _demoted(item: Planned, rejected: OrderedSet[Key]) -> Planned:
 
 def _binding(part: Part, *, name: str, work: OrderedSequence[Planned]) -> str:
     covered = FrozenList.of(
-        (item.scope, item.fingerprint, item.required is not None)
-        for item in work
+        (item.scope, item.fingerprint, item.needs_run) for item in work
     )
     document = dumps(
         ("execution", str(part.path), name, covered), separators=(",", ":")
@@ -300,7 +313,7 @@ def _execution(
     work: OrderedSequence[Planned],
     local: LocalBinding | None,
 ) -> str | None:
-    if not any(item.required is not None for item in work):
+    if not any(item.needs_run for item in work):
         return None
     stamp = _binding(part, name=name, work=work)
     if local is None:
@@ -559,7 +572,13 @@ def _decide(
         case Execute():
             return Decision(item=item, result=purpose, evidence=found)
         case Verify():
-            return Decision(item=item, result=Unproven(), evidence=found)
+            ran = item.needs_run and stamp in purpose.executions
+            result = (
+                Passed()
+                if ran and not isinstance(found, NonDeterministic)
+                else Unproven()
+            )
+            return Decision(item=item, result=result, evidence=found)
         case _:
             assert_never(purpose)
 
