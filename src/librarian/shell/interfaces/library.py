@@ -366,7 +366,9 @@ class VerificationPlans(ABC):
         audited = FrozenOrderedSet.of(planned.audited_keys())
         if not audited:
             return planned
-        return planned.demoted(self.application.outcomes.rejected_reads(audited))
+        return planned.demoted(
+            self.application.outcomes.rejected_reads(audited)
+        )
 
     def decisions(
         self,
