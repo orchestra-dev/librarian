@@ -8,7 +8,7 @@ from typing import Final, Literal, final
 from pygit2 import Commit, Oid, Repository
 from std.codec import Json, Tags, Utf8
 from std.collections import FrozenList, FrozenOrderedDict
-from std.command import executed
+from std.command import Argv, executed
 from std.record import record
 from std.result import Err, raised
 
@@ -117,18 +117,16 @@ def _pull(remote: SnapshotRemote, *, number: int) -> PullRequest:
             reason="GitHub CLI is required for PR publication"
         )
     result = raised(
-        executed(
-            (
-                executable,
-                "api",
-                "--hostname",
-                "github.com",
-                "--jq",
-                PULL_FIELDS,
-                f"repos/{_project(remote.repository)}/pulls/{number}",
-            ),
-            env=environment,
+        Argv.of(
+            executable,
+            "api",
+            "--hostname",
+            "github.com",
+            "--jq",
+            PULL_FIELDS,
+            f"repos/{_project(remote.repository)}/pulls/{number}",
         )
+        >> executed(env=environment)
         > run
     )
     if result.status:

@@ -10,7 +10,7 @@ lazy from collections.abc import Iterator
 
 from pygit2 import Repository
 from std.collections import FrozenList, FrozenOrderedDict
-from std.command import INHERIT, MERGED, executed
+from std.command import INHERIT, MERGED, Argv, executed
 from std.effect import effect
 from std.files import read, unlinked
 from std.record import record, replace
@@ -170,8 +170,7 @@ class Runner:
             *OPTIONS,
             *arguments,
         ))
-        launch = executed(
-            invocation,
+        launch = Argv.of(*invocation) >> executed(
             cwd=self.root,
             env=self.environment
             | FrozenOrderedDict(((RESULT_ENV, str(destination)),)),

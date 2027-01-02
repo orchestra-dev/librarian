@@ -8,7 +8,7 @@ from typing import Final, final, override
 
 from std.codec import Json, Tags
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.command import Exited, executed
+from std.command import Argv, Exited, executed
 from std.effect import effect
 from std.record import error, record, replace
 from std.result import Err, Ok, raised, value
@@ -232,8 +232,8 @@ class _Fixture:
             ("CARGO_BUILD_JOBS", "1"),
             ("NO_COLOR", "1"),
         ))
-        result = await executed(
-            arguments, cwd=self.crate, env=environment
+        result = await (
+            Argv.of(*arguments) >> executed(cwd=self.crate, env=environment)
         ).limited(seconds=45)
         match result:
             case Ok():

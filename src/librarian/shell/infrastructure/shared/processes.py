@@ -7,7 +7,7 @@ lazy from collections.abc import Callable
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.command import CAPTURE, DISCARD, INHERIT, PARENT_STDERR, executed
+from std.command import CAPTURE, DISCARD, INHERIT, PARENT_STDERR, Argv, executed
 from std.effect import effect
 from std.record import record
 from std.result import Ok, raised, value
@@ -96,8 +96,7 @@ type Start = Callable[[Process], str]
 @effect
 async def _start(process: Process, *, inherited: ProcessEnvironment) -> Ok[str]:
     exact = process.inherit is Inherit.NONE
-    launch = executed(
-        process.arguments,
+    launch = Argv.of(*process.arguments) >> executed(
         cwd=process.cwd,
         stdout=process.stdout,
         stderr=DISCARD if process.output is ProcessOutput.SILENT else INHERIT,

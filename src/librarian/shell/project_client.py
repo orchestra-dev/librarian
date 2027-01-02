@@ -15,7 +15,7 @@ lazy from asyncio import Task
 from anyio import wait_readable, wait_writable
 from std import blocking, effect
 from std.collections import FrozenList, FrozenOrderedDict
-from std.command import detached, executed
+from std.command import Argv, detached, executed
 from std.result import Err, Ok, catching, raised, value
 
 from librarian.core.agents import AGENT_ENV, SESSION_ENV
@@ -77,7 +77,7 @@ async def project_address(session: Attachment) -> bytes:
         if session.ceiling
         else default
     )
-    found = raised(await executed(command, env=env))
+    found = raised(await (Argv.of(*command) >> executed(env=env)))
     repository = (
         found.stdout.removesuffix(b"\n")
         if not found.status

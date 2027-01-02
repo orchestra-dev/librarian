@@ -8,7 +8,7 @@ import pytest
 from pygit2 import Commit, Repository, Signature, init_repository
 from pygit2.enums import ResetMode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.command import executed
+from std.command import Argv, executed
 from std.record import record, replace
 from std.result import raised
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
@@ -247,8 +247,8 @@ def _audit_shop(
         _function_units(keys), root=root, directory=directory
     )
     found = raised(
-        executed(
-            (PYTHON, "-m", "pytest", "-p", PYTEST_READS),
+        Argv.of(PYTHON, "-m", "pytest", "-p", PYTEST_READS)
+        >> executed(
             cwd=root,
             env=FrozenOrderedDict.of(environ)
             | FrozenOrderedDict((

@@ -5,8 +5,7 @@ from subprocess import CalledProcessError
 from sys import stderr
 from typing import Final, final
 
-from std.collections import FrozenList
-from std.command import executed
+from std.command import Argv, executed
 from std.files import read, write
 from std.result import raised
 
@@ -23,7 +22,7 @@ class Options:
 
 def bundle() -> bytes:
     compiled = raised(
-        executed(FrozenList(("npm", "run", "--silent", "bundle")), cwd=VIEWER)
+        Argv.of("npm", "run", "--silent", "bundle") >> executed(cwd=VIEWER)
         > run
     )
     if compiled.stderr:

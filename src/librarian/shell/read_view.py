@@ -7,7 +7,7 @@ lazy from collections.abc import Callable
 
 from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.command import command, command_lines
+from std.command import Argv, checked, command_lines, executed
 from std.effect import effect
 from std.files import FileKind, read
 from std.record import record
@@ -166,7 +166,11 @@ class ReadView:
             if await anext(stream, None) != Ok(MOUNTED):
                 return Ok(None)
             result = await execute(mount)
-            release = command((UNMOUNT, "-u", str(mount)), env=ENV)
+            release = (
+                Argv.of(UNMOUNT, "-u", str(mount))
+                >> executed(env=ENV)
+                >> checked
+            )
             match await release:
                 case Err():
                     return Ok(None)

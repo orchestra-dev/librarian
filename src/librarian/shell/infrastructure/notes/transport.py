@@ -16,7 +16,7 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedMapping,
 )
-from std.command import Exited, executed
+from std.command import Argv, Exited, executed
 from std.record import stateful
 from std.result import Err, Ok, catching, raised
 
@@ -141,8 +141,8 @@ class SnapshotRemote:
         if git is None:
             raise SnapshotTransportError(action="find Git")
         return raised(
-            executed(
-                (git, f"--git-dir={self.repository.path}", *arguments),
+            Argv.of(git, f"--git-dir={self.repository.path}", *arguments)
+            >> executed(
                 cwd=Path(self.repository.workdir or self.repository.path),
                 env=_environment(self.environment),
             )

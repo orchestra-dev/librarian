@@ -17,7 +17,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.command import Stops, ToFile, executed
+from std.command import Argv, Stops, ToFile, executed
 from std.files import (
     ensured_directory,
     read,
@@ -196,7 +196,7 @@ def checked_command(
     env: OrderedMapping[str, str],
     *args: str,
 ) -> bytes:
-    result = raised(executed(FrozenList(args), cwd=folder, env=env) > run)
+    result = raised(Argv.of(*args) >> executed(cwd=folder, env=env) > run)
     if result.status:
         message = f"{next(iter(args))} exited {result.status}: {result.stderr.decode()}"
         raise RuntimeError(message)
@@ -299,8 +299,7 @@ def timed(
     env: OrderedMapping[str, str],
     prefix: Path,
 ) -> Execution:
-    invocation = executed(
-        FrozenList(command),
+    invocation = Argv.of(*command) >> executed(
         cwd=cwd,
         env=env,
         stops=Stops.GROUP,
@@ -559,8 +558,8 @@ def input_difference(fresh: Arm, other: Arm) -> str | None:
 def baseline_observer(arm: Arm) -> str | None:
     script = str(Path(__file__).with_name("pinned_observer"))
     result = raised(
-        executed(
-            FrozenList((str(arm.command.with_name("python")), "-I", script)),
+        Argv.of(str(arm.command.with_name("python")), "-I", script)
+        >> executed(
             cwd=arm.root,
             env=arm.env,
             stdout=ToFile(path=arm.folder / "observer.stdout", mode="truncate"),

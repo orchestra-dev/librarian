@@ -20,7 +20,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.command import INHERIT, MERGED, Stops, ToFile, executed
+from std.command import INHERIT, MERGED, Argv, Stops, ToFile, executed
 from std.effect import TimedOut, effect
 from std.files import read, write
 from std.record import replace
@@ -269,8 +269,7 @@ async def _run_process(
     started = monotonic()
     program, *arguments = launch.command
     command = FrozenList((_executable(program), *arguments))
-    execution = executed(
-        command,
+    execution = Argv.of(*command) >> executed(
         cwd=launch.cwd,
         env=launch.environment,
         stdin=INHERIT,
