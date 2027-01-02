@@ -13,6 +13,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import Exited
 from std.record import amend, record, to
 from std.result import raised
+from std.runtime import run
 lazy from std.collections import OrderedSequence
 
 from librarian.core.agents import AgentName
@@ -94,6 +95,7 @@ from librarian.shell.infrastructure.index.store import (
     DependencyIndexes,
     IndexFiles,
     IndexView,
+    busy,
 )
 from librarian.shell.infrastructure.shared.processes import Process
 from tests import index_builds, projections, settings_inputs
@@ -754,7 +756,7 @@ def test_a_build_joins_each_command_part_into_the_index(tmp_path: Path) -> None:
         "index.scip.analyses-v5",
         "index.scip.lock",
     ]
-    assert not files.busy()
+    assert not busy(files)
 
 
 def test_a_build_links_the_checkout_beside_its_python_environment(
@@ -1114,7 +1116,7 @@ def test_a_cancelled_waiter_cannot_run_or_record_an_index_failure(
                 indexer=runner,
                 snapshot=index_builds.no_sources,
             )
-        assert not files.busy()
+        assert not busy(files)
     assert files.status() == IndexStatus()
     assert not files.store.catalog_path.exists()
 
@@ -1350,7 +1352,7 @@ def test_linked_first_claims_can_read_one_graph_and_keep_separate_owners(
         assert second.tests == first.tests
         assert not _source_store(two).synced().files
         assert not _source_store(two).nodes.exists()
-        assert two.index_status().last_generation is None
+        assert raised(two.index_status() > run).last_generation is None
         assert two.release(AGENT_B) == 1
 
 
@@ -1744,7 +1746,7 @@ def test_publication_before_the_graph_write_reopens_the_compiler_result(
 
         _ = active.enter_context(tracking(publish))
         result = claim(server, "a", Aspect.BODY, TARGET)
-    assert server.index_status().last_generation
+    assert raised(server.index_status() > run).last_generation
     assert result.ok
     assert not result.warning
     assert server.held(AGENT_A) == result.granted
@@ -1841,10 +1843,10 @@ def test_an_edit_while_queued_never_launches_rust_on_the_old_source(
     worker = _queued_worker(tmp_path, observed=observed)
     prepared = _edit_while_waiting(worker, edits)
     assert not worker.held(AgentName("a"))
-    assert not worker.index_status().last_error
+    assert not raised(worker.index_status() > run).last_error
     if len(edits) > 1:
         assert prepared == IndexFailure(stage=IndexStage.INPUTS)
-        assert worker.index_status() == IndexStatus()
+        assert raised(worker.index_status() > run) == IndexStatus()
         assert observed.calls == FrozenList(call("prepare"), call("prepare"))
         return
     assert isinstance(prepared, PreparedGraph)

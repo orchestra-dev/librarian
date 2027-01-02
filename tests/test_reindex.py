@@ -27,6 +27,8 @@ from librarian.shell.infrastructure.index.store import (
     AnalysisStore,
     DependencyIndexes,
     IndexFiles,
+    busy,
+    started,
 )
 from tests.calls import CallLog, call
 from tests.indexer import EMPTY_INDEX
@@ -176,8 +178,8 @@ def test_a_held_lock_starts_nothing(tmp_path: Path) -> None:
 
     with files.store.lock_path.open("ab") as other:
         flock(other, LOCK_EX)
-        assert not files.start(start_while_held)
-    assert files.start(start_after_release)
+        assert not started(files, spawn=start_while_held)
+    assert started(files, spawn=start_after_release)
     assert spawned.calls == FrozenList(call("free"))
 
 
@@ -207,4 +209,4 @@ def test_a_build_that_finds_the_lock_held_builds_nothing(
             )
             is None
         )
-    assert not files.busy()
+    assert not busy(files)

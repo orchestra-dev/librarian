@@ -35,6 +35,7 @@ from librarian.shell.infrastructure.index.store import (
     SNAPSHOTS,
     Detached,
     IndexFiles,
+    busy,
 )
 from tests import index_builds
 from tests.calls import CallLog, call
@@ -329,11 +330,11 @@ def test_an_unreadable_document_cache_still_loads_the_index(
 
 def test_a_held_lock_is_busy(tmp_path: Path) -> None:
     files = index_builds.files(tmp_path)
-    assert not files.busy()
+    assert not busy(files)
     with files.store.lock_path.open("ab") as other:
         flock(other, LOCK_EX)
-        assert files.busy()
-    assert not files.busy()
+        assert busy(files)
+    assert not busy(files)
 
 
 @final

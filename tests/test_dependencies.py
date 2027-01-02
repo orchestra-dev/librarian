@@ -13,6 +13,8 @@ from std.collections import (
     OrderedSet,
 )
 from std.record import amend, field, stateful, to
+from std.result import raised
+from std.runtime import run
 
 from librarian.core import agents, units
 from librarian.core.agents import AgentName
@@ -278,6 +280,10 @@ class DependencyIndexer:
 
 
 TWO: Final = 2
+
+
+def _scanned(venv: Path, *, details: PackageDetails) -> Inventory:
+    return raised(Inventory.at(venv, details=details) > run)
 
 
 def _vcs(commit: str) -> str:
@@ -770,20 +776,20 @@ def test_cached_package_records_follow_file_presence_and_rewritten_metadata(
     info = f"{SITE}/demo-0.1.0.dist-info"
     _install(tmp_path, "demo", FrozenOrderedDict(("demo/a.py", "")))
     write_file(tmp_path, f"{info}/RECORD", 'demo/a.py,,\n"demo/b,c.py",,\n')
-    [first] = Inventory.at(
+    [first] = _scanned(
         tmp_path / ".venv", details=PackageDetails.CONTENTS
     ).packages
     assert first.files == FrozenList(DistributionFile("demo/a.py"))
     (tmp_path / SITE / "demo/a.py").unlink()
     write_file(tmp_path, f"{SITE}/demo/b,c.py", "")
-    [second] = Inventory.at(
+    [second] = _scanned(
         tmp_path / ".venv", details=PackageDetails.CONTENTS
     ).packages
     assert second.files == FrozenList(DistributionFile("demo/b,c.py"))
     write_file(tmp_path, f"{info}/RECORD", "demo/a.py,,\n")
     write_file(tmp_path, f"{info}/METADATA", "Name: demo\nVersion: 0.2.0\n")
     write_file(tmp_path, f"{info}/direct_url.json", _vcs(COMMIT))
-    [third] = Inventory.at(
+    [third] = _scanned(
         tmp_path / ".venv", details=PackageDetails.CONTENTS
     ).packages
     assert not third.files
@@ -942,10 +948,8 @@ def test_the_same_record_resolves_files_in_each_environment(
         write_file(root, f"{info}/RECORD", "demo/b.py,,\ndemo/a.py,,\n")
     target = other / SITE / "demo/a.py"
     (other / SITE / "demo/b.py").symlink_to(target)
-    [left] = Inventory.at(
-        first / ".venv", details=PackageDetails.CONTENTS
-    ).packages
-    [right] = Inventory.at(
+    [left] = _scanned(first / ".venv", details=PackageDetails.CONTENTS).packages
+    [right] = _scanned(
         other / ".venv", details=PackageDetails.CONTENTS
     ).packages
     assert left.files == FrozenList(DistributionFile("demo/a.py"))
@@ -953,11 +957,11 @@ def test_the_same_record_resolves_files_in_each_environment(
         DistributionFile("demo/b.py"), DistributionFile("demo/a.py")
     )
     target.unlink()
-    [removed] = Inventory.at(
+    [removed] = _scanned(
         other / ".venv", details=PackageDetails.CONTENTS
     ).packages
     assert not removed.files
-    assert Inventory.at(
+    assert _scanned(
         first / ".venv", details=PackageDetails.CONTENTS
     ).packages == FrozenList(left)
 

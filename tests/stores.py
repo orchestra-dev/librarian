@@ -15,8 +15,11 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
+from std.effect import settled
 from std.record import amend, field, record, stateful, to
+from std.result import Ok
 lazy from std.collections import OrderedSet
+lazy from std.effect import Effect
 
 from librarian.core.affects import RecordedTest
 from librarian.core.claims import (
@@ -95,6 +98,32 @@ def _digest(data: bytes | None) -> Digest | None:
     return blob_id(data) if data is not None else None
 
 
+@final
+class FakeReads:
+    def __init__(self, worktree: FakeWorktree) -> None:
+        self._worktree: Final = worktree
+
+    def status(self) -> Effect[WorktreeStatus]:
+        found = self._worktree.status()
+        return settled(Ok(found))
+
+    def contents(
+        self,
+        path_names: Iterable[str],
+    ) -> Effect[OrderedMapping[str, bytes]]:
+        found = self._worktree.contents(path_names)
+        return settled(Ok(found))
+
+    def digests(
+        self,
+        tree: FileTree,
+        *,
+        status: WorktreeStatus,
+    ) -> Effect[OrderedMapping[RepoPath, FileDigest]]:
+        found = self._worktree.digests(tree, status=status)
+        return settled(Ok(found))
+
+
 class _WorkingCopy(ABC):
     def __init__(self, root: Path, files: OrderedMapping[str, str]) -> None:
         self.root: Path = root
@@ -169,6 +198,10 @@ class _WorkingCopy(ABC):
 
 @final
 class FakeWorktree(_WorkingCopy):
+    @property
+    def reads(self) -> FakeReads:
+        return FakeReads(self)
+
     def relative(self, path: PurePath) -> str | None:
         return (
             path.relative_to(self.root).as_posix()
@@ -739,6 +772,14 @@ class FakeIndex:
     @staticmethod
     def status() -> IndexStatus:
         return IndexStatus()
+
+    @staticmethod
+    def reading_status() -> Effect[IndexStatus, OSError]:
+        return settled(Ok(IndexStatus()))
+
+    def viewing(self) -> Effect[FakeView]:
+        found = self.view()
+        return settled(Ok(found))
 
     def view(self) -> FakeView:
         self.views.add("view")

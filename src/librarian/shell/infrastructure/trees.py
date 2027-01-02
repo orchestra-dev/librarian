@@ -737,8 +737,8 @@ class _Projection:
         lock: ProjectLock,
     ) -> bool:
         venv = self.owner.venv
-        current = catching(InstallationError)(Inventory.at)
-        match found := current(venv, details=PackageDetails.CONTENTS):
+        scanning = Inventory.at(venv, details=PackageDetails.CONTENTS)
+        match found := scanning > run:
             case Err():
                 return False
             case _:
@@ -759,6 +759,10 @@ class _Projection:
             )
             == expected
         )
+
+
+def _packages(inventory: Inventory) -> OrderedSequence[Installed]:
+    return inventory.packages
 
 
 @final
@@ -790,8 +794,11 @@ class TrackedTree:
             else self.path / "venv"
         )
 
-    def provenance(self) -> FrozenList[Installed]:
-        return Inventory.at(self.venv, details=PackageDetails.METADATA).packages
+    def provenance(
+        self,
+    ) -> Effect[OrderedSequence[Installed], InstallationError]:
+        scanning = Inventory.at(self.venv, details=PackageDetails.METADATA)
+        return scanning >> _packages
 
     def interpreter(self) -> Interpreter | None:
         python = self.venv / "bin" / "python"
@@ -823,7 +830,7 @@ class TrackedTree:
         )
 
     @do
-    def _synced(self) -> Steps[TreeSync | EnvironmentFailed, Unplaced]:
+    def syncing(self) -> Steps[TreeSync | EnvironmentFailed, Unplaced]:
         _ = yield from self._state()
         done = yield from exclusively(
             self.path / "tree.lock", self._projection.updated()
@@ -831,7 +838,7 @@ class TrackedTree:
         return done
 
     def synced(self) -> TreeSync | EnvironmentFailed:
-        return raised(self._synced() > run)
+        return raised(self.syncing() > run)
 
     @contextmanager
     def indexing(

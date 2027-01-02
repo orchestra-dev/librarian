@@ -302,7 +302,7 @@ def test_a_cancelled_claim_keeps_completed_index_work_without_a_hold(
     ):
         _ = claim(first, "a", Aspect.BODY, TOTAL)
     assert not first.held(AS_A.name)
-    assert first.index_status().last_generation
+    assert raised(first.index_status() > runtime.run).last_generation
     other = InProcessLaunch(
         indexer=RecordedIndex(data=b"\xff"), commands=commands
     ).wired(librarian_at(repo))

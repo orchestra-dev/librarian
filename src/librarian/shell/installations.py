@@ -6,9 +6,10 @@ from io import StringIO
 from pathlib import Path, PurePosixPath
 from stat import S_ISREG
 from typing import Final, NotRequired, TypedDict, final
-lazy from collections.abc import Callable, Iterable, Iterator
+lazy from collections.abc import Callable, Iterable
 
 from iniconfig import IniConfig, ParseError
+from std import blocking, effect
 from std.codec import Json, JsonValue
 from std.collections import (
     FrozenList,
@@ -17,8 +18,8 @@ from std.collections import (
     OrderedSequence,
 )
 from std.consumers import duplicated
-from std.effect import do
-from std.files import FileKind, resolved_path
+from std.effect import do, settled
+from std.files import FileKind, file_stat, resolved_path
 from std.record import record
 from std.result import Err, Ok, catching, raised
 lazy from std.effect import Effect, Steps
@@ -35,12 +36,10 @@ from librarian.core.lockfiles import (
 from librarian.shell.file_reads import (
     FILE_BYTES,
     FILE_LSTAT,
-    FILE_STAT,
     OpenDirectory,
     directory_names,
     in_directory,
 )
-from librarian.shell.runtime import run
 lazy from librarian.core.packages import PackageName
 lazy from librarian.shell.file_reads import DirectoryReads
 
@@ -233,10 +232,10 @@ class Inventory:
         tracked: Iterable[str],
         details: PackageDetails,
         reads: DirectoryReads | None = None,
-    ) -> Inventory:
+    ) -> Effect[Inventory, InstallationError]:
         if uses_python(tracked):
             return cls.at(venv, details=details, reads=reads)
-        return cls(packages=FrozenList(), providers=FrozenOrderedDict())
+        return settled(Ok(NOTHING_INSTALLED))
 
     @classmethod
     def at(
@@ -245,12 +244,12 @@ class Inventory:
         *,
         details: PackageDetails,
         reads: DirectoryReads | None = None,
-    ) -> Inventory:
-        match observed := _inventory(venv, details=details, reads=reads):
-            case Err():
-                raise InstallationError(venv) from observed.error
-            case _:
-                packages = observed.value
+    ) -> Effect[Inventory, InstallationError]:
+        scanning = _inventory(venv, details=details, reads=reads)
+        return (scanning >> cls._of).failing_as(partial(_invalid, venv))
+
+    @classmethod
+    def _of(cls, packages: OrderedMapping[str, _Package]) -> Inventory:
         return cls(
             packages=FrozenList.of(
                 item.installed for item in packages.values()
@@ -263,48 +262,67 @@ class Inventory:
         )
 
 
-@catching(OSError, ValueError, ParseError, Error)
+NOTHING_INSTALLED: Final = Inventory(
+    packages=FrozenList(), providers=FrozenOrderedDict()
+)
+type Unscanned = OSError | ValueError | ParseError | Error
+
+
+def _invalid(venv: Path, _error: Unscanned) -> InstallationError:
+    return InstallationError(venv)
+
+
+@do
 def _inventory(
     venv: Path,
     *,
     details: PackageDetails,
     reads: DirectoryReads | None,
-) -> OrderedMapping[str, _Package]:
-    sites = raised(site_packages(venv))
-    packages = FrozenOrderedDict.of_pairs(
-        item
+) -> Steps[OrderedMapping[str, _Package], Unscanned]:
+    sites = yield from blocking.call(partial(site_packages, venv))
+    scanning = (
+        _packages(parent, venv=venv, details=details, reads=reads)
         for parent in sorted(sites)
-        for item in _packages(parent, venv=venv, details=details, reads=reads)
+    )
+    found = yield from effect.collected(scanning)
+    packages = FrozenOrderedDict.of_pairs(
+        item for site in found for item in site
     )
     names = (package.installed.name for package in packages.values())
     if repeated := (names ^ duplicated(at_most=1)):
-        raise ValueError(repeated)
+        refused = yield from Err(ValueError(repeated))
+        return refused
     return packages
 
 
 @do
-def _located_listing[T](
+def _located_listing[T, E](
     parent: Path,
     *,
-    listed: Callable[[Path], Effect[T, OSError]],
-) -> Steps[T, OSError]:
+    listed: Callable[[Path], Effect[T, E]],
+) -> Steps[T, E | OSError]:
     location = yield from (parent >> resolved_path)
     found = yield from listed(location)
     return found
 
 
+type _Site = OrderedSequence[tuple[str, _Package]]
+NO_PACKAGES: Final = FrozenList[tuple[str, _Package]]()
+
+
+@do
 def _packages(
     parent: Path,
     *,
     venv: Path,
     details: PackageDetails,
     reads: DirectoryReads | None,
-) -> Iterator[tuple[str, _Package]]:
-    match found := FILE_STAT(parent):
-        case Err(FileNotFoundError() | NotADirectoryError()):
-            return iter(())
-        case _:
-            _ = raised(found)
+) -> Steps[_Site, Unscanned]:
+    present = yield from (
+        (parent >> file_stat).on(FileNotFoundError) | Ok(None)
+    ).on(NotADirectoryError) | Ok(None)
+    if present is None:
+        return NO_PACKAGES
     relative = parent.relative_to(venv)
 
     def package(info: Path, *, location: Path, site: OpenDirectory) -> _Package:
@@ -318,6 +336,7 @@ def _packages(
             else None,
         )
 
+    @catching(ValueError, ParseError, Error)
     def capture(
         location: Path,
         site: OpenDirectory,
@@ -331,11 +350,10 @@ def _packages(
             if name.endswith(".dist-info")
         )
 
-    def listed(
-        location: Path,
-    ) -> Effect[OrderedSequence[tuple[str, _Package]], OSError]:
+    def listed(location: Path) -> Effect[_Site, Unscanned]:
         return in_directory(
             parent, read=partial(capture, location), reads=reads
         )
 
-    return iter(raised(_located_listing(parent, listed=listed) > run))
+    found = yield from _located_listing(parent, listed=listed)
+    return found

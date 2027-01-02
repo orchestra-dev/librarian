@@ -16,9 +16,11 @@ from std.collections import (
     OrderedSequence,
     OrderedSet,
 )
+from std.effect import do
 from std.record import amend, record, to
 from std.result import Err, Ok, Result, catching
 from std.schema import Malformed
+lazy from std.effect import Effect, Steps
 
 from librarian.core.collection import (
     DEFAULT_COLLECTION,
@@ -1044,6 +1046,9 @@ def _table(
 
 
 type SourceBatch = Callable[[OrderedSequence[str]], OrderedMapping[str, bytes]]
+type SourceReads = Callable[
+    [OrderedSequence[str]], Effect[OrderedMapping[str, bytes]]
+]
 
 
 @final
@@ -1089,18 +1094,44 @@ class ConfigReads:
     def value(self, path: RepoPath) -> ConfigValue | None:
         return self._value(path, data=self.data(path))
 
+    @do
+    def loading(
+        self,
+        paths: Iterable[RepoPath],
+        *,
+        contents: SourceReads,
+    ) -> Steps[None, Never]:
+        missing = FrozenList.of(
+            path for path in paths if path not in self._bytes
+        )
+        if not missing:
+            return None
+        names = FrozenList.of(map(str, missing))
+        found = yield from contents(names)
+        self._bytes |= FrozenOrderedDict.of_pairs(
+            (path, found.get(str(path))) for path in missing
+        )
+        return None
+
     @cached_property
-    def collection(self) -> PytestDiscovery | Miscollected:
+    def _collecting(self) -> OrderedSet[RepoPath]:
         configs = (
             parse_path(name)
             for name in self.tracked
             if PurePosixPath(name).name in PYTEST_CONFIGS
         )
-        paths = FrozenOrderedSet.of(
+        return FrozenOrderedSet.of(
             path
             for path in configs
             if isinstance(path, RepoPath) and classify(path).role.collectable
         )
+
+    def collecting(self) -> OrderedSet[RepoPath]:
+        return self._collecting | FrozenOrderedSet(PYPROJECT_PATH)
+
+    @cached_property
+    def collection(self) -> PytestDiscovery | Miscollected:
+        paths = self._collecting
         self.load(paths)
         return _collection_settings(paths, reads=self)
 
@@ -1250,17 +1281,21 @@ def _collection_settings(
     return collection
 
 
+def conftest_paths(files: Iterable[File]) -> OrderedSequence[RepoPath]:
+    return FrozenList.of(
+        file.path
+        for file in files
+        if file.path.name in CONFTESTS and file.role.collectable
+    )
+
+
 def collection_ignores(
     collection: PytestDiscovery,
     *,
     files: Iterable[File],
     reads: ConfigReads,
 ) -> PytestDiscovery:
-    conftests = FrozenList.of(
-        file.path
-        for file in files
-        if file.path.name in CONFTESTS and file.role.collectable
-    )
+    conftests = conftest_paths(files)
     reads.load(conftests)
     ignores = FrozenList.of(
         collect_ignore(source, directory=path.parent)
