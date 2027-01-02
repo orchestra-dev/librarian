@@ -77,6 +77,7 @@ NATIVE_EVENTS: Final = FrozenOrderedSet(
     "ctypes.dlopen", "ctypes.dlsym", "mmap.__new__", "sqlite3.connect"
 )
 INSTALLED: Final = "librarian.pytest_reads.installed"
+UNRESOLVED: Final = "librarian.pytest_reads.unresolved"
 NETWORK_EVENTS: Final = FrozenOrderedSet(
     "socket.connect",
     "socket.bind",
@@ -90,6 +91,7 @@ EFFECTS: Final = FrozenOrderedDict[str, AuditGap](
     *((event, AuditGap.NATIVE_IO) for event in NATIVE_EVENTS),
     *((event, AuditGap.NETWORK) for event in NETWORK_EVENTS),
     (INSTALLED, AuditGap.INSTALLED_READS),
+    (UNRESOLVED, AuditGap.UNRESOLVED_PATH),
 )
 ACCESS_EVENTS: Final = FrozenOrderedSet(*EFFECTS, "open", "os.mkdir")
 type Phase = Literal["setup", "call", "teardown"]
@@ -363,11 +365,11 @@ class _Audit:
             case [str() | bytes() as target, mode, _]:
                 name = fsdecode(target)
                 if mode is None and not Path(name).is_absolute():
-                    self.gap(AuditGap.UNRESOLVED_PATH)
+                    self._touched(UNRESOLVED, frame=frame)
                 else:
                     self._record(name, frame=frame)
             case _:
-                self.gap(AuditGap.UNRESOLVED_PATH)
+                self._touched(UNRESOLVED, frame=frame)
 
     def _made(self, arguments: OrderedSequence[object]) -> None:
         match arguments:
@@ -396,7 +398,7 @@ class _Audit:
                 own = self.scopes.owner(frame)
                 self.reads |= FrozenOrderedSet((own, path))
             case _:
-                self.gap(AuditGap.UNRESOLVED_PATH)
+                self._touched(UNRESOLVED, frame=frame)
 
     def collect(self, item: pytest.Item) -> None:
         if not (identity := collected_symbol(item, root=self.root)):

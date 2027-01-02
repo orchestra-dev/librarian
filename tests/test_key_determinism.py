@@ -1001,7 +1001,7 @@ def test_installed_library_reads_block_reuse_without_a_lock_file_in_the_key(
     assert not _matching_functions(keys)
 
 
-def test_a_file_outside_the_repository_that_the_run_did_not_create_blocks_reuse(
+def test_a_file_from_outside_the_repository_rejects_only_tests_reading_it(
     tmp_path: Path,
     tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
@@ -1015,8 +1015,9 @@ def test_a_file_outside_the_repository_that_the_run_did_not_create_blocks_reuse(
 import pytest
 
 @pytest.fixture(autouse=True)
-def reaching():
-    assert Path({str(foreign)!r}).read_text()
+def reaching(request):
+    if request.node.originalname == "test_quote":
+        assert Path({str(foreign)!r}).read_text()
 """
     )
     _committed(Repository(root), "Track the pytest configuration")
@@ -1024,11 +1025,10 @@ def reaching():
     execution = _audit_shop(
         keys, root, directory=tmp_path, environment=shops.environment
     )
-    result = keys.pytest.audit(
-        execution, commit=shops.revision, enforced=ENFORCED
-    )
-    assert result.gaps == (AuditGap.UNRESOLVED_PATH,)
-    assert not _matching_functions(keys)
+    _ = keys.pytest.audit(execution, commit=shops.revision, enforced=ENFORCED)
+    assert _matching_functions(keys) == (
+        REACHING_RATES | REACHING_SCALE
+    ) - FrozenOrderedSet("pytest:tests/test_billing.py::test_quote")
 
 
 def test_a_nested_project_records_tests_and_reads_from_the_repository_root(
