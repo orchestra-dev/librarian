@@ -7,4 +7,4 @@ reason = "index_status sends this field to agents, which read when the current i
 [[exception]]
 path = ".github/workflows/pull-request.yml"
 rule = "workflows/verify-only"
-reason = "external-caller: GitHub builds the tree a pull request would put on main and is the only caller that has it before the merge queue does. The merge queue stays the gate and runs every check. This job runs the static checks on that tree first, with stored passes hidden and nothing published, so a finding shows on the pull request and does not wait for the queue."
+reason = "external-caller: GitHub builds the tree a pull request would put on main and is the only caller that has it before the merge queue does. The merge queue stays the gate and runs every check. This job runs the static checks on that tree first, reusing the passes stored for main and publishing none, so a finding shows on the pull request and does not wait for the queue."
