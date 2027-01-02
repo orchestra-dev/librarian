@@ -1,5 +1,5 @@
 import sys
-from contextvars import ContextVar
+from contextlib import contextmanager
 from os import (
     O_CREAT,
     O_EXCL,
@@ -14,9 +14,10 @@ from os import (
 from pathlib import Path
 from sys import addaudithook, audit, base_prefix, prefix
 from sysconfig import get_path
+from threading import active_count
 from traceback import walk_stack
 from typing import Final, Literal, final
-lazy from collections.abc import Generator, Iterable
+lazy from collections.abc import Generator, Iterable, Iterator
 lazy from types import CodeType, FrameType
 
 import pytest
@@ -26,11 +27,12 @@ from std.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
+    OrderedMapping,
     OrderedSequence,
 )
 from std.effect import effect
 from std.files import File
-from std.record import amend, to
+from std.record import amend, record, to
 from std.result import Ok, catching, raised
 
 from librarian.core.symbols import SymbolId
@@ -89,12 +91,20 @@ EFFECTS: Final = FrozenOrderedDict[str, AuditGap](
     *((event, AuditGap.NETWORK) for event in NETWORK_EVENTS),
     (INSTALLED, AuditGap.INSTALLED_READS),
 )
-MAKE_DIRECTORY: Final = "os.mkdir"
-ACCESS_EVENTS: Final = FrozenOrderedSet(*EFFECTS, "open", MAKE_DIRECTORY)
+ACCESS_EVENTS: Final = FrozenOrderedSet(*EFFECTS, "open", "os.mkdir")
 type Phase = Literal["setup", "call", "teardown"]
 PHASES: Final = FrozenOrderedSet[Phase]("setup", "call", "teardown")
 PROBE: Final = "librarian.pytest_reads.probe"
 AUDIT: Final = pytest.StashKey["_Audit"]()
+
+
+@final
+@record
+class Shared:
+    fixture: str
+
+
+type Owner = SymbolId | Shared
 
 
 def _loader(frame: FrameType) -> bool:
@@ -207,24 +217,73 @@ def _matches(inputs: AuditInputs, *, root: Path) -> bool:
 
 
 @final
+class _Scopes:
+    def __init__(self) -> None:
+        self.current: Owner | None = None
+        self.alone = False
+        self.untraced = False
+        self.names: FrozenOrderedSet[str] | None = None
+        self.used = FrozenOrderedDict[str, FrozenOrderedSet[str]]()
+
+    def switch(self, owner: Owner | None) -> None:
+        self.current = owner
+        self.alone = owner is not None and active_count() == 1
+
+    def owner(self, frame: FrameType) -> Owner | None:
+        return None if _module(frame) or _kept(frame) else self.current
+
+    @contextmanager
+    def within(self, owner: Owner | None) -> Generator[None]:
+        outer = self.current
+        self.switch(owner)
+        try:
+            yield
+        finally:
+            self.switch(outer)
+
+    def finished(self, nodeid: str) -> None:
+        if self.names is not None:
+            self.used |= FrozenOrderedDict((nodeid, self.names))
+        self.names = None
+
+    def tests(
+        self,
+        owner: Owner | None,
+        *,
+        collected: OrderedMapping[str, SymbolId],
+    ) -> Iterator[SymbolId | None]:
+        match owner:
+            case Shared(fixture=name) if not self.untraced:
+                yield from (
+                    test
+                    for nodeid, test in collected.items()
+                    if name in self.used.get(nodeid, FrozenOrderedSet(name))
+                )
+            case Shared() | None:
+                yield None
+            case _:
+                yield owner
+
+
+@final
 class _Audit:
     def __init__(self, root: Path, *, trail: Path, session: str) -> None:
         self.root = root
         self.trail = trail
         self.session = session
-        self.reads = FrozenOrderedSet[FileRead]()
+        self.reads = FrozenOrderedSet[tuple[Owner | None, RepoPath]]()
         self.folders = FrozenOrderedSet[Path]()
         self.files = FrozenOrderedSet[Path]()
-        self.gaps = FrozenOrderedSet[tuple[SymbolId | None, AuditGap]]()
+        self.gaps = FrozenOrderedSet[tuple[Owner | None, AuditGap]]()
+        self.scopes = _Scopes()
         self.tests = FrozenOrderedDict[str, SymbolId]()
         self.phases = FrozenOrderedDict[str, FrozenOrderedSet[Phase]]()
         self.nonpassing = FrozenOrderedSet[str]()
         self.failed = FrozenOrderedSet[str]()
-        self.scope = ContextVar[SymbolId | None]("librarian_test", default=None)
         self.active = True
         self.probed = False
         [*_, (outer, _)] = walk_stack(None)
-        self.owner = id(outer)
+        self.outer = id(outer)
         self.foreign_reads = False
         self.inputs = _inputs(trail, session=session)
         self.check_inputs()
@@ -242,34 +301,31 @@ class _Audit:
         elif not _matches(self.inputs, root=self.root):
             self.gap(AuditGap.SNAPSHOT_CHANGED)
 
-    def gap(self, gap: AuditGap, *, test: SymbolId | None = None) -> None:
-        self.gaps |= FrozenOrderedSet((test, gap))
+    def gap(self, gap: AuditGap, *, owner: Owner | None = None) -> None:
+        self.gaps |= FrozenOrderedSet((owner, gap))
 
     def listen(self, event: str, arguments: Iterable[object]) -> None:
-        if not self.active:
-            return
-        if event == PROBE:
-            self.probed = True
-        if event not in ACCESS_EVENTS:
+        self.probed |= event == PROBE
+        if not self.active or event not in ACCESS_EVENTS:
             return
         frame, _ = next(walk_stack(None))
         caller = frame.f_back
-        if caller is None or all(
-            id(each) != self.owner for each, _ in walk_stack(caller)
-        ):
+        observed = self.scopes.alone or _beneath(caller, outer=self.outer)
+        if caller is None or not observed:
             self.foreign_reads = True
             return
-        if event == "open":
-            self._opened(FrozenList.of(arguments), frame=caller)
-        elif event == MAKE_DIRECTORY:
-            self._made(FrozenList.of(arguments))
-        else:
-            self._touched(event, frame=caller)
+        match event:
+            case "open":
+                self._opened(FrozenList.of(arguments), frame=caller)
+            case "os.mkdir":
+                self._made(FrozenList.of(arguments))
+            case _:
+                self._touched(event, frame=caller)
 
     def _touched(self, event: str, *, frame: FrameType) -> None:
-        own = None if _module(frame) else self.scope.get()
+        own = self.scopes.owner(frame)
         if (gap := EFFECTS.get(event)) is not None:
-            self.gap(gap, test=own)
+            self.gap(gap, owner=own)
 
     def _opened(
         self,
@@ -322,9 +378,8 @@ class _Audit:
             return
         match _path(target, root=self.root):
             case Ok(value=RepoPath() as path):
-                own = self.scope.get()
-                test = None if own is None or _module(frame) else own
-                self.reads |= FrozenOrderedSet(FileRead(path=path, test=test))
+                own = self.scopes.owner(frame)
+                self.reads |= FrozenOrderedSet((own, path))
             case _:
                 self.gap(AuditGap.UNRESOLVED_PATH)
 
@@ -332,6 +387,13 @@ class _Audit:
         if not (identity := collected_symbol(item, root=self.root)):
             return
         self.tests |= FrozenOrderedDict((item.nodeid, identity))
+        match item:
+            case pytest.Function(fixturenames=names) if (
+                librarian_used_fixtures.name not in names
+            ):
+                names.insert(0, librarian_used_fixtures.name)
+            case _:
+                pass
         if item.get_closest_marker("xfail") is None:
             return
         self.nonpassing |= FrozenOrderedSet(item.nodeid)
@@ -361,13 +423,16 @@ class _Audit:
             self.gap(AuditGap.CONCURRENT_IO)
         if status not in TEST_RESULTS:
             self.gap(AuditGap.UNSUPPORTED_RUN)
+        gaps = FrozenOrderedSet.of(
+            (test, gap)
+            for owner, gap in self.gaps
+            for test in self.scopes.tests(owner, collected=self.tests)
+        )
         cases = FrozenList.of(
             Case(
                 test=test,
                 result=self.result(nodeid),
-                gaps=FrozenList.of(
-                    gap for own, gap in self.gaps if own == test
-                ),
+                gaps=FrozenList.of(gap for own, gap in gaps if own == test),
             )
             for nodeid, test in self.tests.items()
         )
@@ -377,10 +442,31 @@ class _Audit:
             session=self.session,
             status=status,
             cases=cases,
-            reads=FrozenList.of(self.reads),
-            gaps=FrozenList.of(gap for own, gap in self.gaps if own is None),
+            reads=FrozenList.of(
+                FileRead(path=path, test=test)
+                for owner, path in self.reads
+                for test in self.scopes.tests(owner, collected=self.tests)
+            ),
+            gaps=FrozenList.of(gap for own, gap in gaps if own is None),
         )
         raised(_write(self.trail, trail) > run)
+
+
+def _looks_up_fixtures(fixture: pytest.FixtureDef[object]) -> bool:
+    return "request" in fixture.argnames and not (
+        fixture.func.__module__.startswith("_pytest.")
+    )
+
+
+def _beneath(frame: FrameType | None, *, outer: int) -> bool:
+    return any(id(each) == outer for each, _ in walk_stack(frame))
+
+
+def _kept(frame: FrameType) -> bool:
+    return any(
+        hasattr(each.f_globals.get(each.f_code.co_name), "cache_info")
+        for each, _ in walk_stack(frame)
+    )
 
 
 def _module(frame: FrameType) -> bool:
@@ -445,18 +531,29 @@ def pytest_runtest_protocol(
     audit = item.config.stash.get(AUDIT, None)
     if audit is None:
         return (yield)
-    with audit.scope.set(audit.tests.get(item.nodeid)):
+    with audit.scopes.within(audit.tests.get(item.nodeid)):
         return (yield)
+
+
+@pytest.fixture
+def librarian_used_fixtures(
+    request: pytest.FixtureRequest,
+) -> Generator[None]:
+    yield
+    if audit := request.config.stash.get(AUDIT, None):
+        audit.scopes.names = FrozenOrderedSet.of(request.fixturenames)
 
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)
 def pytest_fixture_setup(
+    fixturedef: pytest.FixtureDef[object],
     request: pytest.FixtureRequest,
 ) -> Generator[None, object, object]:
     audit = request.config.stash.get(AUDIT, None)
     if audit is None or request.scope == "function":
         return (yield)
-    with audit.scope.set(None):
+    audit.scopes.untraced |= _looks_up_fixtures(fixturedef)
+    with audit.scopes.within(Shared(fixture=fixturedef.argname)):
         return (yield)
 
 
@@ -467,8 +564,11 @@ def pytest_runtest_teardown(
     audit = item.config.stash.get(AUDIT, None)
     if audit is None:
         return (yield)
-    with audit.scope.set(None):
-        return (yield)
+    try:
+        with audit.scopes.within(None):
+            return (yield)
+    finally:
+        audit.scopes.finished(item.nodeid)
 
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)

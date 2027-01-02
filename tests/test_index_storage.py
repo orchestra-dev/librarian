@@ -96,6 +96,7 @@ from librarian.shell.infrastructure.index.runtime import Packages
 from librarian.shell.infrastructure.index.store import (
     SNAPSHOTS,
     AnalysisStore,
+    BuildRequest,
     DependencyIndexes,
     IndexFiles,
     IndexView,
@@ -157,16 +158,24 @@ def test_files_sit_beside_the_database(tmp_path: Path) -> None:
     database = tmp_path / "db" / "graph.db"
     cache = tmp_path / "deps"
     shared = DependencyIndexes(path=cache)
-    default = IndexFiles.beside(database, override=None, cache=cache)
+    default = raised(
+        IndexFiles.beside(database, override=None, cache=cache) > run
+    )
     documents = database.with_suffix(".scip-documents.db")
     assert default == IndexFiles(
         store=AnalysisStore(path=tmp_path / "db" / "index.scip"),
         cache=shared,
         documents_db=documents,
     )
-    assert IndexFiles.beside(database, override="", cache=cache) == default
-    chosen = IndexFiles.beside(
-        database, override=str(tmp_path / "x.scip"), cache=cache
+    assert (
+        raised(IndexFiles.beside(database, override="", cache=cache) > run)
+        == default
+    )
+    chosen = raised(
+        IndexFiles.beside(
+            database, override=str(tmp_path / "x.scip"), cache=cache
+        )
+        > run
     )
     assert chosen == IndexFiles(
         store=AnalysisStore(path=tmp_path / "x.scip"),
@@ -294,10 +303,13 @@ def test_a_build_records_the_sources_taken_before_it_ran(
     _ = (root / "billing.py").write_text(BILLING, encoding="utf-8")
     _ = (root / "unindexed.py").write_text("x = 1\n", encoding="utf-8")
     _ = (root / "Cargo.toml").write_bytes(b"[workspace]")
-    view = files.build(
-        root,
-        plan=index_builds.plan("index"),
-        indexer=EditingIndex(source=root / "billing.py"),
+    view = index_builds.build(
+        files,
+        BuildRequest(
+            root=root,
+            plan=index_builds.plan("index"),
+            indexer=EditingIndex(source=root / "billing.py"),
+        ),
         snapshot=partial(
             index_builds.taken, root, "billing.py", "unindexed.py", "Cargo.toml"
         ),
@@ -392,10 +404,11 @@ def _built(
     starter: FakeStarter,
 ) -> bytes:
     files = index_builds.files(tmp_path)
-    _ = files.build(
-        root,
-        plan=chosen,
-        indexer=_indexer(tmp_path, starter),
+    _ = index_builds.build(
+        files,
+        BuildRequest(
+            root=root, plan=chosen, indexer=_indexer(tmp_path, starter)
+        ),
         snapshot=index_builds.no_sources,
     )
     assert index_builds.all_started(starter)
@@ -580,10 +593,9 @@ def test_installation_follows_a_missing_toolchain_and_stops_on_a_signal(
 
     indexer = amend(_indexer(tmp_path), to(ProcessIndexer, start=unavailable))
     files = index_builds.files(tmp_path)
-    view = files.build(
-        root,
-        plan=chosen,
-        indexer=indexer,
+    view = index_builds.build(
+        files,
+        BuildRequest(root=root, plan=chosen, indexer=indexer),
         snapshot=index_builds.no_sources,
     )
     assert view is not None
@@ -685,10 +697,11 @@ def test_rust_analyzer_indexes_only_with_the_pinned_release(
         assert _built(tmp_path, root, chosen, starter) == rust
         return
     files = index_builds.files(tmp_path)
-    view = files.build(
-        root,
-        plan=chosen,
-        indexer=_indexer(tmp_path, starter),
+    view = index_builds.build(
+        files,
+        BuildRequest(
+            root=root, plan=chosen, indexer=_indexer(tmp_path, starter)
+        ),
         snapshot=index_builds.no_sources,
     )
     build = index_builds.outcome(view)
@@ -741,14 +754,17 @@ def test_a_build_joins_each_command_part_into_the_index(tmp_path: Path) -> None:
             ),
         ),
     )
-    view = files.build(
-        root,
-        plan=index_builds.plan(
-            "first {project} --output {output}",
-            "second --output {output}",
-            setup=("setup --fast",),
+    view = index_builds.build(
+        files,
+        BuildRequest(
+            root=root,
+            plan=index_builds.plan(
+                "first {project} --output {output}",
+                "second --output {output}",
+                setup=("setup --fast",),
+            ),
+            indexer=_indexer(tmp_path, starter),
         ),
-        indexer=_indexer(tmp_path, starter),
         snapshot=index_builds.no_sources,
     )
     meta = index_builds.outcome(view)
@@ -809,10 +825,11 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
         ),
         tsconfig=None,
     )
-    _ = files.build(
-        root,
-        plan=chosen,
-        indexer=_indexer(tmp_path, starter),
+    _ = index_builds.build(
+        files,
+        BuildRequest(
+            root=root, plan=chosen, indexer=_indexer(tmp_path, starter)
+        ),
         snapshot=index_builds.no_sources,
     )
     assert index_builds.all_started(starter)
@@ -863,10 +880,11 @@ def test_search_path_changes_rebuild_even_without_mounted_dependencies(
                 ),
             ),
         )
-        _ = files.build(
-            root,
-            plan=chosen,
-            indexer=_indexer(tmp_path, starter),
+        _ = index_builds.build(
+            files,
+            BuildRequest(
+                root=root, plan=chosen, indexer=_indexer(tmp_path, starter)
+            ),
             snapshot=index_builds.no_sources,
         )
         assert index_builds.published(files).read_bytes() == data
@@ -877,10 +895,13 @@ def test_an_empty_index_plan_records_an_empty_index_without_starting_a_tool(
 ) -> None:
     files = index_builds.files(tmp_path)
     starter = index_builds.starter(tmp_path)
-    view = files.build(
-        index_builds.project(tmp_path),
-        plan=index_builds.plan(setup=("setup",)),
-        indexer=_indexer(tmp_path, starter),
+    view = index_builds.build(
+        files,
+        BuildRequest(
+            root=index_builds.project(tmp_path),
+            plan=index_builds.plan(setup=("setup",)),
+            indexer=_indexer(tmp_path, starter),
+        ),
         snapshot=index_builds.no_sources,
     )
     built = index_builds.outcome(view)
@@ -912,10 +933,13 @@ def test_a_failing_command_records_the_failed_build(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     files = index_builds.files(tmp_path)
-    view = files.build(
-        index_builds.project(tmp_path),
-        plan=index_builds.plan("false"),
-        indexer=_failing_indexer(tmp_path),
+    view = index_builds.build(
+        files,
+        BuildRequest(
+            root=index_builds.project(tmp_path),
+            plan=index_builds.plan("false"),
+            indexer=_failing_indexer(tmp_path),
+        ),
         snapshot=index_builds.no_sources,
     )
     failed = index_builds.outcome(view)
@@ -960,10 +984,9 @@ def test_a_mixed_build_reports_which_indexer_exited(tmp_path: Path) -> None:
         _indexer(tmp_path), to(ProcessIndexer, start=stop_after_python)
     )
     files = index_builds.files(tmp_path)
-    view = files.build(
-        root,
-        plan=inputs,
-        indexer=runner,
+    view = index_builds.build(
+        files,
+        BuildRequest(root=root, plan=inputs, indexer=runner),
         snapshot=index_builds.no_sources,
     )
     assert view is not None
@@ -981,10 +1004,13 @@ def test_a_mixed_build_reports_which_indexer_exited(tmp_path: Path) -> None:
 
 def test_a_failure_report_is_bound_to_one_catalog_write(tmp_path: Path) -> None:
     files = index_builds.files(tmp_path)
-    _ = files.build(
-        index_builds.project(tmp_path),
-        plan=index_builds.plan("false"),
-        indexer=_failing_indexer(tmp_path),
+    _ = index_builds.build(
+        files,
+        BuildRequest(
+            root=index_builds.project(tmp_path),
+            plan=index_builds.plan("false"),
+            indexer=_failing_indexer(tmp_path),
+        ),
         snapshot=index_builds.no_sources,
     )
     original = files.view()
@@ -1054,10 +1080,13 @@ def test_a_cold_claim_waits_only_for_the_shared_rust_invocation(
             ),
         )
         with observing(IndexProgress(send=progress, check=_continue)):
-            view = files.build(
-                index_builds.project(tmp_path),
-                plan=index_builds.plan(RUST_SCIP),
-                indexer=runner,
+            view = index_builds.build(
+                files,
+                BuildRequest(
+                    root=index_builds.project(tmp_path),
+                    plan=index_builds.plan(RUST_SCIP),
+                    indexer=runner,
+                ),
                 snapshot=index_builds.no_sources,
             )
         flock(other, LOCK_EX | LOCK_NB)
@@ -1079,10 +1108,13 @@ def test_an_unwritable_status_file_cannot_break_an_index_build(
     runner = amend(
         _indexer(tmp_path), to(ProcessIndexer, policy=IndexPolicy.CLAIM)
     )
-    view = files.build(
-        index_builds.project(tmp_path),
-        plan=index_builds.plan(),
-        indexer=runner,
+    view = index_builds.build(
+        files,
+        BuildRequest(
+            root=index_builds.project(tmp_path),
+            plan=index_builds.plan(),
+            indexer=runner,
+        ),
         snapshot=index_builds.no_sources,
     )
     assert view is not None
@@ -1114,10 +1146,13 @@ def test_a_cancelled_waiter_cannot_run_or_record_an_index_failure(
 
         progress = IndexProgress(send=cancel, check=cancelled)
         with observing(progress), pytest.raises(CancelledError):
-            _ = files.build(
-                index_builds.project(tmp_path),
-                plan=index_builds.plan(RUST_SCIP),
-                indexer=runner,
+            _ = index_builds.build(
+                files,
+                BuildRequest(
+                    root=index_builds.project(tmp_path),
+                    plan=index_builds.plan(RUST_SCIP),
+                    indexer=runner,
+                ),
                 snapshot=index_builds.no_sources,
             )
         assert not busy(files)
@@ -1130,10 +1165,13 @@ def test_an_interrupted_build_discards_parts_and_keeps_the_published_index(
 ) -> None:
     files = index_builds.files(tmp_path)
     _ = index_builds.publish(files, ONE)
-    view = files.build(
-        index_builds.project(tmp_path),
-        plan=index_builds.plan("index --output {output}"),
-        indexer=_failing_indexer(tmp_path),
+    view = index_builds.build(
+        files,
+        BuildRequest(
+            root=index_builds.project(tmp_path),
+            plan=index_builds.plan("index --output {output}"),
+            indexer=_failing_indexer(tmp_path),
+        ),
         snapshot=index_builds.no_sources,
     )
     failed = index_builds.outcome(view)
@@ -1152,10 +1190,13 @@ def test_an_interrupted_build_discards_parts_and_keeps_the_published_index(
 def test_a_build_after_a_failure_clears_it(tmp_path: Path) -> None:
     files = index_builds.files(tmp_path)
     root = index_builds.project(tmp_path)
-    _ = files.build(
-        root,
-        plan=index_builds.plan("false"),
-        indexer=_failing_indexer(tmp_path),
+    _ = index_builds.build(
+        files,
+        BuildRequest(
+            root=root,
+            plan=index_builds.plan("false"),
+            indexer=_failing_indexer(tmp_path),
+        ),
         snapshot=index_builds.no_sources,
     )
     starter = index_builds.starter(
@@ -1165,10 +1206,13 @@ def test_a_build_after_a_failure_clears_it(tmp_path: Path) -> None:
             (Reply(output=ONE)),
         )),
     )
-    view = files.build(
-        root,
-        plan=index_builds.plan("index --output {output}"),
-        indexer=_indexer(tmp_path, starter),
+    view = index_builds.build(
+        files,
+        BuildRequest(
+            root=root,
+            plan=index_builds.plan("index --output {output}"),
+            indexer=_indexer(tmp_path, starter),
+        ),
         snapshot=index_builds.no_sources,
     )
     meta = index_builds.outcome(view)
@@ -1885,10 +1929,11 @@ def _rust_build(
     files = amend(
         index_builds.files(root), to(IndexFiles, claim_sources=shared)
     )
-    view = files.build(
-        root,
-        plan=index_builds.plan(RUST_SCIP),
-        indexer=runner,
+    view = index_builds.build(
+        files,
+        BuildRequest(
+            root=root, plan=index_builds.plan(RUST_SCIP), indexer=runner
+        ),
         snapshot=partial(index_builds.taken, root, MAIN, LIB),
     )
     assert view is not None

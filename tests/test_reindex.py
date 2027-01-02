@@ -25,11 +25,13 @@ from librarian.core.indexers import (
 from librarian.core.scip import IndexMeta
 from librarian.shell.infrastructure.index.store import (
     AnalysisStore,
+    BuildRequest,
     DependencyIndexes,
     IndexFiles,
     busy,
     started,
 )
+from tests import index_builds
 from tests.calls import CallLog, call
 from tests.indexer import EMPTY_INDEX
 from tests.support import repo_path
@@ -201,10 +203,9 @@ def test_a_build_that_finds_the_lock_held_builds_nothing(
     with files.store.lock_path.open("ab") as other:
         flock(other, LOCK_EX)
         assert (
-            files.build(
-                tmp_path,
-                plan=plan,
-                indexer=EMPTY_INDEX,
+            index_builds.build(
+                files,
+                BuildRequest(root=tmp_path, plan=plan, indexer=EMPTY_INDEX),
                 snapshot=snapshot,
             )
             is None

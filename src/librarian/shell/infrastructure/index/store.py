@@ -19,7 +19,7 @@ from std.collections import (
 )
 from std.command import Argv, CommandFailed, detached
 from std.effect import Steps, do, settled
-from std.files import File, renamed
+from std.files import File, ensured_directory, renamed
 from std.record import amend, record, stateful, to
 from std.result import (
     Err,
@@ -110,7 +110,7 @@ from librarian.shell.index_inputs import (
     IndexInput,
     ParsedInputs,
 )
-from librarian.shell.index_progress import followed, record_stage, report
+from librarian.shell.index_progress import record_stage, report
 from librarian.shell.index_wire import (
     SNAPSHOT,
     DependencyIndex,
@@ -1542,22 +1542,24 @@ class IndexFiles:
         ))
 
     @classmethod
+    @do
     def beside(
         cls,
         database: Path,
         *,
         override: str | None,
         cache: Path,
-    ) -> IndexFiles:
+    ) -> Steps[IndexFiles, OSError]:
         path = Path(override) if override else database.with_name("index.scip")
         if override:
-            ensure_parents(path.parent)
+            yield from (path.parent >> ensured_directory)
         documents = database.with_suffix(".scip-documents.db")
+        shared = yield from same_place(path, documents)
         return cls(
             store=AnalysisStore(path=path),
             supplied=path if override else None,
             cache=DependencyIndexes(path=cache),
-            documents_db=None if same_place(path, documents) else documents,
+            documents_db=None if shared else documents,
         )
 
     def mounted_dependencies(self) -> Iterator[Dependency]:
@@ -1605,17 +1607,13 @@ class IndexFiles:
         )
         return started(self, spawn=operation)
 
-    def build(
+    def building[E](
         self,
-        root: Path,
+        request: BuildRequest,
         *,
-        plan: IndexPlan,
-        indexer: Indexer,
-        snapshot: Callable[[], BuildSources],
-    ) -> IndexView | None:
-        request = BuildRequest(root=root, plan=plan, indexer=indexer)
-        work = building(self, request, sourcing=blocking.call(snapshot))
-        return raised(followed(work) > run)
+        sourcing: Effect[BuildSources, E],
+    ) -> Effect[IndexView | None, E | Unsaved]:
+        return _building(self, request, sourcing=sourcing)
 
 
 def _viewing(
@@ -1671,7 +1669,7 @@ def _attempted[E](
 
 
 @do
-def building[E](
+def _building[E](
     index: IndexFiles,
     request: BuildRequest,
     *,

@@ -13,10 +13,10 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.effect import settled
+from std.effect import do, settled
 from std.record import field, stateful
 from std.result import Ok
-lazy from std.effect import Effect
+lazy from std.effect import Effect, Steps
 
 from librarian.core.affects import RecordedTest
 from librarian.core.agents import ToolUseId
@@ -207,19 +207,26 @@ class FakeTree:
         found = self.synced()
         return settled(Ok(found))
 
-    def indexing(
+    def _prepared(self, policy: IndexPolicy) -> TreeSync:
+        self.preparations.add("prepare", policy)
+        return self.synced()
+
+    def preparing(self, policy: IndexPolicy, /) -> Effect[TreeSync]:
+        return settled(Ok(policy)) >> self._prepared
+
+    @do
+    def admitted[T, E](
         self,
+        work: Effect[T, E],
+        /,
         *,
         policy: IndexPolicy,
-    ) -> AbstractContextManager[Callable[[], TreeSync]]:
+    ) -> Steps[T, E]:
+        _ = policy
         if self.on_indexing is not None:
             self.on_indexing()
-
-        def prepare() -> TreeSync:
-            self.preparations.add("prepare", policy)
-            return self.synced()
-
-        return nullcontext(prepare)
+        done = yield from work
+        return done
 
     def run(
         self,

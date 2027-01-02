@@ -56,11 +56,11 @@ def resolved(path: Path) -> Path:
     return raised(path >> resolved_path > run)
 
 
-def same_place(first: Path, second: Path) -> bool:
-    resolving = effect.collected(
+@do
+def same_place(first: Path, second: Path) -> Steps[bool, OSError]:
+    here, there = yield from effect.collected(
         path >> resolved_path for path in (first, second)
     )
-    here, there = raised(resolving > run)
     return here == there
 
 
@@ -356,6 +356,53 @@ def interruptible(
                     pass
         check()
         yield turn.descriptor
+
+
+@final
+@stateful
+class Waiting:
+    blocked: Callable[[], None]
+    check: Callable[[], None]
+
+
+@effect.catching(OSError)
+async def _admitted(lock: Path, *, owner: ExitStack, notices: Waiting) -> None:
+    with ExitStack() as waiter:
+        turn = value(await _queued(lock, owner=owner, waiter=waiter))
+        match await turn.attempt:
+            case Ok():
+                return
+            case _:
+                notices.blocked()
+                notices.check()
+        while isinstance(await turn.attempt, Err):
+            await asyncio.sleep(LOCK_POLL_SECONDS)
+            notices.check()
+
+
+@do
+def _entered[T, E](
+    lock: Path,
+    work: Effect[T, E],
+    *,
+    owner: ExitStack,
+    notices: Waiting,
+) -> Steps[T, E | OSError]:
+    yield from _admitted(lock, owner=owner, notices=notices)
+    notices.check()
+    done = yield from work
+    return done
+
+
+def in_turn[T, E](
+    lock: Path,
+    work: Effect[T, E],
+    *,
+    notices: Waiting,
+) -> Effect[T, E | OSError]:
+    owner = ExitStack()
+    entered = _entered(lock, work, owner=owner, notices=notices)
+    return entered.ensuring(blocking.call(owner.close))
 
 
 def waiting(lock: Path) -> AbstractContextManager[int]:
