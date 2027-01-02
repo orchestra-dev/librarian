@@ -22,7 +22,7 @@ from std.collections import (
     OrderedSet,
 )
 from std.consumers import related
-from std.record import record, replace, stateful
+from std.record import amend, record, stateful, to
 from std.result import Err, Ok, Result, Steps, collected, do
 from std.schema import Malformed
 
@@ -237,8 +237,13 @@ class Document:
             return self
         lines = snapshot.columns
         if lines is None:
-            return replace(
-                self, occurrences=FrozenList(), implementations=FrozenList()
+            return amend(
+                self,
+                to(
+                    Document,
+                    occurrences=FrozenList(),
+                    implementations=FrozenList(),
+                ),
             )
         if not lines:
             return self
@@ -258,17 +263,23 @@ class Document:
             ):
                 return found
             return (
-                replace(found, start=start, end=end, enclosure=enclosure)
+                amend(
+                    found,
+                    to(Occurrence, start=start, end=end, enclosure=enclosure),
+                )
                 if start is not None and end is not None
                 else None
             )
 
         matching = filter(None, map(aligned, self.occurrences))
         occurrences = FrozenList(matching)
-        return replace(
+        return amend(
             self,
-            occurrences=occurrences,
-            encoding=PositionEncoding.UTF8,
+            to(
+                Document,
+                occurrences=occurrences,
+                encoding=PositionEncoding.UTF8,
+            ),
         )
 
     @property
@@ -1890,7 +1901,7 @@ def resolved_edges(edges: Iterable[Edge]) -> Iterator[Edge]:
         edge
         for edge in found
         if edge.site is Site.SIGNATURE
-        or replace(edge, site=Site.SIGNATURE) not in found
+        or amend(edge, to(Edge, site=Site.SIGNATURE)) not in found
     )
 
 

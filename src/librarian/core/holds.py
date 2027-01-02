@@ -13,7 +13,7 @@ from std.collections import (
     OrderedSequence,
 )
 from std.consumers import related
-from std.record import asdict, record, replace
+from std.record import amend, asdict, record, to
 lazy from std.collections import OrderedSet
 
 from librarian.core.agents import AgentName
@@ -125,14 +125,20 @@ class EditScope:
         defines = uses.defines.including(
             (symbol.id.path, symbol) for symbol in self.graph.symbols
         )
-        return replace(
+        return amend(
             self,
-            graph=replace(
-                uses,
-                symbols=uses.symbols | self.graph.symbols,
-                by_id=uses.by_id | self.graph.by_id,
-                defines=defines,
-                configs=self.graph.configs,
+            to(
+                EditScope,
+                graph=amend(
+                    uses,
+                    to(
+                        Graph,
+                        symbols=uses.symbols | self.graph.symbols,
+                        by_id=uses.by_id | self.graph.by_id,
+                        defines=defines,
+                        configs=self.graph.configs,
+                    ),
+                ),
             ),
         )
 
@@ -261,7 +267,7 @@ def agent_claim(
 
 
 def widened(claim: Claim, *, wider: OrderedSequence[Read]) -> Claim:
-    return replace(claim, reads=FrozenList((*claim.reads, *wider)))
+    return amend(claim, to(Claim, reads=FrozenList((*claim.reads, *wider))))
 
 
 def overlaps(subject: Subject, *, other: Subject) -> bool:

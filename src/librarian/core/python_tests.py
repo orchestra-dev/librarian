@@ -4,7 +4,7 @@ lazy from collections.abc import Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.consumers import related
-from std.record import record, replace
+from std.record import amend, record, to
 lazy from std.collections import OrderedMapping, OrderedSet
 
 from librarian.core.closures import routes
@@ -89,7 +89,7 @@ def _inherited(
         for config in conftests(classify(suite), tree=tree):
             if (setup := sites.get(config)) is not None:
                 yield from (
-                    replace(request, requester=_top(suite))
+                    amend(request, to(FixtureRequest, requester=_top(suite)))
                     for request in setup.module_lookups()
                 )
 

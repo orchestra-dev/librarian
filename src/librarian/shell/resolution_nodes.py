@@ -11,7 +11,7 @@ from std.collections import (
     Relation,
 )
 from std.consumers import grouped
-from std.record import record, replace
+from std.record import amend, record, to
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.digests import Digest, content_digest
@@ -275,10 +275,13 @@ class _Inputs:
         documents = self.documents | loaded
         input_in_path_order = in_path_order(self.fingerprints.keys(), documents)
         new_documents = FrozenOrderedDict(input_in_path_order)
-        return replace(
+        return amend(
             self,
-            decoded=decoded,
-            documents=new_documents,
+            to(
+                _Inputs,
+                decoded=decoded,
+                documents=new_documents,
+            ),
         )
 
 
@@ -569,7 +572,7 @@ class _Refresh:
             for path, document in loaded.documents.items()
             if path in selected
         )
-        return replace(self, inputs=loaded, files=files)
+        return amend(self, to(_Refresh, inputs=loaded, files=files))
 
     def complete(self, store: Store) -> _Refresh:
         if len(self.resolution.facts) == len(self.inputs.fingerprints):
@@ -585,7 +588,7 @@ class _Refresh:
             ),
         )
         done = next(step for step in steps if not step.remaining)
-        return replace(self, files=done.files)
+        return amend(self, to(_Refresh, files=done.files))
 
     def _expand(self, step: _Step, _: int, *, store: Store) -> _Step:
         names = FrozenOrderedSet(
@@ -600,7 +603,7 @@ class _Refresh:
             if path in step.remaining
         )
         if not required:
-            return replace(step, remaining=FrozenOrderedSet())
+            return amend(step, to(_Step, remaining=FrozenOrderedSet()))
         known = step.facts | FrozenOrderedDict(
             self.previous.graph.read(store, path_names=required)
         )
@@ -608,7 +611,9 @@ class _Refresh:
             self.inputs.fingerprints.keys(), known
         )
         facts = FrozenOrderedDict(input_in_path_order)
-        resolution = replace(self.resolution, scope=scope_for(facts))
+        resolution = amend(
+            self.resolution, to(Resolution, scope=scope_for(facts))
+        )
         return _Step(
             facts=facts,
             remaining=step.remaining - required,
@@ -798,7 +803,7 @@ def analyze(
         and graph.context is not None
         and FrozenList(graph.inputs) == FrozenList(inputs.fingerprints)
     ):
-        current = replace(graph, inputs=inputs.fingerprints)
+        current = amend(graph, to(_Graph, inputs=inputs.fingerprints))
         analysis = Analysis(
             contents=NO_CONTENTS, graph=Object.encoded(current, codec=GRAPH)
         )
@@ -816,4 +821,4 @@ def analyze(
         for path, key in changed.items()
         if path in kept and (digest := key.snapshot) is not None
     )
-    return replace(analysis, revised=revised)
+    return amend(analysis, to(Analysis, revised=revised))
