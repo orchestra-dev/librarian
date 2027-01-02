@@ -987,7 +987,7 @@ def test_an_enforced_scan_can_reuse_one_rule_on_one_file() -> None:
 def test_an_enforced_scan_can_key_each_file_once_for_all_its_rules() -> None:
     keys = unit_plans.profile_keys()
     profile = unit_plans.runner_profile()
-    ((name, scan),) = unit_plans.controlled_requests(keys, profile).items()
+    [(name, scan)] = unit_plans.controlled_requests(keys, profile).items()
     assert isinstance(scan, verification.FileScan)
     by_file = replace(scan, units=verification.ScanUnits.FILE)
     requests = FrozenOrderedDict(((name, by_file),))
