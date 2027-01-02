@@ -1,5 +1,6 @@
 import sys
 from contextlib import contextmanager
+from itertools import dropwhile
 from os import (
     O_CREAT,
     O_EXCL,
@@ -17,7 +18,7 @@ from sysconfig import get_path
 from threading import RLock, Thread, current_thread
 from traceback import walk_stack
 from types import MethodType
-from typing import Final, Literal, final
+from typing import Final, Literal, Protocol, final
 lazy from collections.abc import Generator, Iterable, Iterator
 lazy from types import CodeType, FrameType
 
@@ -31,7 +32,6 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.effect import effect
 from std.files import File
 from std.record import amend, record, to
 from std.result import Ok, catching, raised
@@ -52,12 +52,15 @@ from librarian.shell.pytest_audit_trail import (
     SESSION,
     TEST_RESULTS,
     TRAIL,
+    WORKER_TRAIL,
     AuditGap,
     AuditInputs,
     Case,
     CaseResult,
     FileRead,
     ReadTrail,
+    WorkerTrail,
+    joined,
 )
 from librarian.shell.runtime import run
 from librarian.shell.tracked_files import tracked_digests
@@ -101,6 +104,8 @@ type Phase = Literal["setup", "call", "teardown"]
 PHASES: Final = FrozenOrderedSet[Phase]("setup", "call", "teardown")
 PROBE: Final = "librarian.pytest_reads.probe"
 AUDIT: Final = pytest.StashKey["_Audit"]()
+WORKER: Final = "PYTEST_XDIST_WORKER"
+PLUGINS: Final = "PYTEST_PLUGINS"
 
 
 @record
@@ -114,6 +119,19 @@ class Imported:
 
 
 type Owner = SymbolId | Shared | Imported
+
+
+class WorkerGateway(Protocol):
+    @property
+    def id(self) -> str: ...
+
+
+class WorkerNode(Protocol):
+    @property
+    def config(self) -> pytest.Config: ...
+
+    @property
+    def gateway(self) -> WorkerGateway: ...
 
 
 def _loader(frame: FrameType) -> bool:
@@ -153,6 +171,9 @@ def _framework(frame: FrameType) -> bool:
                 "/_pytest/_code/source.py",
                 "/_pytest/_code/code.py",
                 "/_pytest/tmpdir.py",
+                "/_pytest/warnings.py",
+                "/hypothesis/internal/charmap.py",
+                "/hypothesis/internal/constants_ast.py",
             ))
             or (cache and code.co_name != "get")
             or _cleanup(code)
@@ -163,6 +184,9 @@ def _framework(frame: FrameType) -> bool:
             or path.endswith((
                 "/pathlib/__init__.py",
                 "/pathlib/_local.py",
+                "/_py_warnings.py",
+                "/gzip.py",
+                "/inspect.py",
                 "/linecache.py",
                 "/shutil.py",
                 "/tempfile.py",
@@ -195,6 +219,25 @@ ENVIRONMENT: Final = _environment()
 def _installed(target: str) -> bool:
     path = normal(target)
     return any(path.is_relative_to(each) for each in ENVIRONMENT)
+
+
+def _plumbing(source: Path) -> bool:
+    text = source.as_posix()
+    library = source.is_relative_to(get_path("stdlib"))
+    return (
+        text.startswith("<frozen ")
+        or "/site-packages/execnet/" in text
+        or (library and "/site-packages/" not in text)
+    )
+
+
+def _distributes(frame: FrameType) -> bool:
+    sources = (Path(each.f_code.co_filename) for each, _ in walk_stack(frame))
+    caller = next(dropwhile(_plumbing, sources), Path())
+    return caller.as_posix().endswith((
+        "/xdist/workermanage.py",
+        "/xdist/remote.py",
+    ))
 
 
 @catching(OSError, ValueError, RuntimeError)
@@ -240,8 +283,11 @@ class _Scopes:
         self.used = FrozenOrderedDict[str, FrozenOrderedSet[str]]()
 
     def owners(self, frame: FrameType) -> FrozenOrderedSet[Owner | None]:
-        if _kept(frame):
-            return FrozenOrderedSet(None)
+        return FrozenOrderedSet.of(
+            _imported(each, root=self.root) for each in _kept(frame)
+        ) or self._uncached(frame)
+
+    def _uncached(self, frame: FrameType) -> FrozenOrderedSet[Owner | None]:
         if (module := _module(frame)) is not None:
             return FrozenOrderedSet(_imported(module, root=self.root))
         running = FrozenOrderedSet(self.current)
@@ -302,6 +348,7 @@ class _Audit:
         self.failed = FrozenOrderedSet[str]()
         self.active = True
         self.probed = False
+        self.workers = FrozenOrderedSet[str]()
         self.lock = RLock()
         self.inputs = _inputs(trail, session=session)
         self.check_inputs()
@@ -359,6 +406,8 @@ class _Audit:
                 self._touched(event, frame=frame)
 
     def _touched(self, event: str, *, frame: FrameType) -> None:
+        if _distributes(frame):
+            return
         if (gap := EFFECTS.get(event)) is not None:
             for owner in self.scopes.owners(frame):
                 self.gap(gap, owner=owner)
@@ -453,7 +502,12 @@ class _Audit:
             return CaseResult.INCOMPLETE
         return CaseResult.PASSED
 
-    def finish(self, status: int) -> None:
+    def found(
+        self,
+        status: int,
+        *,
+        collected: OrderedMapping[str, SymbolId],
+    ) -> ReadTrail:
         self.active = False
         self.check_inputs()
         if status not in TEST_RESULTS:
@@ -461,7 +515,7 @@ class _Audit:
         gaps = FrozenOrderedSet.of(
             (test, gap)
             for owner, gap in self.gaps
-            for test in self.scopes.tests(owner, collected=self.tests)
+            for test in self.scopes.tests(owner, collected=collected)
         )
         cases = FrozenList.of(
             Case(
@@ -469,7 +523,7 @@ class _Audit:
                 result=self.result(nodeid),
                 gaps=FrozenList.of(gap for own, gap in gaps if own == test),
             )
-            for nodeid, test in self.tests.items()
+            for nodeid, test in collected.items()
         )
         trail = ReadTrail(
             version=1,
@@ -486,11 +540,58 @@ class _Audit:
                     else None,
                 )
                 for owner, path in self.reads
-                for test in self.scopes.tests(owner, collected=self.tests)
+                for test in self.scopes.tests(owner, collected=collected)
             ),
             gaps=FrozenList.of(gap for own, gap in gaps if own is None),
         )
-        raised(_write(self.trail, trail) > run)
+        return _resolved(trail)
+
+
+def _worker_path(trail: Path, *, worker: str) -> Path:
+    return trail.with_name(f"{trail.name}.{worker}")
+
+
+def _worker_trails(audit: _Audit) -> Iterator[WorkerTrail]:
+    for worker in audit.workers:
+        path = _worker_path(audit.trail, worker=worker)
+        match path >> std.files.read >> decode(WORKER_TRAIL) > run:
+            case Ok(found) if found.trail.session == audit.session:
+                yield found
+            case _:
+                yield WorkerTrail(
+                    ran=FrozenList(),
+                    collected=FrozenList(),
+                    trail=ReadTrail(
+                        version=1,
+                        root=str(audit.root),
+                        session=audit.session,
+                        status=0,
+                        cases=FrozenList(),
+                        reads=FrozenList(),
+                        gaps=FrozenList(AuditGap.TRAIL_UNAVAILABLE),
+                    ),
+                )
+
+
+def _finish(audit: _Audit, *, status: int) -> None:
+    own = audit.found(status, collected=audit.tests)
+    trail = joined(own, workers=_worker_trails(audit))
+    _ = raised(trail >> encode(READ_TRAIL) >> File(audit.trail) > run)
+
+
+def _finish_worker(audit: _Audit, *, worker: str, status: int) -> None:
+    ran = FrozenOrderedDict.of_pairs(
+        (nodeid, test)
+        for nodeid, test in audit.tests.items()
+        if nodeid in audit.phases
+    )
+    trail = WorkerTrail(
+        ran=FrozenList.of(ran),
+        collected=FrozenList.of(audit.tests.items()),
+        trail=audit.found(status, collected=ran),
+    )
+    path = _worker_path(audit.trail, worker=worker)
+    _ = raised(trail >> encode(WORKER_TRAIL) >> File(path) > run)
 
 
 def _looks_up_fixtures(fixture: pytest.FixtureDef[object]) -> bool:
@@ -499,10 +600,11 @@ def _looks_up_fixtures(fixture: pytest.FixtureDef[object]) -> bool:
     )
 
 
-def _kept(frame: FrameType) -> bool:
-    return any(
-        hasattr(each.f_globals.get(each.f_code.co_name), "cache_info")
+def _kept(frame: FrameType) -> Iterator[FrameType]:
+    return (
+        each
         for each, _ in walk_stack(frame)
+        if hasattr(each.f_globals.get(each.f_code.co_name), "cache_info")
     )
 
 
@@ -529,23 +631,18 @@ def _module(frame: FrameType) -> FrameType | None:
     return None
 
 
-@effect
-async def _write(path: Path, trail: ReadTrail) -> Ok[None]:
+def _resolved(trail: ReadTrail) -> ReadTrail:
     root = Path(trail.root)
     paths = FrozenOrderedSet.of(root / str(read.path) for read in trail.reads)
-    complete = (
-        amend(
-            trail,
-            to(
-                ReadTrail,
-                gaps=FrozenList(*trail.gaps, AuditGap.UNRESOLVED_PATH),
-            ),
-        )
-        if any(opened != opened.resolve() for opened in paths)
-        else trail
+    if all(opened == opened.resolve() for opened in paths):
+        return trail
+    return amend(
+        trail,
+        to(
+            ReadTrail,
+            gaps=FrozenList(*trail.gaps, AuditGap.UNRESOLVED_PATH),
+        ),
     )
-    _ = raised(await (complete >> encode(READ_TRAIL) >> File(path)))
-    return Ok(None)
 
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)
@@ -554,15 +651,34 @@ def pytest_load_initial_conftests(
 ) -> Generator[None]:
     trail = environ.get(TRAIL)
     session = environ.get(SESSION)
-    if trail and session:
-        invoked = early_config.invocation_params.dir
-        root = Path(environ.get(REPOSITORY) or invoked)
-        new_trail = absolute(Path(trail))
-        audit = _Audit(root, trail=new_trail, session=session)
-        _ = early_config.stash.setdefault(AUDIT, audit)
-        if early_config.rootpath != invoked:
-            audit.gap(AuditGap.UNSUPPORTED_RUN)
-    yield
+    if environ.get(WORKER):
+        inherited = environ.get(PLUGINS, "").removesuffix(__name__)
+        environ.update(((PLUGINS, inherited),))
+    if not (trail and session):
+        return (yield)
+    invoked = early_config.invocation_params.dir
+    root = Path(environ.get(REPOSITORY) or invoked)
+    new_trail = absolute(Path(trail))
+    audit = _Audit(root, trail=new_trail, session=session)
+    _ = early_config.stash.setdefault(AUDIT, audit)
+    if early_config.rootpath != invoked:
+        audit.gap(AuditGap.UNSUPPORTED_RUN)
+    return (yield)
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_xdist_setupnodes(config: pytest.Config) -> None:
+    if config.stash.get(AUDIT, None) is None:
+        return
+    named = (environ.get(PLUGINS), __name__)
+    plugins = ",".join(name for name in named if name)
+    environ.update(((PLUGINS, plugins),))
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodeready(node: WorkerNode) -> None:
+    if audit := node.config.stash.get(AUDIT, None):
+        audit.workers |= FrozenOrderedSet(node.gateway.id)
 
 
 def pytest_itemcollected(item: pytest.Item) -> None:
@@ -636,12 +752,9 @@ def pytest_sessionfinish(
     audit = session.config.stash.get(AUDIT, None)
     if audit is None:
         return
-    if environ.get("PYTEST_XDIST_WORKER"):
-        audit.active = False
+    if worker := environ.get(WORKER):
+        _finish_worker(audit, worker=worker, status=exitstatus)
         return
-    if (
-        session.config.args_source is pytest.Config.ArgsSource.ARGS
-        or session.config.getoption("numprocesses", 0)
-    ):
+    if session.config.args_source is pytest.Config.ArgsSource.ARGS:
         audit.gap(AuditGap.UNSUPPORTED_RUN)
-    audit.finish(exitstatus)
+    _finish(audit, status=exitstatus)
