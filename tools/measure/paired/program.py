@@ -1,5 +1,4 @@
 from enum import StrEnum, auto
-from functools import partial
 from hashlib import sha256
 from math import isfinite
 from os import environ, getloadavg, sched_getaffinity
@@ -200,11 +199,11 @@ def git(folder: Path, env: OrderedMapping[str, str], *args: str) -> str:
     ).decode()
 
 
+existing_path: Final = blocking.step(catching=OSError)(Path.resolve)
+
+
 def checked_runner(path: Path, *, revision: str, output: Path) -> Runner:
-    source = raised(
-        blocking.call(partial(path.resolve, strict=True), catching=OSError)
-        > run
-    )
+    source = raised(path >> existing_path(strict=True) > run)
     env = environment(output, revision=revision)
     if git(source, env, "rev-parse", "HEAD").strip() != revision or git(
         source, env, "status", "--porcelain"

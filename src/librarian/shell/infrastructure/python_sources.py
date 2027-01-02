@@ -9,6 +9,7 @@ from typing import Final, assert_never, final
 lazy from collections.abc import Callable, Iterable, Iterator
 lazy from os import stat_result
 
+from std import blocking
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -439,6 +440,7 @@ def source_reader(root: Path) -> Callable[[str], ModuleLookup]:
     )
 
 
+@blocking.step
 def package_sources(
     files: Iterable[Path],
     *,

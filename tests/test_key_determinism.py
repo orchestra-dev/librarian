@@ -725,6 +725,38 @@ def test_a_read_while_a_module_loads_rejects_only_tests_using_the_module(
     ) - FrozenOrderedSet("pytest:tests/test_other.py::test_lazy_second")
 
 
+STARTED: Final = """exec(
+    compile("open('notes.txt').read()", __file__, "exec"),
+    {"__name__": "__main__"},
+)
+"""
+LOADING: Final = (
+    ("import ctypes\n", REACHING_RATES | REACHING_SCALE),
+    ("import ctypes\n\nctypes.CDLL('libc.so.6')\n", FrozenOrderedSet[str]()),
+    (STARTED, FrozenOrderedSet[str]()),
+)
+
+
+@pytest.mark.parametrize(("setup", "reusable"), LOADING)
+def test_only_loading_the_interpreter_itself_leaves_tests_reusable(
+    tmp_path: Path,
+    setup: str,
+    reusable: OrderedSet[str],
+) -> None:
+    shops = _audit_shops(tmp_path)
+    root = shops.baseline
+    _ = (root / "pyproject.toml").write_text(shops.declared)
+    _ = (root / "notes.txt").write_text("read while starting")
+    _ = (root / "conftest.py").write_text(setup)
+    _committed(Repository(root), "Track the pytest configuration")
+    keys = _keys(root, shops.environment, indexer=WITH_SETUP)
+    execution = _audit_shop(
+        keys, root, directory=tmp_path, environment=shops.environment
+    )
+    _ = keys.pytest.audit(execution, commit=shops.revision, enforced=ENFORCED)
+    assert _matching_functions(keys) == reusable
+
+
 def test_an_unavailable_pytest_trail_publishes_no_outcome(
     tmp_path: Path,
 ) -> None:
@@ -920,6 +952,38 @@ def test_shared_setup_that_looks_up_fixtures_rejects_the_whole_run(
 ) -> None:
     looking = SHARED_LAUNCH.replace("def launched():", "def launched(request):")
     assert not _shared_launch(tmp_path, conftest=looking)
+
+
+POOLED: Final = """import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+import pytest
+
+POOL = ThreadPoolExecutor(1)
+
+def launch():
+    subprocess.run([sys.executable, "-c", "pass"], check=True)
+
+@pytest.fixture(autouse=True)
+def reaching(request):
+    if request.node.originalname == "test_total":
+        POOL.submit(int).result()
+    if request.node.originalname == "test_quote":
+        POOL.submit(launch).result()
+"""
+
+
+def test_work_on_a_kept_thread_rejects_the_test_that_started_the_thread_too(
+    tmp_path: Path,
+) -> None:
+    assert _shared_launch(tmp_path, conftest=POOLED) == REACHING_SCALE
+
+
+def test_work_on_a_thread_older_than_the_tests_rejects_the_whole_run(
+    tmp_path: Path,
+) -> None:
+    older = f"{POOLED}\nPOOL.submit(int).result()\n"
+    assert not _shared_launch(tmp_path, conftest=older)
 
 
 def test_a_launch_behind_a_cached_function_rejects_the_whole_run(

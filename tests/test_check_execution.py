@@ -332,6 +332,41 @@ def test_only_requested_unchanged_outcomes_reach_the_selected_store() -> None:
     assert all(store.noted(done.written).values())
 
 
+def test_a_driver_prepares_every_pending_check_before_the_first_runs() -> None:
+    keys = _running()
+    profile = unit_plans.runner_profile()
+    requests = unit_plans.controlled_requests(
+        keys, profile
+    ) | FrozenOrderedDict[str, verification.Request]((
+        "another",
+        unit_plans.file_scan(keys),
+    ))
+    session = Checks(keys=keys)
+    program = session.prepare(
+        _definitions(requests), part=CHECK_PART, enforced=(profile,)
+    )
+
+    def prepare(
+        state: _Events,
+        pending: OrderedSequence[execution.Selection[str]],
+        /,
+    ) -> _Events:
+        return state + FrozenList.of(f"prepare {each.name}" for each in pending)
+
+    driver = amend(
+        _driver(requests=requests),
+        to(Driver[str, FrozenList[str]], prepare=prepare),
+    )
+    first = session.execute(program, initial=FrozenList[str](), driver=driver)
+    assert first.state[:2] == FrozenList(
+        f"prepare {CHECK_NAME}", "prepare another"
+    )
+    second = session.execute(program, initial=FrozenList[str](), driver=driver)
+    assert FrozenList.of(
+        event for event in second.state if event.startswith("prepare")
+    ) == FrozenList("prepare another")
+
+
 def test_a_reply_must_cover_exactly_the_scheduled_scopes_once() -> None:
     keys = _running()
     requests = _fresh_requests(keys)

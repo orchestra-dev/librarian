@@ -55,6 +55,9 @@ class Driver[T, S]:
     present: Callable[[S, execution.Selection[T]], S]
     execute: Callable[[S, execution.Selection[T]], Reply[S]]
     recheck: Callable[[S, Keys], execution.Rechecked[S]]
+    prepare: (
+        Callable[[S, OrderedSequence[execution.Selection[T]]], S] | None
+    ) = None
 
 
 @stateful
@@ -90,13 +93,19 @@ def _advance[T, S](
 
 
 def _perform[T, S](
-    selections: Iterable[execution.Selection[T]],
+    selections: OrderedSequence[execution.Selection[T]],
     *,
     initial: S,
     driver: Driver[T, S],
 ) -> _Progress[S]:
     advance = partial(_advance, driver=driver)
-    return reduce(advance, selections, _Progress(state=initial))
+    pending = FrozenList.of(each for each in selections if each.pending)
+    prepared = (
+        driver.prepare(initial, pending)
+        if driver.prepare is not None
+        else initial
+    )
+    return reduce(advance, selections, _Progress(state=prepared))
 
 
 def _finished[S, T](
