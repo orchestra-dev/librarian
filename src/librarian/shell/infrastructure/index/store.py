@@ -134,7 +134,6 @@ from librarian.shell.infrastructure.index.analyses import (
     Seen,
 )
 from librarian.shell.infrastructure.index.catalog import (
-    NOTHING_REPORTED,
     Catalog,
     CatalogFiles,
     Reference,
@@ -476,23 +475,8 @@ class AnalysisStore:
     def catalog(self) -> Catalog:
         return value(self.files.catalog() > run)
 
-    def failure_stamp(self, catalog: Catalog) -> str | None:
-        return (
-            value(self.files.failure_stamp(catalog) > run)
-            if catalog.failed is not None
-            else None
-        )
-
     def superseded(self, catalog: Catalog, *, stamp: str | None) -> bool:
         return value(self.files.superseded(catalog, stamp=stamp) > run)
-
-    def reported(
-        self,
-        stamp: str | None,
-    ) -> tuple[IndexFailure | None, Digest | None]:
-        if stamp is None:
-            return NOTHING_REPORTED
-        return value(self.files.reported(stamp) > run)
 
     def failure(
         self,
@@ -1587,14 +1571,8 @@ class IndexFiles:
         return seen.found.stored.meta if seen.found is not None else None
 
     def status(self) -> IndexStatus:
-        catalog = self.store.catalog()
-        error, _ = self.store.reported(self.store.failure_stamp(catalog))
-        last = next(iter(catalog.recent), None)
-        return IndexStatus(
-            activity=raised(self.store.monitor.current() > run),
-            last_generation=last.generation if last is not None else None,
-            last_error=str(error) if error is not None else None,
-        )
+        reading = self.store.analyses.status(self.store.monitor.current())
+        return raised(reading > run)
 
     def busy(self) -> bool:
         with available(self.store.lock_path) as free:
