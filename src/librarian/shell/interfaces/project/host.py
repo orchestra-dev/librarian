@@ -1,20 +1,21 @@
-from asyncio import TaskGroup, gather, get_running_loop
+from asyncio import Event, TaskGroup, sleep
+from contextlib import contextmanager
 from contextvars import copy_context
 from functools import partial
 from pathlib import Path
-from socket import (
-    SHUT_RDWR,
-    socket,
-)
 from sys import argv
 from typing import Final, final
 lazy from asyncio import Task
-lazy from collections.abc import Callable, Iterator
+lazy from collections.abc import Callable, Generator, Iterator
 
 from std.collections import FrozenOrderedDict
-from std.effect import effect
+from std.effect import Scope, Steps, TimedOut, do, effect, entered
+from std.files import waiting
+from std.network import Unix, accepting, listening
 from std.record import amend, stateful, to
-from std.result import Ok, catching, raised, value
+from std.result import Err, Ok, value
+lazy from std.files import Held
+lazy from std.network import Connection
 
 from librarian.core.agents import committer
 from librarian.shell.application import (
@@ -26,21 +27,23 @@ from librarian.shell.application import (
 from librarian.shell.claim_graph.pending import project_graphs
 from librarian.shell.index_worker import ClaimWorker, GraphPreparation
 from librarian.shell.interfaces import mcp
-from librarian.shell.interfaces.project.transport import Server, connected
-from librarian.shell.project_jobs import launched
+from librarian.shell.project_jobs import Offers, launched
 from librarian.shell.project_protocol import (
     PENDING_REPOSITORY,
-    STARTED,
     Attachment,
-    accepted,
-    activated,
-    attached,
-    checked_peer,
+    Ready,
+    Worker,
+    heard,
+    said,
 )
 from librarian.shell.runtime import run
+lazy from librarian.shell.interfaces.project.transport import Server
 lazy from librarian.shell.process_environment import EnvironmentVariables
+lazy from librarian.shell.project_protocol import Failure
 
-_SHUTDOWN: Final = catching(OSError)(socket.shutdown)
+_ARRIVAL: Final = 30
+_LOCKED: Final = 2
+_AT_ONCE: Final = 1000
 
 
 def _settings(session: Attachment) -> Iterator[tuple[str, str]]:
@@ -58,7 +61,7 @@ def _settings(session: Attachment) -> Iterator[tuple[str, str]]:
 
 @stateful
 class _Connection:
-    channel: socket
+    offers: Offers
     environment: EnvironmentVariables
     schedule: Callable[[GraphPreparation], Task[None]]
 
@@ -67,7 +70,7 @@ class _Connection:
         if opened is None:
             return None
         worker = ClaimWorker(
-            launch=partial(launched, channel=self.channel),
+            launch=partial(launched, offers=self.offers),
             schedule=self.schedule,
         )
         policy = local_claim_policy(
@@ -95,12 +98,13 @@ class _Connection:
         )
 
 
+@effect
 async def _serve(
-    channel: socket,
-    attachment: Attachment,
+    there: Connection,
     *,
-    wire: socket,
-) -> None:
+    attachment: Attachment,
+    offers: Offers,
+) -> Ok[None]:
     session = copy_context()
     async with TaskGroup() as group:
 
@@ -108,69 +112,93 @@ async def _serve(
             return group.create_task(job.execute(), context=session.copy())
 
         connection = _Connection(
-            channel=channel,
+            offers=offers,
             environment=FrozenOrderedDict.of_pairs(_settings(attachment)),
             schedule=schedule,
         )
-        server = connection.server(attachment)
         try:
-            _ = raised(await connected(server, wire))
+            await connection.server(attachment).run_stdio_async(there)
         finally:
             group.cancel()
+    return Ok(None)
 
 
-async def _session(channel: socket) -> None:
-    checked_peer(channel)
-    await get_running_loop().sock_sendall(channel, STARTED)
-    match raised(await attached(channel)):
-        case (attachment, wire):
-            with wire:
-                await _serve(channel, attachment, wire=wire)
-        case None:
-            return
+@effect
+async def _parked(there: Connection, *, offers: Offers) -> Ok[None]:
+    return Ok(await offers.held(there))
 
 
 @final
 class _Host:
     def __init__(self) -> None:
-        self.sessions = 0
+        self._sessions: Final = dict[str, Offers]()
+        self._ended: Final = Event()
 
-    async def _run(self, channel: socket, group: TaskGroup) -> None:
-        with channel:
-            try:
-                [result] = await gather(
-                    _session(channel),
-                    return_exceptions=True,
+    @contextmanager
+    def _session(self, key: str) -> Generator[Offers]:
+        offers = self._sessions.setdefault(key, Offers())
+        try:
+            yield offers
+        finally:
+            _ = self._sessions.pop(key)
+            offers.close()
+            self._leave_when_empty()
+
+    def _leave_when_empty(self) -> None:
+        if not self._sessions:
+            self._ended.set()
+
+    @do
+    def talk(self, there: Connection) -> Steps[None, Failure, Scope]:
+        match hello := (yield from heard(there)):
+            case Attachment(key=key):
+                offers = yield from entered(
+                    partial(self._session, key), catching=OSError
                 )
-                match result:
-                    case Exception():
-                        _ = _SHUTDOWN(channel, SHUT_RDWR)
-                    case _:
-                        pass
-            finally:
-                self.sessions -= 1
-                if self.sessions == 0:
-                    group.cancel()
+                _ = yield from Ready() >> said >> there.wire
+                yield from _serve(there, attachment=hello, offers=offers)
+            case Worker(key=key) if offers := self._sessions.get(key):
+                _ = yield from Ready() >> said >> there.wire
+                yield from _parked(there, offers=offers)
+            case _:
+                pass
 
-    async def listen(self, listener: socket) -> None:
-        listener.settimeout(0.0)
+    async def left(self) -> None:
         async with TaskGroup() as group:
-            while True:
-                pair = await get_running_loop().sock_accept(listener)
-                channel = accepted(pair)
-                self.sessions += 1
-                _ = group.create_task(
-                    self._run(channel, group), eager_start=True
-                )
+
+            async def arrival() -> None:
+                await sleep(_ARRIVAL)
+                self._leave_when_empty()
+
+            _ = group.create_task(arrival())
+            _ = await self._ended.wait()
+            group.cancel()
 
 
 @effect
-async def _project(name: str) -> Ok[int]:
-    with raised(await activated(name)) as listener, project_graphs():
-        await _Host().listen(listener)
-    return Ok(0)
+async def _left(host: _Host) -> Ok[None]:
+    return Ok(await host.left())
+
+
+@do
+def hosted(at: Unix) -> Steps[None, OSError | Held | TimedOut, Scope]:
+    listener = yield from (at >> waiting(listening)).limited(seconds=_LOCKED)
+    host = _Host()
+    accept = accepting(host.talk, at_once=_AT_ONCE)
+    _ = yield from (listener >> accept).forked()
+    yield from _left(host)
+
+
+@effect
+async def _project(at: Unix) -> Ok[int]:
+    with project_graphs():
+        match await hosted(at):
+            case Ok() | Err(TimedOut()):
+                return Ok(0)
+            case failure:
+                raise RuntimeError(failure.error)
 
 
 def main() -> int:
     _, name = argv
-    return value(_project(name) > run)
+    return value(_project(Unix(path=Path(name))) > run)

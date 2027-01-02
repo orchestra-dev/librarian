@@ -1,23 +1,27 @@
-from asyncio import CancelledError, TaskGroup, run
+from asyncio import CancelledError, run
 from functools import partial
 from io import StringIO
 from json import dumps
 from pathlib import Path
-from socket import AF_UNIX, SOCK_SEQPACKET, fromfd, socketpair
+from stat import S_IMODE
 from typing import Final, final
-lazy from socket import socket
 
 import pytest
-from anyio import wait_readable
 from mcp.client import Client
 from mcp.server.mcpserver import MCPServer
 from mcp_types import CallToolResult, RequestParamsMeta
 from std import runtime
+from std.capabilities import retry
 from std.collections import FrozenList, FrozenOrderedDict
-from std.effect import effect
+from std.consumers import drain, taken
+from std.effect import Scope, Steps, do, effect
+from std.network import Connection, Unix, accepting, connected, listening
 from std.record import record
-from std.result import Ok, raised, value
+from std.result import Ok, raised
+from std.schedule import Spaced
+from std.stream import Pipeline
 lazy from std.collections import OrderedMapping, OrderedSequence
+lazy from std.files import Held
 
 from librarian.core.agents import (
     AgentName,
@@ -48,13 +52,19 @@ from librarian.shell.interfaces.mcp import (
     SymbolView,
     build_server,
 )
-from librarian.shell.project_jobs import launched
+from librarian.shell.interfaces.project.host import hosted
+from librarian.shell.project_client import private_folder
+from librarian.shell.project_jobs import Offers, accept_jobs, launched
 from librarian.shell.project_protocol import (
-    ANALYZE,
-    RESULT,
+    MESSAGE,
+    Attachment,
     Exit,
     Output,
-    receive,
+    Ready,
+    Worker,
+    heard,
+    joined,
+    said,
 )
 from tests import caller_identities
 from tests.activity import tracking
@@ -88,6 +98,7 @@ from tests.support import (
     write_file,
 )
 lazy from librarian.shell.index_worker import Preparation
+lazy from librarian.shell.project_protocol import Failure, Message
 
 TOTAL: Final = symbol("billing.py::total")
 AMOUNT: Final = symbol("billing.py::Invoice.amount")
@@ -748,43 +759,168 @@ REQUEST: Final = Analysis(root=Path("checkout"))
 GENERATION: Final = PreparedGraph(stamp="published")
 
 
-def _packet(message: Output | Exit) -> bytes:
-    return raised(RESULT.render(message)).encode()
+def _row(message: Message) -> bytes:
+    return f"{raised(MESSAGE.render(message))}\n".encode()
 
 
 TERMINAL: Final = raised(MESSAGES.render(GENERATION))
-REPORTED: Final = _packet(Output(line=TERMINAL))
-SUCCESS: Final = _packet(Exit(status=0))
+REPORTED: Final = _row(Output(line=TERMINAL))
+SUCCESS: Final = _row(Exit(status=0))
 
 
-async def _answer(client: socket, *packets: bytes) -> None:
-    await wait_readable(client)
-    with receive(client, schema=ANALYZE) as request:
-        assert request is not None
-        analysis, descriptor = request
-        assert analysis == REQUEST
-        with fromfd(descriptor, AF_UNIX, SOCK_SEQPACKET) as reply:
-            for packet in packets:
-                reply.sendall(packet)
+@do
+def _answered(at: Unix, *, rows: bytes) -> Steps[None, Failure, Scope]:
+    there = yield from at >> connected
+    request = yield from heard(there)
+    assert request == REQUEST
+    _ = yield from rows >> there.wire
 
 
 @effect
-async def _prepared(*packets: bytes) -> Ok[Preparation]:
-    client, host = socketpair(AF_UNIX, SOCK_SEQPACKET)
-    with client, host:
-        async with TaskGroup() as group:
-            _ = group.create_task(_answer(client, *packets))
-            result = await launched(REQUEST, PreparationReader(), channel=host)
-    return Ok(result)
+async def _launched(offers: Offers) -> Ok[Preparation]:
+    found = await launched(REQUEST, PreparationReader(), offers=offers)
+    return Ok(found)
 
 
-def test_only_a_complete_worker_exit_confirms_its_report() -> None:
-    execute = runtime.run(core_limit=1)
-    assert value(_prepared(REPORTED, SUCCESS) > execute) == GENERATION
-    assert value(_prepared(REPORTED) > execute) == INCOMPLETE
-    assert value(_prepared(REPORTED, b"\xff") > execute) == INCOMPLETE
-    assert value(_prepared(REPORTED, SUCCESS, REPORTED) > execute) == INCOMPLETE
-    failed = _packet(Exit(status=7))
-    assert value(_prepared(REPORTED, failed) > execute) == IndexFailure(
-        stage=IndexStage.WORKER, status=7
+@do
+def _prepared(
+    at: Unix,
+    *rows: bytes,
+) -> Steps[Preparation, Failure | Held, Scope]:
+    offers = Offers()
+
+    @effect
+    async def park(there: Connection) -> Ok[None]:
+        return Ok(await offers.held(there))
+
+    listener = yield from at >> listening
+    _ = yield from (listener >> accepting(park)).forked()
+    answer = _answered(at, rows=b"".join(rows)) ^ drain()
+    _ = yield from answer.forked()
+    found = yield from _launched(offers)
+    return found
+
+
+def test_only_a_complete_worker_exit_confirms_its_report(
+    tmp_path: Path,
+) -> None:
+    prepared = partial(_prepared, Unix(path=tmp_path / "s"))
+    assert (prepared(REPORTED, SUCCESS) > runtime.run) == Ok(GENERATION)
+    assert (prepared(REPORTED) > runtime.run) == Ok(INCOMPLETE)
+    assert (prepared(REPORTED, b"\xff\n") > runtime.run) == Ok(INCOMPLETE)
+    assert (prepared(REPORTED, SUCCESS, REPORTED) > runtime.run) == Ok(
+        INCOMPLETE
     )
+    failed = _row(Exit(status=7))
+    assert (prepared(REPORTED, failed) > runtime.run) == Ok(
+        IndexFailure(stage=IndexStage.WORKER, status=7)
+    )
+
+
+def test_a_session_offers_work_until_the_host_refuses(tmp_path: Path) -> None:
+    at = Unix(path=tmp_path / "s")
+    offers = iter((True, True, False))
+
+    @do
+    def take(there: Connection) -> Steps[None, Failure]:
+        hello = yield from heard(there)
+        assert hello == Worker(key="t")
+        if not next(offers):
+            return
+        _ = yield from Ready() >> said >> there.wire
+        _ = yield from Ready() >> said >> there.wire
+
+    @effect
+    async def worked() -> Ok[None]:
+        return Ok(await accept_jobs(at, key="t"))
+
+    @do
+    def session() -> Steps[bool, Failure | Held, Scope]:
+        listener = yield from at >> listening
+        _ = yield from (listener >> accepting(take)).forked()
+        yield from worked()
+        return next(offers, True)
+
+    assert (session() > runtime.run) == Ok(True)
+
+
+def _attachment(key: str, *, start: Path) -> Attachment:
+    return Attachment(
+        key=key,
+        start=start,
+        agent=None,
+        session=None,
+        state=str(start / "state"),
+        cache=str(start / "cache"),
+        ceiling=str(start),
+        database=None,
+        index=None,
+        search="",
+        pending_repository=None,
+    )
+
+
+INITIALIZE: Final = """\
+{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": \
+{"protocolVersion": "2025-06-18", "capabilities": {}, \
+"clientInfo": {"name": "test", "version": "0"}}}
+"""
+
+
+def _joining(
+    hello: Attachment | Worker,
+) -> Pipeline[Unix, Connection, Failure, Scope]:
+    join = Pipeline(partial(joined, hello=hello))
+    return retry(on=FileNotFoundError)[Spaced(seconds=0.005)](join)
+
+
+@do
+def _greeted(
+    at: Unix,
+    *,
+    key: str,
+    start: Path,
+) -> Steps[str, Failure, Scope]:
+    there = yield from at >> _joining(_attachment(key, start=start))
+    _ = yield from INITIALIZE >> there.wire
+    rows = yield from there.lines ^ taken(1) ^ FrozenList
+    return "".join(rows)
+
+
+def test_a_host_serves_sessions_and_leaves_after_the_last(
+    tmp_path: Path,
+) -> None:
+    at = Unix(path=tmp_path / "s")
+
+    @do
+    def sessions() -> Steps[FrozenList[str], object, Scope]:
+        host = yield from (hosted(at) ^ drain()).forked()
+        greeting = _greeted(at, key="one", start=tmp_path)
+        replies = yield from greeting ^ FrozenList
+        _ = yield from host.joined()
+        return replies
+
+    [reply] = raised(sessions() > runtime.run)
+    assert '"serverInfo":{"name":"librarian"' in reply
+    assert not at.path.exists()
+
+
+def test_work_needs_a_session_that_is_still_open(tmp_path: Path) -> None:
+    at = Unix(path=tmp_path / "s")
+
+    @do
+    def strangers() -> Steps[object, Failure, Scope]:
+        _ = yield from hosted(at).forked()
+        refused = yield from (at >> _joining(Worker(key="none"))).merged()
+        return refused
+
+    assert isinstance(raised(strangers() > runtime.run), ConnectionError)
+
+
+def test_only_the_user_can_open_the_folder_of_the_sockets(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "hosts"
+    folder.mkdir(mode=0o755)
+    assert (private_folder(folder) > runtime.run) == Ok(folder)
+    assert S_IMODE(folder.stat().st_mode) == 0o700
