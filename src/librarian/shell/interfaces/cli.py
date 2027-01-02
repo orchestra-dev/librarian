@@ -4,7 +4,7 @@ from enum import Enum
 from pathlib import Path
 from time import time
 from typing import Final, Protocol, assert_never, final
-lazy from collections.abc import Iterable
+lazy from collections.abc import Callable, Iterable
 lazy from typing import IO
 
 from std.codec import Json, Tags, Toml, decode
@@ -350,12 +350,17 @@ class NotesPruneRuns:
     )
     repo: Option[Path] = Option(default=HERE, text=INSIDE)
 
-    def run(self, *, environment: ProcessEnvironment) -> int:
+    def run(
+        self,
+        *,
+        environment: ProcessEnvironment,
+        now: Callable[[], float],
+    ) -> int:
         return _synced(
             self.repo,
             remote=self.remote,
             environment=environment,
-            before=int(time()) - self.keep_days * DAY_SECONDS,
+            before=int(now()) - self.keep_days * DAY_SECONDS,
         )
 
 
@@ -467,6 +472,8 @@ def _performed(
                 environment=environment,
                 open_application=open_application,
             )
+        case NotesPruneRuns():
+            return command.run(environment=environment, now=time)
         case _:
             return command.run(environment=environment)
 

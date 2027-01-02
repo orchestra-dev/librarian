@@ -17,7 +17,7 @@ description: The standards' rules for Python code. Use whenever you write or edi
 ## Immutability
 
 - build the mapping in one expression with the choice in the value: `FrozenOrderedDict.of({key: 1 if flag else 2})` (`conditional-same-target-subscript-assign`)
-- annotate the module-level name `Final` and decorate the class `@final` (`declarations-are-final`)
+- annotate the module-level name `Final` and decorate the class `@final`. A `@record` or `@stateful` class is already final (`declarations-are-final`)
 - use `OrderedSequence`, `OrderedMapping`, or `OrderedSet` to read a collection. Use `FrozenList`, `FrozenOrderedDict`, or `FrozenOrderedSet` when the annotation promises a frozen value (`immutable-annotations`)
 - build a `FrozenList`, `FrozenOrderedDict` or `FrozenOrderedSet` from std.collections (`immutable-constructors`)
 - build a `FrozenList`, `FrozenOrderedDict` or `FrozenOrderedSet` from std.collections; a membership test searches a set display; a concrete vendor argument may take a display at `pytest.main(args)`, `pygit2.Repository.create_commit(parents)` or `MCPServer.call_tool(arguments)` (`immutable-literals`)
@@ -26,6 +26,7 @@ description: The standards' rules for Python code. Use whenever you write or edi
 - construct the merge once and freeze it: `FrozenOrderedDict.of({key: value for patch in patches for key, value in patch.items()})` (`mapping-merge`)
 - drop duplicates in order with `FrozenOrderedSet.of(items)`, or map each key to a value with `FrozenOrderedDict.of_pairs((key, value) for key in keys)`, both from std.collections (`no-fromkeys`)
 - build a new container and return it, and leave the parameter as it came (`parameters-are-not-mutated`)
+- remove `@final` from the class (`records-are-already-final`)
 - build the mapping in one expression: `FrozenOrderedDict.of_pairs((name, g(value)) for name, value in fields.items())` (`repeated-dict-key-assignment`)
 - build a new record with `amend(old, to(Record, field=value))`, importing `amend` and `to` from `std.record` (`replace-the-record`)
 - return an `Iterator` for a single pass. For a reusable contract, return a frozen value through `std.collections.OrderedSequence`, `std.collections.OrderedMapping` or `std.collections.OrderedSet` (`return-concrete`)
@@ -210,7 +211,7 @@ description: The standards' rules for Python code. Use whenever you write or edi
 ## Layers
 
 - list in `[tool.standards] pure` only a module that a core module imports and no layer contract or built-in pure module covers (`PUR002`)
-- Declare each command as a frozen record with a literal command tag. Use `standards_cli.arguments.build` with the record or union. Annotate positional fields with `Positional` and named modes with `Flag`. Declare fixed defaults on the record, for example `depth: Annotated[int, Help(text="maximum hops")] = 1`. Pass only supplied options so an explicit zero stays zero. (`command-record-parser`)
+- Declare each command as a frozen record and read it with `ARGV >> parsed(Record)` from `std.program`. Give `parsed` a union of records for several commands, named after their classes. Type each field as `Positional[T]`, `Option[T]` or `Flag[T]` and put its default in the same place, for example `depth: Option[int] = Option(default=1, text="maximum hops")`. Use a value type such as `class Depth(Whole, least=0)` for a bound. (`command-record-parser`)
 
 ## Collections
 

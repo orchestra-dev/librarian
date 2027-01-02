@@ -42,7 +42,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: orchestra-dev/standards
-          ref: cb2741d2842a776ac415cbe24f62c96afab152ad
+          ref: 09900cb6d13bea4d83dbba327d3d525358ea3a56
           path: .standards
           persist-credentials: false
 
@@ -110,7 +110,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           LIBRARIAN_OUTCOME_SCOPE: ${{ steps.outcomes.outputs.scope }}
           STANDARDS_QUEUE_EVIDENCE: ${{ vars.LIBRARIAN_OUTCOME_RETENTION == 'enabled' && runner.temp || '' }}
-        run: uv run --frozen -q --all-packages --project .standards/checks python -I -m checks verify --reuse-proof
+        run: uv run --frozen -q --all-packages --project .standards/checks python -I -m checks verify --proof reuse
 
       - name: Save queue passes for the trusted main workflow
         if: github.event_name == 'merge_group' && vars.LIBRARIAN_OUTCOME_RETENTION == 'enabled'
