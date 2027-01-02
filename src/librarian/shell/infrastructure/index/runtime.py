@@ -1,4 +1,4 @@
-from functools import cache, partial
+from functools import cache
 from itertools import chain
 from pathlib import Path, PurePosixPath
 from stat import S_ISREG
@@ -125,6 +125,9 @@ class Packages:
         return self == Packages.installed(self.entry, reads=reads)
 
 
+symlinked: Final = blocking.step(catching=OSError)(Path.symlink_to)
+
+
 @final
 @record
 class Controls:
@@ -140,8 +143,10 @@ class Controls:
                     raise error
                 case _:
                     pass
-            _ = await blocking.call(
-                partial(link.symlink_to, checkout, target_is_directory=True)
+            _ = raised(
+                await (
+                    link >> symlinked(target=checkout, target_is_directory=True)
+                )
             )
         for name, data in self.files.items():
             _ = raised(await (data >> File(folder / name)))
