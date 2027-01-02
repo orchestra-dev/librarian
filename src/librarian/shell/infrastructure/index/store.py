@@ -21,7 +21,7 @@ from std.collections import (
 )
 from std.command import CommandFailed, detached
 from std.files import renamed, write
-from std.record import record, replace, stateful
+from std.record import amend, record, stateful, to
 from std.result import (
     Err,
     FailureError,
@@ -343,7 +343,7 @@ class _IndexReader:
                 self.database,
                 loaded.error,
             )
-        return FrozenOrderedDict(
+        return FrozenOrderedDict.of_pairs(
             (node.id, unwrapped(self.decode(node.data))) for node in nodes
         )
 
@@ -368,7 +368,7 @@ class _IndexReader:
                 "DELETE FROM scip_documents_v5 WHERE digest NOT IN (SELECT digest FROM used)"
             )
             documents = ((node, bytes.fromhex(node.id)) for node in nodes)
-            return FrozenOrderedDict(
+            return FrozenOrderedDict.of_pairs(
                 (
                     node.id,
                     unwrapped(
@@ -397,21 +397,23 @@ def index_documents(
     parsed: ParsedInputs = NO_INPUTS,
 ) -> IndexDocuments:
     parts = (local, *mounted)
-    versions = FrozenList(
+    versions = FrozenList.of(
         version for part in parts for version in part.versions()
     )
     reader = _IndexReader(
         database=database,
         decode=decode,
-        retained=FrozenOrderedSet(version.node.id for version in versions),
-        snapshots=FrozenOrderedDict(
+        retained=FrozenOrderedSet.of(version.node.id for version in versions),
+        snapshots=FrozenOrderedDict.of_pairs(
             (node.id, node) for part in parts for node in part.stored.snapshots
         ),
     )
     return IndexDocuments(
         versions=versions,
         meta=local.stored.meta.with_files(
-            FrozenList(ref for part in parts for ref in part.stored.meta.files)
+            FrozenList.of(
+                ref for part in parts for ref in part.stored.meta.files
+            )
         ),
         stored=reader.snapshot,
         read=reader.read,
@@ -552,14 +554,14 @@ class AnalysisStore:
             staging=path,
             identity=identity,
             meta=meta,
-            dependencies=FrozenList(dependencies),
+            dependencies=FrozenList.of(dependencies),
             parser=parser,
             data=data,
         )
         placed = raised(self.analyses.publish(request) > run)
         return Published(
             entry=placed.entry,
-            parsed=replace(parsed, snapshots=placed.snapshots),
+            parsed=amend(parsed, to(ParsedInputs, snapshots=placed.snapshots)),
         )
 
     def select(self, entry: Reference, *, commit: str | None) -> None:
@@ -608,7 +610,7 @@ def _mounted_sources(
     *,
     sources: OrderedMapping[str, bytes],
 ) -> OrderedMapping[str, bytes]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (dependency.mounted(path), data) for path, data in sources.items()
     )
 
@@ -653,7 +655,7 @@ def _mounts(
     *,
     found: OrderedMapping[Path, MountRead],
 ) -> OrderedSequence[_Mount]:
-    return FrozenList(
+    return FrozenList.of(
         _mount(indexed, found=found.get(entry, MountRead()))
         for entry, indexed in dependencies.items()
     )
@@ -678,7 +680,7 @@ class DependencyIndexes:
         self,
         dependencies: OrderedSequence[DependencyIndex],
     ) -> OrderedMapping[Path, DependencyIndex]:
-        return FrozenOrderedDict(
+        return FrozenOrderedDict.of_pairs(
             (self._entry(indexed), indexed) for indexed in dependencies
         )
 
@@ -686,7 +688,7 @@ class DependencyIndexes:
         self,
         dependencies: OrderedSequence[DependencyIndex],
     ) -> Entries:
-        return FrozenOrderedDict(
+        return FrozenOrderedDict.of_pairs(
             (
                 entry,
                 MountFiles(
@@ -809,7 +811,7 @@ class DependencyIndexes:
         *,
         sources: OrderedMapping[str, bytes],
     ) -> bool:
-        [mounted] = self.mounts(FrozenList((indexed,)))
+        [mounted] = self.mounts(FrozenList(indexed))
         part = mounted.part
         return part is not None and unchanged(
             part.stored.meta,
@@ -826,7 +828,9 @@ def _failure(
         case ChangedProjectError():
             return IndexFailure(stage=IndexStage.INPUTS)
         case IndexerError(pin=pin, problem=problem):
-            return replace(_failure(stage, problem), indexer=pin)
+            return amend(
+                _failure(stage, problem), to(IndexFailure, indexer=pin)
+            )
         case CalledProcessError(returncode=status):
             return IndexFailure(stage=stage, status=status)
         case RustAnalyzerVersionError():
@@ -958,15 +962,20 @@ class _Job:
             sources=self.taken.sources,
         )
         if view is None:
-            return replace(self, verified=verified)
+            return amend(self, to(_Job, verified=verified))
         parts = remembered.matching(
             generation, read=previous.payload.region, inputs=self.proofs
         )
-        retained = replace(view, retained=FrozenOrderedDict(parts))
-        return replace(
+        retained = amend(
+            view, to(ProjectedIndex, retained=FrozenOrderedDict.of_pairs(parts))
+        )
+        return amend(
             self,
-            indexer=replace(indexer, projection=retained),
-            verified=verified,
+            to(
+                _Job,
+                indexer=amend(indexer, to(ProcessIndexer, projection=retained)),
+                verified=verified,
+            ),
         )
 
     def parser_intact(self) -> bool:
@@ -1108,10 +1117,10 @@ class _Job:
             return IndexFailure(stage=IndexStage.OUTPUT)
         products = checked.products
         data = b"".join(outputs)
-        documents = FrozenList(products.documents())
+        documents = FrozenList.of(products.documents())
         paths = chain(indexable(documents), checked.retained.values())
-        indexed = FrozenOrderedSet(paths)
-        sources = FrozenOrderedDict(
+        indexed = FrozenOrderedSet.of(paths)
+        sources = FrozenOrderedDict.of_pairs(
             (path, source)
             for path, source in self.taken.sources.items()
             if path in indexed or PurePosixPath(path).name == "Cargo.toml"
@@ -1131,11 +1140,11 @@ class _Job:
             revision=current,
             previous=self.history(current),
         )
-        errors = FrozenList(syntax_errors(documents))
+        errors = FrozenList.of(syntax_errors(documents))
         recorded = IndexMeta(
             commit=self.taken.commit,
-            commands=FrozenList(plan.commands),
-            files=FrozenList(fresh.files.values()),
+            commands=FrozenList.of(plan.commands),
+            files=FrozenList.of(fresh.files.values()),
             data=content_digest(data),
             syntax_errors=errors,
             indexers=indexer_pins(plan.commands),
@@ -1275,7 +1284,7 @@ class _IndexBuild:
         environment = _environment(
             root, plan=plan, indexer=indexer, taken=taken
         )
-        mounted = FrozenList(
+        mounted = FrozenList.of(
             self._mounted(
                 root,
                 indexer=indexer,
@@ -1297,7 +1306,7 @@ class _IndexBuild:
                     if prepared.projection is not None
                     else taken
                 )
-                proofs = FrozenOrderedDict(
+                proofs = FrozenOrderedDict.of_pairs(
                     prepared.projected_inputs(plan, environment=environment)
                 )
             case _:
@@ -1398,7 +1407,7 @@ class _IndexBuild:
                 meta=product.meta,
                 dependencies=job.mounted,
                 parsed=ParsedInputs(
-                    documents=FrozenOrderedDict(
+                    documents=FrozenOrderedDict.of_pairs(
                         (item.digest, item.document) for item in product.decoded
                     ),
                     working=product.working,
@@ -1470,7 +1479,7 @@ def _mounted_index(
 ) -> IndexDocuments:
     return index_documents(
         IndexPart(data=analysis.data, stored=analysis.stored),
-        mounted=FrozenList(
+        mounted=FrozenList.of(
             mount.part for mount in mounts if mount.part is not None
         ),
         database=database,
@@ -1590,12 +1599,7 @@ class IndexFiles:
         operation = partial(
             self.launch,
             Detached(
-                arguments=FrozenList((
-                    executable,
-                    "-m",
-                    REBUILD,
-                    str(root),
-                )),
+                arguments=FrozenList(executable, "-m", REBUILD, str(root)),
                 log=self.store.log_path,
             ),
         )
@@ -1689,11 +1693,11 @@ def _index_view(
                 analysis.entry.generation,
                 *(mount.stamp for mount in mounts),
             )),
-            dependencies=FrozenList(mount.dependency for mount in mounts),
+            dependencies=FrozenList.of(mount.dependency for mount in mounts),
             built=analysis.stored.meta,
             last=catalog.failed or analysis.stored.meta,
             failure=failure,
-            indexed=FrozenOrderedDict(
+            indexed=FrozenOrderedDict.of_pairs(
                 (mount.dependency.name, mount.part.stored.meta)
                 for mount in mounts
                 if mount.part is not None

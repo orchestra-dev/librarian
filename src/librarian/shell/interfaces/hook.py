@@ -86,7 +86,7 @@ def _edits(tool_input: ToolPayload) -> FrozenList[EditInput] | None:
         case None:
             return None
         case edits:
-            return FrozenList(map(_edit, edits))
+            return FrozenList.of(map(_edit, edits))
 
 
 def _tool_input(tool_input: ToolPayload | None) -> ToolInput | None:

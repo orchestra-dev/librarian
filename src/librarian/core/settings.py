@@ -41,17 +41,17 @@ class ConfigFormat(StrEnum):
     JSON = auto()
 
 
-FORMATS: Final = FrozenOrderedDict[str, ConfigFormat]((
+FORMATS: Final = FrozenOrderedDict[str, ConfigFormat](
     (".toml", ConfigFormat.TOML),
     (".json", ConfigFormat.JSON),
     (".lock", ConfigFormat.TOML),
-))
-LOCKFILES: Final = FrozenOrderedDict[str, Ecosystem]((
+)
+LOCKFILES: Final = FrozenOrderedDict[str, Ecosystem](
     ("uv.lock", Ecosystem.PYTHON),
     ("poetry.lock", Ecosystem.PYTHON),
     ("Cargo.lock", Ecosystem.CARGO),
     ("package-lock.json", Ecosystem.NPM),
-))
+)
 
 type ConfigValue = TomlValue | JsonValue
 
@@ -119,7 +119,7 @@ class KeyPath:
         return reduce(_joined, self.parts, "")
 
     def child(self, part: KeyPart) -> KeyPath:
-        return KeyPath(parts=FrozenList((*self.parts, part)))
+        return KeyPath(parts=FrozenList(*self.parts, part))
 
     def overlaps(self, other: KeyPath) -> bool:
         return self.encloses(other) or other.encloses(self)
@@ -175,7 +175,7 @@ def key_path(text: str) -> KeyPath | InvalidKeyPath:
     if PATH.fullmatch(text) is None:
         return InvalidKeyPath(text=text)
     return KeyPath(
-        parts=FrozenList(_part(found) for found in PARTS.finditer(text))
+        parts=FrozenList.of(_part(found) for found in PARTS.finditer(text))
     )
 
 
@@ -214,7 +214,7 @@ def _entry_name(entry: ConfigValue) -> ConfigKey | None:
 def _items(
     values: OrderedSequence[ConfigValue],
 ) -> OrderedMapping[ConfigKey, OrderedSequence[ConfigValue]] | None:
-    named = FrozenList(
+    named = FrozenList.of(
         (name, entry)
         for entry in values
         if (name := _entry_name(entry)) is not None
@@ -222,14 +222,14 @@ def _items(
     if not values or len(named) != len(values):
         return None
     positions = (
-        FrozenList((name, index) for index, (name, _) in enumerate(named))
+        FrozenList.of((name, index) for index, (name, _) in enumerate(named))
         ^ related()
     )
-    entries = FrozenOrderedDict(enumerate(values))
-    return FrozenOrderedDict(
+    entries = FrozenOrderedDict.of_pairs(enumerate(values))
+    return FrozenOrderedDict.of_pairs(
         (
             name,
-            FrozenList(
+            FrozenList.of(
                 entry
                 for index in indices
                 if (entry := entries.get(index)) is not None
@@ -242,7 +242,7 @@ def _items(
 def _tables(
     values: OrderedSequence[ConfigValue],
 ) -> OrderedSequence[Entry] | None:
-    tables = FrozenList(
+    tables = FrozenList.of(
         found for value in values if (found := _entry(value)) is not None
     )
     if not values or len(tables) != len(values):
@@ -255,7 +255,7 @@ def _entry(value: ConfigValue) -> Entry | None:
         case {**table}:
             return Entry(
                 digest=_digest(table),
-                fields=FrozenOrderedDict(
+                fields=FrozenOrderedDict.of_pairs(
                     (ConfigKey(key), field)
                     for key, field in table.items()
                     if isinstance(field, str)
@@ -274,7 +274,7 @@ def _entries(
         case [only]:
             return _below(path, value=only)
         case _:
-            return FrozenList(((path, _digest(entries)),))
+            return FrozenList((path, _digest(entries)))
 
 
 def _below(
@@ -284,7 +284,7 @@ def _below(
 ) -> OrderedSequence[tuple[KeyPath, Digest]]:
     match value:
         case {**values} if values:
-            return FrozenList(
+            return FrozenList.of(
                 found
                 for key, child in values.items()
                 for found in _below(
@@ -292,21 +292,23 @@ def _below(
                 )
             )
         case str():
-            return FrozenList(((path, _digest(value)),))
-        case [*values] if (items := _items(FrozenList(values))) is not None:
-            return FrozenList(
+            return FrozenList((path, _digest(value)))
+        case [*values] if (items := _items(FrozenList.of(values))) is not None:
+            return FrozenList.of(
                 found
                 for name, entries in items.items()
                 for found in _entries(
                     path.child(Item(name=name)), entries=entries
                 )
             )
-        case [*values] if (tables := _tables(FrozenList(values))) is not None:
-            return FrozenList(
+        case [*values] if (
+            tables := _tables(FrozenList.of(values))
+        ) is not None:
+            return FrozenList.of(
                 (path.child(entry), entry.digest) for entry in tables
             )
         case _:
-            return FrozenList(((path, _digest(value)),))
+            return FrozenList((path, _digest(value)))
 
 
 def config_settings(
@@ -316,9 +318,9 @@ def config_settings(
 ) -> SettingDigests:
     match value:
         case None:
-            return FrozenOrderedDict(((ROOT_KEY, content),))
+            return FrozenOrderedDict((ROOT_KEY, content))
         case _:
-            return FrozenOrderedDict(_below(ROOT_KEY, value=value))
+            return FrozenOrderedDict.of_pairs(_below(ROOT_KEY, value=value))
 
 
 def changed_settings(
@@ -326,7 +328,7 @@ def changed_settings(
     *,
     after: SettingDigests,
 ) -> OrderedSequence[KeyPath]:
-    return FrozenList(
+    return FrozenList.of(
         path
         for path in (*before, *(path for path in after if path not in before))
         if before.get(path) != after.get(path)

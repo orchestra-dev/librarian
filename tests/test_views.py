@@ -41,11 +41,9 @@ from librarian.shell.interfaces.mcp import (
 )
 from tests.support import repo_path, symbol, symbols
 
-REACH: Final = FrozenOrderedDict[SymbolId, int]((
-    (symbol("b.py::g"), 2),
-    (symbol("a.py::f"), 1),
-    (symbol("a.py::e"), 2),
-))
+REACH: Final = FrozenOrderedDict[SymbolId, int](
+    (symbol("b.py::g"), 2), (symbol("a.py::f"), 1), (symbol("a.py::e"), 2)
+)
 TESTS: Final = symbols("tests/t.py::test_f")
 IMPACT: Final = Impact(reach=REACH, candidates=TESTS)
 CALL: Final = Edge(
@@ -77,16 +75,16 @@ FUNCTION: Final = Function(
 
 
 def test_a_claim_view_carries_the_result() -> None:
-    assert claim_view(REFUSED) == FrozenOrderedDict((
+    assert claim_view(REFUSED) == FrozenOrderedDict(
         ("ok", False),
         ("pending", None),
         ("granted", FrozenList()),
-        ("conflicts", FrozenList((describe(CONFLICT),))),
+        ("conflicts", FrozenList(describe(CONFLICT))),
         ("error", "capped"),
         ("tests", FrozenList()),
         ("unlinked", None),
         ("warning", None),
-    ))
+    )
 
 
 def test_a_hold_view_names_every_field() -> None:
@@ -95,38 +93,36 @@ def test_a_hold_view_names_every_field() -> None:
     intent = view.get("intent")
     assert intent.kind == "stated"
     assert intent.text == "fix"
-    assert views == FrozenList((
+    assert views == FrozenList(
         HoldView(
             id=7,
             agent="ann",
-            writes=FrozenList((
+            writes=FrozenList(
                 AspectView(symbol="a.py::f", aspect="body"),
                 AspectView(symbol="a.py::", aspect="members"),
-            )),
-            reads=FrozenList((
-                AspectView(symbol="b.py::", aspect="signature"),
-            )),
+            ),
+            reads=FrozenList(AspectView(symbol="b.py::", aspect="signature")),
             intent=intent,
             base="abc",
             expires_at=5.0,
             warning=None,
-        ),
-    ))
+        )
+    )
 
 
 HELD: Final = Held(
     id=HoldId(7),
     holder=Named(name=AgentName("ann")),
     terms=Terms(
-        edits=FrozenOrderedSet((
+        edits=FrozenOrderedSet(
             Edit(target=FUNCTION, aspect=Aspect.BODY),
             Edit(target=Module(path=repo_path("a.py")), aspect=Aspect.MEMBERS),
-        )),
-        reads=FrozenList((
+        ),
+        reads=FrozenList(
             Reading(
                 target=Module(path=repo_path("b.py")), aspect=Aspect.SIGNATURE
-            ),
-        )),
+            )
+        ),
         intent=Stated(text="fix"),
     ),
     fingerprint=Key("k"),
@@ -152,42 +148,40 @@ CONFLICT: Final = BothWrite(
     held=Aspect.SIGNATURE,
 )
 REFUSED: Final = ClaimResult(
-    granted=FrozenList(), conflicts=FrozenList((CONFLICT,)), error="capped"
+    granted=FrozenList(), conflicts=FrozenList(CONFLICT), error="capped"
 )
 
 
 def test_symbol_views_list_declarations_only() -> None:
     found = symbol_views(
-        FrozenList((
+        FrozenList(
             FUNCTION,
             TopLevel(path=repo_path("a.py"), span=SPAN, body=Digest("b")),
-        ))
+        )
     )
-    assert found == FrozenList((
-        FrozenOrderedDict((
-            ("id", "a.py::f"),
-            ("kind", "function"),
-            ("lines", (2, 4)),
-        )),
-    ))
+    assert found == FrozenList(
+        FrozenOrderedDict(
+            ("id", "a.py::f"), ("kind", "function"), ("lines", (2, 4))
+        )
+    )
 
 
 def test_impact_lists_hops_nearest_first_and_its_tests() -> None:
-    assert impact_view(IMPACT, view=ImpactDetail.ALL) == FrozenOrderedDict((
+    assert impact_view(IMPACT, view=ImpactDetail.ALL) == FrozenOrderedDict(
         (
             "affected",
-            FrozenList((
+            FrozenList(
                 Hop(symbol="a.py::f", hops=1),
                 Hop(symbol="a.py::e", hops=2),
                 Hop(symbol="b.py::g", hops=2),
-            )),
+            ),
         ),
         ("tests", FrozenList()),
-        ("candidates", FrozenList(("tests/t.py::test_f",))),
+        ("candidates", FrozenList("tests/t.py::test_f")),
         ("collection", NO_COLLECTION),
-    ))
-    assert impact_view(IMPACT, view=ImpactDetail.TESTS) == FrozenOrderedDict((
+    )
+    assert impact_view(IMPACT, view=ImpactDetail.TESTS) == FrozenOrderedDict(
         ("tests", FrozenList()),
-        ("candidates", FrozenList(("tests/t.py::test_f",))),
+        ("candidates", FrozenList("tests/t.py::test_f")),
         ("collection", NO_COLLECTION),
-    ))
+    )

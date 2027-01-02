@@ -96,7 +96,7 @@ class PythonTools:
             return None
         node = resolved(Path(executable))
         python = resolved(self.venv / "bin/python3")
-        paths = FrozenList(map(Path, environment.paths))
+        paths = FrozenList.of(map(Path, environment.paths))
         match python_libraries(paths, root=root, venv=self.venv, python=python):
             case PythonLibraries() as libraries if python == resolved(
                 self.venv / "bin/python"
@@ -116,28 +116,26 @@ class PythonTools:
             environment=settings(
                 pathsep.join((str(self.venv / "bin"), str(node.parent)))
             )
-            | FrozenOrderedDict((
+            | FrozenOrderedDict(
                 ("VIRTUAL_ENV", str(self.venv)),
                 ("PYTHONDONTWRITEBYTECODE", "1"),
-            )),
+            ),
             files=native,
-            aliases=FrozenOrderedDict(
+            aliases=FrozenOrderedDict.of_pairs(
                 (PurePosixPath(self.venv) / "bin" / name, PurePosixPath(python))
                 for name in ("python", "python3")
             ),
-            probe=FrozenList((
+            probe=FrozenList(
                 str(self.venv / "bin/python3"),
                 "-I",
                 "-B",
                 "-c",
                 CHECK_PATHS,
                 *environment.paths,
-            )),
-            directories=FrozenList((
-                program.parent,
-                libraries.library,
-                libraries.packages,
-            )),
+            ),
+            directories=FrozenList(
+                program.parent, libraries.library, libraries.packages
+            ),
             marker=self.venv / ".librarian-inputs",
         )
 
@@ -149,21 +147,23 @@ def _binaries(
     venv: Path,
     start: Start,
 ) -> FrozenOrderedDict[PurePosixPath, Path]:
-    node_libs = FrozenOrderedDict(shared_libraries(node, start=start))
-    python_libs = FrozenOrderedDict(shared_libraries(python, start=start))
+    node_libs = FrozenOrderedDict.of_pairs(shared_libraries(node, start=start))
+    python_libs = FrozenOrderedDict.of_pairs(
+        shared_libraries(python, start=start)
+    )
     if any(
         guest in python_libs and python_libs.get(guest) != source
         for guest, source in node_libs.items()
     ):
         raise OSError(python)
     cfg = venv / "pyvenv.cfg"
-    entries = FrozenList((
+    entries = FrozenList(
         (PurePosixPath(node), node),
         (PurePosixPath(python), python),
         (PurePosixPath(cfg), cfg),
         *(node_libs | python_libs).items(),
-    ))
-    files = FrozenOrderedDict(entries)
+    )
+    files = FrozenOrderedDict.of_pairs(entries)
     if len(entries) != len(files):
         raise OSError(venv)
     return files

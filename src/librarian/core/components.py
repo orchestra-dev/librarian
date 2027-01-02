@@ -12,7 +12,7 @@ from std.collections import (
     OrderedSequence,
 )
 from std.consumers import grouped, related
-from std.record import record, replace
+from std.record import amend, record, to
 
 from librarian.core.closures import connected
 from librarian.core.keys import Key
@@ -40,10 +40,10 @@ def _get[V](table: _Table[V], node: int) -> V | None:
 
 def _put[V](table: _Table[V], entries: Iterable[tuple[int, V]]) -> _Table[V]:
     buckets = entries ^ grouped(by=_bucket)
-    return table | FrozenOrderedDict(
+    return table | FrozenOrderedDict.of_pairs(
         (
             bucket,
-            _holding(table, bucket) | FrozenOrderedDict(items),
+            _holding(table, bucket) | FrozenOrderedDict.of_pairs(items),
         )
         for bucket, items in buckets.items()
     )
@@ -107,13 +107,13 @@ def _after(
     state: _State,
     graph: _Graph,
 ) -> FrozenList[Key]:
-    found = FrozenOrderedSet(
+    found = FrozenOrderedSet.of(
         digest
         for member in members
         for target in graph.successors.get(member, NO_SUCCESSORS)
         if (digest := _get(state.closed, target)) is not None
     )
-    return FrozenList(sorted(found))
+    return FrozenList.of(sorted(found))
 
 
 def _closed(state: _State, *, depth: int, graph: _Graph) -> _State:
@@ -126,10 +126,13 @@ def _closed(state: _State, *, depth: int, graph: _Graph) -> _State:
         separators=(",", ":"),
     )
     digest = Key(sha256(document.encode()).hexdigest())
-    return replace(
+    return amend(
         state,
-        stack=state.stack[:depth],
-        closed=_put(state.closed, ((member, digest) for member in members)),
+        to(
+            _State,
+            stack=state.stack[:depth],
+            closed=_put(state.closed, ((member, digest) for member in members)),
+        ),
     )
 
 
@@ -141,19 +144,22 @@ def _entered(
     graph: _Graph,
 ) -> _State:
     index = state.entered
-    return replace(
+    return amend(
         state,
-        entered=index + 1,
-        frames=_Frame(
-            successors=graph.successors.get(node, NO_SUCCESSORS),
-            index=index,
-            low=index,
-            at=0,
-            depth=len(state.stack),
-            below=below,
+        to(
+            _State,
+            entered=index + 1,
+            frames=_Frame(
+                successors=graph.successors.get(node, NO_SUCCESSORS),
+                index=index,
+                low=index,
+                at=0,
+                depth=len(state.stack),
+                below=below,
+            ),
+            stack=FrozenList(*state.stack, node),
+            opened=_put(state.opened, ((node, index),)),
         ),
-        stack=FrozenList((*state.stack, node)),
-        opened=_put(state.opened, ((node, index),)),
     )
 
 
@@ -191,10 +197,10 @@ def _followed(state: _State, *, frame: _Frame, graph: _Graph) -> _State:
 def _started(state: _State, *, graph: _Graph) -> _State:
     match graph.starts[state.started : state.started + 1]:
         case (start,) if _get(state.opened, start) is not None:
-            return replace(state, started=state.started + 1)
+            return amend(state, to(_State, started=state.started + 1))
         case (start,):
             return _entered(
-                replace(state, started=state.started + 1),
+                amend(state, to(_State, started=state.started + 1)),
                 node=start,
                 below=None,
                 graph=graph,
@@ -218,20 +224,22 @@ def _merkle[K](
     owns: OrderedMapping[K, str],
     boundary: OrderedMapping[K, Key],
 ) -> OrderedMapping[K, Key]:
-    nodes = FrozenOrderedSet((
+    nodes = FrozenOrderedSet(
         *starts,
         *edges,
         *(target for targets in edges.values() for target in targets),
-    ))
-    ids = FrozenOrderedDict((node, at) for at, node in enumerate(nodes))
+    )
+    ids = FrozenOrderedDict.of_pairs(
+        (node, at) for at, node in enumerate(nodes)
+    )
     graph = _Graph(
-        starts=FrozenList(
+        starts=FrozenList.of(
             at for start in starts if (at := ids.get(start)) is not None
         ),
-        successors=FrozenOrderedDict(
+        successors=FrozenOrderedDict.of_pairs(
             (
                 at,
-                FrozenList(
+                FrozenList.of(
                     found
                     for target in targets
                     if (found := ids.get(target)) is not None
@@ -240,7 +248,7 @@ def _merkle[K](
             for node, targets in edges.items()
             if (at := ids.get(node)) is not None
         ),
-        owns=FrozenOrderedDict(
+        owns=FrozenOrderedDict.of_pairs(
             (at, own)
             for node, at in ids.items()
             if (own := owns.get(node)) is not None
@@ -264,7 +272,7 @@ def _merkle[K](
         ),
     )
     state = reduce(partial(_step, graph=graph), range(steps), initial)
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (node, digest)
         for node, at in ids.items()
         if (digest := _get(state.closed, at)) is not None
@@ -310,7 +318,7 @@ def versions[K](
     owns: OrderedMapping[K, str],
     previous: Versions[K] | None = None,
 ) -> Versions[K]:
-    leaves = FrozenOrderedDict(
+    leaves = FrozenOrderedDict.of_pairs(
         (target, FrozenOrderedSet[K]())
         for targets in links.values()
         for target in targets
@@ -318,14 +326,14 @@ def versions[K](
     )
     edges = FrozenOrderedDict.of(links) | leaves
     if previous is None:
-        input_merkle = merkle(FrozenList(edges), edges=edges, owns=owns)
+        input_merkle = merkle(FrozenList.of(edges), edges=edges, owns=owns)
         return Versions(
             edges=edges,
             callers=callers_of(edges),
             owns=FrozenOrderedDict.of(owns),
             digests=FrozenOrderedDict.of(input_merkle),
         )
-    changed = FrozenOrderedSet(
+    changed = FrozenOrderedSet.of(
         node
         for node, targets in edges.items()
         if previous.edges.get(node) != targets
@@ -335,14 +343,14 @@ def versions[K](
         return previous
     callers = previous.callers if previous.edges == edges else callers_of(edges)
     affected = connected(changed, edges=callers)
-    kept = FrozenOrderedDict(
+    kept = FrozenOrderedDict.of_pairs(
         (node, digest)
         for node, digest in previous.digests.items()
         if node in edges and node not in affected
     )
     fresh = _merkle(
-        FrozenList(affected),
-        edges=FrozenOrderedDict(
+        FrozenList.of(affected),
+        edges=FrozenOrderedDict.of_pairs(
             (node, targets)
             for node in affected
             if (targets := edges.get(node)) is not None

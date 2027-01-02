@@ -8,7 +8,7 @@ from std.codec import Utf8
 from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import do
 from std.files import file_stat, read, renamed, write
-from std.record import record, replace, stateful
+from std.record import amend, record, stateful, to
 from std.result import Err, Ok, raised
 from std.schema import Malformed
 lazy from std.effect import Effect, Steps
@@ -16,6 +16,7 @@ lazy from std.result import Result
 
 from librarian.core.digests import Digest, content_digest
 from librarian.core.index_view import IndexActivity, IndexStatus
+from librarian.core.scip import IndexMeta, SnapshotRef
 from librarian.shell.file_reads import file_stamp
 from librarian.shell.index_inputs import NO_INPUTS, ParsedInputs
 from librarian.shell.index_wire import (
@@ -119,8 +120,12 @@ def _decoded(
         return Ok(None)
     return Ok(
         _Selected(
-            meta=replace(wire.meta, commit=request.commit),
-            dependencies=FrozenList(each.indexed for each in wire.dependencies),
+            meta=amend(
+                wire.meta, to(IndexMeta[SnapshotRef], commit=request.commit)
+            ),
+            dependencies=FrozenList.of(
+                each.indexed for each in wire.dependencies
+            ),
         )
     )
 

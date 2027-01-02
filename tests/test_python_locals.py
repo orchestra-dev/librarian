@@ -2,7 +2,7 @@ from typing import Final
 
 import pytest
 from std.collections import FrozenList
-from std.record import replace
+from std.record import amend, to
 
 from librarian.core.python_index import python_input
 from librarian.core.scip import Diagnostic, Document, Occurrence, ScipPath
@@ -31,7 +31,7 @@ READ: Final = Occurrence(
 def _document(*occurrences: Occurrence) -> Document:
     return Document(
         relative_path=ScipPath(NAME),
-        occurrences=FrozenList(occurrences),
+        occurrences=FrozenList.of(occurrences),
         implementations=FrozenList(),
     )
 
@@ -50,21 +50,29 @@ def test_equivalent_names_keep_only_the_compiler_output() -> None:
 
 @pytest.mark.parametrize(
     "doc",
-    FrozenList((
+    FrozenList(
         _document(BINDING),
         _document(READ),
         _document(BINDING, READ, READ),
-        _document(BINDING, replace(READ, symbol="local 2")),
-        _document(BINDING, replace(READ, roles=1)),
-        _document(BINDING, replace(READ, diagnostic=Diagnostic.ERROR)),
-        _document(BINDING, replace(READ, end=Position(line=3, column=17))),
+        _document(BINDING, amend(READ, to(Occurrence, symbol="local 2"))),
+        _document(BINDING, amend(READ, to(Occurrence, roles=1))),
         _document(
-            replace(BINDING, symbol="global"), replace(READ, symbol="global")
+            BINDING, amend(READ, to(Occurrence, diagnostic=Diagnostic.ERROR))
         ),
         _document(
-            BINDING, READ, replace(READ, start=Position(line=4, column=0))
+            BINDING,
+            amend(READ, to(Occurrence, end=Position(line=3, column=17))),
         ),
-    )),
+        _document(
+            amend(BINDING, to(Occurrence, symbol="global")),
+            amend(READ, to(Occurrence, symbol="global")),
+        ),
+        _document(
+            BINDING,
+            READ,
+            amend(READ, to(Occurrence, start=Position(line=4, column=0))),
+        ),
+    ),
 )
 def test_missing_ambiguous_and_nonlocal_bindings_are_not_evidence(
     doc: Document,
@@ -74,7 +82,7 @@ def test_missing_ambiguous_and_nonlocal_bindings_are_not_evidence(
 
 @pytest.mark.parametrize(
     "edited",
-    FrozenList((
+    FrozenList(
         SOURCE.replace(b"count", b"items"),
         SOURCE.replace(b"count", b"counter"),
         SOURCE.replace(b"count", b"match"),
@@ -86,7 +94,7 @@ def test_missing_ambiguous_and_nonlocal_bindings_are_not_evidence(
         SOURCE.replace(b"count", b"__abc"),
         SOURCE.replace(b"count", "caf\u00e9".encode()),
         SOURCE + b"def broken(:\n",
-    )),
+    ),
 )
 def test_a_change_to_any_other_input_keeps_the_source_distinct(
     edited: bytes,
@@ -99,7 +107,7 @@ def test_a_change_to_any_other_input_keeps_the_source_distinct(
 
 @pytest.mark.parametrize(
     "extra",
-    FrozenList((
+    FrozenList(
         b"    global value\n",
         b"    nonlocal value\n",
         b"    count = 0\n",
@@ -111,7 +119,7 @@ def test_a_change_to_any_other_input_keeps_the_source_distinct(
         b"    import nested\n",
         b"    print([i for i in items])\n",
         b"    print(lambda: 1)\n",
-    )),
+    ),
 )
 def test_unsupported_scopes_and_other_roles_prevent_equivalence(
     extra: bytes,
@@ -122,12 +130,12 @@ def test_unsupported_scopes_and_other_roles_prevent_equivalence(
 
 @pytest.mark.parametrize(
     ("expression", "column"),
-    FrozenList((
+    FrozenList(
         (b"count", 12),
         (b"NewType(kind, count)", 26),
         (b"TypeVar(kind, count, str)", 26),
         (b"factory(wrapper(count))", 28),
-    )),
+    ),
 )
 def test_a_reference_in_an_assignment_can_reach_the_documentation(
     expression: bytes,
@@ -135,10 +143,13 @@ def test_a_reference_in_an_assignment_can_reach_the_documentation(
 ) -> None:
     prefix = b"def convert() -> int:\n    count = Alias\n    alias = "
     source = prefix + expression + b"\n    return 0\n"
-    reference = replace(
+    reference = amend(
         READ,
-        start=Position(line=3, column=column),
-        end=Position(line=3, column=column + len("count")),
+        to(
+            Occurrence,
+            start=Position(line=3, column=column),
+            end=Position(line=3, column=column + len("count")),
+        ),
     )
     doc = _document(BINDING, reference)
     assert python_input(NAME, source=source, doc=doc).bindings is None

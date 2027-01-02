@@ -22,8 +22,10 @@ class FileQueries:
         yield from self.missing
 
     def covered(self) -> bool:
-        paths = FrozenList(self.paths())
-        return bool(self.files) and len(FrozenOrderedSet(paths)) == len(paths)
+        paths = FrozenList.of(self.paths())
+        return bool(self.files) and len(FrozenOrderedSet.of(paths)) == len(
+            paths
+        )
 
     def merged(self, fresh: FileQueries) -> FileQueries | None:
         if not fresh.covered() or any(
@@ -31,7 +33,7 @@ class FileQueries:
             for path, digest in fresh.files.items()
         ):
             return None
-        listings = FrozenOrderedDict(
+        listings = FrozenOrderedDict.of_pairs(
             (path, digest)
             for path, digest in fresh.directories.items()
             if digest is not None or path not in self.directories
@@ -42,12 +44,12 @@ class FileQueries:
             if (old := self.directories.get(path)) is not None
         ):
             return None
-        prior = FrozenOrderedSet(self.missing)
+        prior = FrozenOrderedSet.of(self.missing)
         added = (path for path in fresh.missing if path not in prior)
         combined = FileQueries(
             files=self.files | fresh.files,
             directories=self.directories | listings,
-            missing=FrozenList((*self.missing, *added)),
+            missing=FrozenList(*self.missing, *added),
         )
         return combined if combined.covered() else None
 

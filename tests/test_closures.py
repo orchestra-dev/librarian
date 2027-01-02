@@ -22,12 +22,12 @@ from tests.calls import CallLog, call
 from tests.support import repo_path, symbol, symbols
 
 ORDER: Final = symbols("a.py::f", "a.py::g", "b.py::h", "b.py::k")
-LINKS: Final = FrozenOrderedDict((
+LINKS: Final = FrozenOrderedDict(
     (symbol("a.py::f"), symbols("a.py::g")),
     (symbol("a.py::g"), symbols("a.py::f", "b.py::k")),
     (symbol("b.py::h"), symbols("a.py::f")),
     (symbol("c.py::outside"), symbols("b.py::h")),
-))
+)
 
 
 def _links(each: SymbolId) -> FrozenList[SymbolId]:
@@ -48,12 +48,12 @@ def test_a_closure_follows_links_through_a_cycle_in_the_given_order() -> None:
 
 
 def test_routes_keep_the_first_shortest_path_through_a_cycle() -> None:
-    edges = FrozenOrderedDict[str, FrozenOrderedSet[str]]((
-        ("a", FrozenOrderedSet(("b", "c"))),
-        ("b", FrozenOrderedSet(("c", "d"))),
-        ("c", FrozenOrderedSet(("a", "d"))),
-    ))
-    assert FrozenList(routes("a", edges=edges)) == (
+    edges = FrozenOrderedDict[str, FrozenOrderedSet[str]](
+        ("a", FrozenOrderedSet("b", "c")),
+        ("b", FrozenOrderedSet("c", "d")),
+        ("c", FrozenOrderedSet("a", "d")),
+    )
+    assert FrozenList.of(routes("a", edges=edges)) == (
         ("a", ("a",)),
         ("b", ("a", "b")),
         ("c", ("a", "c")),
@@ -99,15 +99,17 @@ def test_own_marks_only_the_named_symbols() -> None:
 
 
 def test_paths_mark_the_symbols_each_file_defines() -> None:
-    found = FrozenOrderedDict(
+    found = FrozenOrderedDict.of_pairs(
         (path, members(mask, closures=CLOSURES))
         for path, mask in by_path(CLOSURES).items()
     )
-    assert found == FrozenOrderedDict((
+    assert found == FrozenOrderedDict(
         (repo_path("a.py"), symbols("a.py::f", "a.py::g")),
         (repo_path("b.py"), symbols("b.py::h", "b.py::k")),
-    ))
-    assert FrozenOrderedSet(found) == FrozenOrderedSet(sorted(found, key=str))
+    )
+    assert FrozenOrderedSet.of(found) == FrozenOrderedSet.of(
+        sorted(found, key=str)
+    )
 
 
 def test_only_requested_dependencies_are_expanded_once_per_graph() -> None:
@@ -149,12 +151,12 @@ def test_an_outside_link_cannot_bridge_missing_symbols() -> None:
 
 
 def test_reaching_the_end_of_a_deep_chain_does_not_require_recursion() -> None:
-    chain = FrozenList(symbol(f"a.py::f{index}") for index in range(1500))
-    successors = FrozenOrderedDict(pairwise(chain))
+    chain = FrozenList.of(symbol(f"a.py::f{index}") for index in range(1500))
+    successors = FrozenOrderedDict.of_pairs(pairwise(chain))
 
     def links(node: SymbolId) -> FrozenList[SymbolId]:
         found = successors.get(node)
-        return FrozenList((found,)) if found is not None else FrozenList()
+        return FrozenList(found) if found is not None else FrozenList()
 
     view = Closures(SymbolOrder(chain), links=links)
     mask = closure(symbols("a.py::f0"), closures=view)

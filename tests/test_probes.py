@@ -56,22 +56,20 @@ APP: Final = "pkg/app.py"
 NESTED: Final = "pkg/sub/deep.py"
 OTHER: Final = "other/tool.py"
 TESTS: Final = "tests/test_app.py"
-TEXTS: Final = FrozenOrderedDict((
+TEXTS: Final = FrozenOrderedDict(
     ("pyproject.toml", "[project]\nname = 'app'\n"),
     ("pkg/__init__.py", ""),
     (APP, "def run():\n    return 1\n"),
     (NESTED, "VALUE = 2\n"),
     (OTHER, "VALUE = 3\n"),
     (TESTS, "from pkg.app import run\n\n\ndef test_run():\n    run()\n"),
-))
+)
 NO_REMOVALS: Final = FrozenList[str]()
 LINTED: Final = (APP, NESTED, OTHER)
 LOCAL: Final = Local()
-RUFF_CONFIGS: Final = FrozenOrderedSet((
-    Segment("ruff.toml"),
-    Segment(".ruff.toml"),
-    Segment("pyproject.toml"),
-))
+RUFF_CONFIGS: Final = FrozenOrderedSet(
+    Segment("ruff.toml"), Segment(".ruff.toml"), Segment("pyproject.toml")
+)
 
 
 def _check(
@@ -85,8 +83,8 @@ def _check(
         tool=Tool(
             name=ToolName(name),
             version=Version("1"),
-            configs=FrozenOrderedSet(configs),
-            scans=FrozenList(scans),
+            configs=FrozenOrderedSet.of(configs),
+            scans=FrozenList.of(scans),
         ),
         rule=RuleTool(id=RuleId(name)),
         config=FrozenList(),
@@ -96,9 +94,9 @@ def _check(
 
 RUFF: Final = _check("ruff", configs=RUFF_CONFIGS)
 NAMESPACES: Final = _check(
-    "namespaces", scans=FrozenList((Beside(name=Segment("__init__.py")),))
+    "namespaces", scans=FrozenList(Beside(name=Segment("__init__.py")))
 )
-ISORT: Final = _check("isort", scans=FrozenList((Listing(directory=ROOT),)))
+ISORT: Final = _check("isort", scans=FrozenList(Listing(directory=ROOT)))
 PLAIN: Final = _check("plain")
 PYTEST: Final = _check("pytest", reach=Recorded())
 
@@ -107,14 +105,14 @@ def _snapshot(
     *added: tuple[str, str],
     removed: OrderedSequence[str] = NO_REMOVALS,
 ) -> Snapshot:
-    texts = FrozenOrderedDict(
+    texts = FrozenOrderedDict.of_pairs(
         (path, text)
         for path, text in (*TEXTS.items(), *added)
         if path not in removed
     )
-    paths = FrozenList(map(repo_path, texts))
+    paths = FrozenList.of(map(repo_path, texts))
     tree = file_tree(paths)
-    files = FrozenOrderedDict(
+    files = FrozenOrderedDict.of_pairs(
         (
             repo_path(path),
             FileDigest(content=blob_id(text.encode()), mode=Mode.REGULAR),
@@ -123,7 +121,7 @@ def _snapshot(
     )
     test, run = symbol(f"{TESTS}::test_run"), symbol(f"{APP}::run")
     imports = import_graph(
-        FrozenList(
+        FrozenList.of(
             (FileImport(owner=symbol(f"{TESTS}::<toplevel>"), target=APP),)
             if APP in texts
             else ()
@@ -132,15 +130,15 @@ def _snapshot(
     )
     graph = Graph.of(
         imports,
-        symbols=FrozenList(
+        symbols=FrozenList.of(
             each
             for path, text in texts.items()
             if path.endswith(".py")
             for each in extract(repo_path(path), source=text.encode()).values()
         ),
-        edges=FrozenList((
-            Edge(src=test, dst=run, kind=EdgeKind.CALL, path=test.path),
-        )),
+        edges=FrozenList(
+            Edge(src=test, dst=run, kind=EdgeKind.CALL, path=test.path)
+        ),
     )
     return Snapshot(tree=tree, graph=graph, files=files, pins=PINS)
 
@@ -149,7 +147,7 @@ def _lint_keys(
     snapshot: Snapshot,
     check: Check,
 ) -> OrderedMapping[str, UnitKey]:
-    wanted = FrozenOrderedDict(
+    wanted = FrozenOrderedDict.of_pairs(
         (
             path,
             Unit(
@@ -160,9 +158,9 @@ def _lint_keys(
         for path in LINTED
         if repo_path(path) in snapshot.files
     )
-    items_values = FrozenList(wanted.values())
+    items_values = FrozenList.of(wanted.values())
     found = unit_keys(items_values, snapshot=snapshot)
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (path, entry(found, unit)) for path, unit in wanted.items()
     )
 
@@ -174,7 +172,9 @@ def _relinted(
 ) -> OrderedSequence[str]:
     old = _lint_keys(before or _snapshot(), check)
     new = _lint_keys(after, check)
-    return FrozenList(path for path, key in old.items() if key != new.get(path))
+    return FrozenList.of(
+        path for path, key in old.items() if key != new.get(path)
+    )
 
 
 def _test_key(snapshot: Snapshot) -> UnitKey:
@@ -184,7 +184,7 @@ def _test_key(snapshot: Snapshot) -> UnitKey:
 
 
 def test_tree_ids_are_gits_tree_ids() -> None:
-    files = FrozenOrderedDict((
+    files = FrozenOrderedDict(
         (
             repo_path("a.txt"),
             FileDigest(content=blob_id(b"a\n"), mode=Mode.REGULAR),
@@ -193,11 +193,11 @@ def test_tree_ids_are_gits_tree_ids() -> None:
             repo_path("bin/run"),
             FileDigest(content=blob_id(b"#!/bin/sh\n"), mode=Mode.EXECUTABLE),
         ),
-    ))
-    assert tree_ids(files) == FrozenOrderedDict((
+    )
+    assert tree_ids(files) == FrozenOrderedDict(
         (repo_path("bin"), TreeId("6f2c44ec570e49318e3d2f293795575fcf8c1f01")),
         (ROOT, TreeId("aa336a488fb94916b63fe2f2b71b8c199babd05a")),
-    ))
+    )
 
 
 def test_a_directory_holding_one_file_keys_as_that_file() -> None:
@@ -210,7 +210,7 @@ def test_a_directory_holding_one_file_keys_as_that_file() -> None:
         selection=Exactly(file=tracked_file(snapshot.tree, NESTED)),
         aspect=Aspect.BODY,
     )
-    digests = read_digests(FrozenList((read, alone)), snapshot=snapshot)
+    digests = read_digests(FrozenList(read, alone), snapshot=snapshot)
     assert entry(digests, read) == entry(digests, alone)
 
 
@@ -242,7 +242,7 @@ def test_a_new_file_elsewhere_keeps_the_test_key() -> None:
 def test_a_package_init_beside_a_file_rekeys_the_checks_scanning_for_it() -> (
     None
 ):
-    removed = _snapshot(removed=FrozenList(("pkg/__init__.py",)))
+    removed = _snapshot(removed=FrozenList("pkg/__init__.py"))
     assert _relinted(NAMESPACES, removed) == (APP,)
     assert _relinted(PLAIN, removed) == ()
     added = _snapshot(("other/__init__.py", ""))
@@ -257,7 +257,7 @@ def test_a_listing_scan_reads_names_not_content() -> None:
 
 
 def test_a_namespace_portion_before_the_import_rekeys_the_test() -> None:
-    namespace = FrozenList(("pkg/__init__.py",))
+    namespace = FrozenList("pkg/__init__.py")
     before = _test_key(_snapshot(removed=namespace))
     portion = _snapshot(("tests/pkg/data.txt", ""), removed=namespace)
     assert _test_key(portion) != before

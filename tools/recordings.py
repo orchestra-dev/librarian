@@ -94,7 +94,7 @@ def sources_of(repo: Path) -> OrderedMapping[str, bytes]:
     def relative(path: Path) -> str:
         return path.relative_to(repo).as_posix()
 
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (relative(path), path.read_bytes())
         for path in sorted(paths, key=relative)
         if path.is_file() and not ignored(path)
@@ -116,7 +116,7 @@ def recording_plan(
     project: str,
 ) -> IndexPlan:
     def contents(names: OrderedSequence[str]) -> OrderedMapping[str, bytes]:
-        return FrozenOrderedDict(
+        return FrozenOrderedDict.of_pairs(
             (name, data)
             for name in names
             if (data := sources.get(name)) is not None

@@ -6,7 +6,7 @@ lazy from collections.abc import Iterator
 from std.codec import Codec, Json, Tags
 from std.collections import FrozenList, FrozenOrderedSet
 from std.consumers import grouped
-from std.record import record, replace
+from std.record import amend, record, to
 from std.result import Ok, raised
 lazy from std.collections import OrderedSet
 
@@ -116,13 +116,13 @@ def _file_notes(symbols: OrderedSet[SymbolId]) -> Iterator[tuple[Digest, str]]:
     for path, members in (sorted(symbols) ^ grouped(by=_path)).items():
         file = WireRunFile(
             path=path,
-            names=FrozenList(str(symbol.qualname) for symbol in members),
+            names=FrozenList.of(str(symbol.qualname) for symbol in members),
         )
         yield _content(file, codec=RUN_FILE)
 
 
 def opened_note(paths: OrderedSet[RepoPath]) -> tuple[Digest, str]:
-    opened = WireOpened(paths=FrozenList(sorted(paths)))
+    opened = WireOpened(paths=FrozenList.of(sorted(paths)))
     return _content(opened, codec=OPENED)
 
 
@@ -132,8 +132,8 @@ def _run(
     ran: CaseRecording | ModuleRecording,
     noted_at: int,
 ) -> Iterator[tuple[Digest, str]]:
-    files = FrozenList(_file_notes(ran.symbols))
-    members = WireClosure(files=FrozenList(digest for digest, _ in files))
+    files = FrozenList.of(_file_notes(ran.symbols))
+    members = WireClosure(files=FrozenList.of(digest for digest, _ in files))
     closure, symbols = _content(members, codec=CLOSURE)
     opened, paths = opened_note(ran.opened)
     yield from files
@@ -187,17 +187,22 @@ def read_run(text: str) -> WireRun | None:
 
 
 def _identity(text: str) -> WireRun | str:
-    run = read_run(text)
-    return replace(run, noted_at=0) if run is not None else text
+    match read_run(text):
+        case WireCaseRun() as run:
+            return amend(run, to(WireCaseRun, noted_at=0))
+        case WireModuleRun() as run:
+            return amend(run, to(WireModuleRun, noted_at=0))
+        case None:
+            return text
 
 
 def fresh_lines(text: str, *, new: OrderedSet[str]) -> Iterator[str]:
-    added = new - FrozenOrderedSet(text.splitlines())
+    added = new - FrozenOrderedSet.of(text.splitlines())
     if not text or not added:
         yield from added
         return
     mapped_identity = map(_identity, text.splitlines())
-    seen = FrozenOrderedSet(mapped_identity)
+    seen = FrozenOrderedSet.of(mapped_identity)
     for line in added:
         if _identity(line) not in seen:
             yield line

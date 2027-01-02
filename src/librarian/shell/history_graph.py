@@ -56,9 +56,9 @@ class _Rules:
         declared = snapshot.declarations
         collection = snapshot.collection
         ordered_reads = sorted(declared.reads.items())
-        reads = FrozenList(ordered_reads)
+        reads = FrozenList.of(ordered_reads)
         ordered_settings = sorted(collection.settings.items())
-        settings = FrozenList(ordered_settings)
+        settings = FrozenList.of(ordered_settings)
         return cls(
             data=declared.data,
             reads=reads,
@@ -72,14 +72,14 @@ class _Rules:
     def declarations(self) -> Declarations:
         return Declarations(
             data=self.data,
-            reads=FrozenOrderedDict(self.reads),
+            reads=FrozenOrderedDict.of_pairs(self.reads),
             always=self.always,
             products=self.products,
         )
 
     def discovery(self) -> PytestDiscovery:
         return PytestDiscovery(
-            settings=FrozenOrderedDict(self.settings),
+            settings=FrozenOrderedDict.of_pairs(self.settings),
             ignored=self.ignored,
             ignored_globs=self.ignored_globs,
         )
@@ -97,12 +97,12 @@ class _Configuration:
     @classmethod
     def capture(cls, configs: Configs) -> _Configuration:
         return cls(
-            settings=FrozenList(
-                (path, FrozenList(entries.items()))
+            settings=FrozenList.of(
+                (path, FrozenList.of(entries.items()))
                 for path, entries in sorted(configs.settings.items())
             ),
-            imports=FrozenList(
-                (path, FrozenList(entries.items()))
+            imports=FrozenList.of(
+                (path, FrozenList.of(entries.items()))
                 for path, entries in sorted(configs.imports.items())
             ),
             environment=configs.environment,
@@ -110,12 +110,12 @@ class _Configuration:
 
     def restore(self) -> Configs:
         return Configs.of(
-            FrozenOrderedDict(
-                (path, FrozenOrderedDict(entries))
+            FrozenOrderedDict.of_pairs(
+                (path, FrozenOrderedDict.of_pairs(entries))
                 for path, entries in self.settings
             ),
-            imports=FrozenOrderedDict(
-                (path, FrozenOrderedDict(entries))
+            imports=FrozenOrderedDict.of_pairs(
+                (path, FrozenOrderedDict.of_pairs(entries))
                 for path, entries in self.imports
             ),
             environment=self.environment,
@@ -160,14 +160,14 @@ class Analysis:
                 raise HistoryError(reason=str(packages))
             case _:
                 pass
-        symbols = FrozenList(
+        symbols = FrozenList.of(
             chain.from_iterable(term.declarations for term in items)
         )
         combined = chain(
             self.unbound,
             chain.from_iterable(term.references for term in items),
         )
-        edges = FrozenList(combined)
+        edges = FrozenList.of(combined)
         graph = Graph.of(
             resolved_imports(self.imports, bindings=self.reexports, tree=tree),
             symbols=symbols,
@@ -177,21 +177,23 @@ class Analysis:
         )
         return Snapshot(
             tree=tree,
-            files=FrozenOrderedDict(self.files),
+            files=FrozenOrderedDict.of_pairs(self.files),
             pins=self.pins,
             graph=graph,
             lock=self.lock,
-            manifests=FrozenOrderedDict(
+            manifests=FrozenOrderedDict.of_pairs(
                 (manifest.path, manifest) for manifest in self.manifests
             ),
             syntax_errors=self.syntax_errors,
             indexed_sources=self.indexed_sources,
-            literals=FrozenOrderedDict(self.literals),
+            literals=FrozenOrderedDict.of_pairs(self.literals),
             position_readers=self.position_readers,
             declarations=self.rules.declarations(),
             collection=collection,
-            uncertain_imports=FrozenOrderedDict(self.uncertain_imports),
-            name_edges=FrozenOrderedSet(self.guesses),
+            uncertain_imports=FrozenOrderedDict.of_pairs(
+                self.uncertain_imports
+            ),
+            name_edges=FrozenOrderedSet.of(self.guesses),
         )
 
 
@@ -216,7 +218,7 @@ def project(
 ) -> Projection:
     session = without_names(snapshot)
     graph = session.graph
-    terms = FrozenList(
+    terms = FrozenList.of(
         Object.encoded(term, codec=DEFINITION) for term in definitions(graph)
     )
     ordered_files = sorted(session.files.items())
@@ -227,28 +229,30 @@ def project(
         source=source,
         context=context,
         projection=projection,
-        definitions=FrozenList(term.id for term in terms),
+        definitions=FrozenList.of(term.id for term in terms),
         plan=plan,
-        paths=FrozenList(sorted(f.path for f in tree_files(session.tree))),
-        files=FrozenList(ordered_files),
+        paths=FrozenList.of(sorted(f.path for f in tree_files(session.tree))),
+        files=FrozenList.of(ordered_files),
         pins=session.pins,
         lock=session.lock,
-        manifests=FrozenList(m for _, m in sorted(session.manifests.items())),
-        syntax_errors=FrozenOrderedSet(sorted(session.syntax_errors)),
-        indexed_sources=FrozenOrderedSet(sorted(session.indexed_sources)),
-        literals=FrozenList(ordered_literals),
-        position_readers=FrozenOrderedSet(sorted(session.position_readers)),
+        manifests=FrozenList.of(
+            m for _, m in sorted(session.manifests.items())
+        ),
+        syntax_errors=FrozenOrderedSet.of(sorted(session.syntax_errors)),
+        indexed_sources=FrozenOrderedSet.of(sorted(session.indexed_sources)),
+        literals=FrozenList.of(ordered_literals),
+        position_readers=FrozenOrderedSet.of(sorted(session.position_readers)),
         rules=_Rules.capture(session),
         configs=_Configuration.capture(graph.configs),
-        imports=FrozenList(
+        imports=FrozenList.of(
             sorted(
                 (owner, path)
                 for path, owners in graph.files.importers.items()
                 for owner in owners
             )
         ),
-        uncertain_imports=FrozenList(ordered_uncertain_imports),
-        reexports=FrozenOrderedSet(
+        uncertain_imports=FrozenList.of(ordered_uncertain_imports),
+        reexports=FrozenOrderedSet.of(
             sorted(
                 graph.files.reexports.bindings,
                 key=binding_order,

@@ -171,15 +171,15 @@ def _aspect_view(target: Target, *, aspect: Aspect) -> AspectView:
 
 
 def hold_views(holds: Iterable[Held]) -> ToolItems[HoldView]:
-    return FrozenList(
+    return FrozenList.of(
         HoldView(
             id=held.id,
             agent=held.agent,
-            writes=FrozenList(
+            writes=FrozenList.of(
                 _aspect_view(edit.target, aspect=edit.aspect)
                 for edit in held.terms.edits
             ),
-            reads=FrozenList(
+            reads=FrozenList.of(
                 _aspect_view(reading.target, aspect=reading.aspect)
                 for reading in held.terms.reads
             ),
@@ -197,10 +197,10 @@ def claim_view(result: ClaimResult) -> ClaimView:
         ok=result.ok,
         pending=result.pending.activity if result.pending else None,
         granted=hold_views(result.granted),
-        conflicts=FrozenList(map(describe, result.conflicts)),
+        conflicts=FrozenList.of(map(describe, result.conflicts)),
         error=result.error,
         warning=result.warning,
-        tests=FrozenList(map(str, result.tests)),
+        tests=FrozenList.of(map(str, result.tests)),
         unlinked=f"{result.unlinked}; holds see no package edges"
         if result.unlinked is not None
         else None,
@@ -208,7 +208,7 @@ def claim_view(result: ClaimResult) -> ClaimView:
 
 
 def symbol_views(symbols: OrderedSequence[Symbol]) -> ToolItems[SymbolView]:
-    return FrozenList(
+    return FrozenList.of(
         SymbolView(
             id=str(symbol.id),
             kind=kind_of(symbol).value,
@@ -219,7 +219,7 @@ def symbol_views(symbols: OrderedSequence[Symbol]) -> ToolItems[SymbolView]:
 
 
 def edge_views(edges: Iterable[Edge]) -> ToolItems[EdgeView]:
-    return FrozenList(
+    return FrozenList.of(
         EdgeView(
             src=str(edge.src),
             dst=str(edge.dst),
@@ -237,17 +237,17 @@ class ImpactDetail(Enum):
 
 
 def impact_view(impact: Impact, *, view: ImpactDetail) -> ImpactView:
-    tests = FrozenList(
+    tests = FrozenList.of(
         TestView(symbol=str(test), cases=cases)
         for test, cases in impact.tests.items()
     )
-    candidates = FrozenList(map(str, impact.candidates))
+    candidates = FrozenList.of(map(str, impact.candidates))
     if view is ImpactDetail.TESTS:
         return ImpactView(
             tests=tests, candidates=candidates, collection=impact.collection
         )
     return ImpactView(
-        affected=FrozenList(
+        affected=FrozenList.of(
             Hop(symbol=str(sid), hops=hops)
             for sid, hops in nearest_first(impact.reach)
         ),
@@ -393,7 +393,7 @@ def _tool_use(context: Context | None) -> ToolUseId | None:
 
 
 def _symbol_ids(symbols: Iterable[str]) -> FrozenList[SymbolId]:
-    return FrozenList(map(read_symbol_id, symbols))
+    return FrozenList.of(map(read_symbol_id, symbols))
 
 
 @final
@@ -445,7 +445,7 @@ class _RequestContext:
         caller: Caller | None,
     ) -> Application | OutsideRepository:
         folder = Path(caller.cwd) if caller is not None else self.owner.start
-        folders = FrozenOrderedSet((folder, self.owner.start))
+        folders = FrozenOrderedSet(folder, self.owner.start)
         repositories = map(self.owner.worktree, folders)
         match next(filter(None, repositories), None):
             case None:
@@ -630,7 +630,7 @@ class Tools:
         context: Context | None = None,
     ) -> ToolItems[str] | OutsideRepository:
         def messages_for(acting: Acting) -> ToolItems[str]:
-            return FrozenList(
+            return FrozenList.of(
                 notice.message
                 for notice in acting.librarian.notices(acting.name)
             )
@@ -715,7 +715,7 @@ class Tools:
         context: Context | None = None,
     ) -> ToolItems[str] | OutsideRepository:
         def preview_for(librarian: Application) -> ToolItems[str]:
-            return FrozenList(
+            return FrozenList.of(
                 change_line(change)
                 for change in librarian.diff(_path(librarian, requested=path))
             )
@@ -734,8 +734,8 @@ def _claim(
     intent: str,
 ) -> ClaimView:
     request = ClaimRequest(
-        writes=FrozenList(item.requested() for item in writes),
-        reads=FrozenList(item.requested() for item in reads),
+        writes=FrozenList.of(item.requested() for item in writes),
+        reads=FrozenList.of(item.requested() for item in reads),
         intent=Stated(text=intent),
     )
     return claim_view(acting.librarian.claim(acting.agent, request=request))

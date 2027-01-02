@@ -8,7 +8,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.record import record, replace
+from std.record import amend, record, to
 
 from librarian.core.claims import Edit, Module, Terms, describe
 from librarian.core.diff import (
@@ -104,18 +104,18 @@ def required(
 ) -> FrozenList[Edit]:
     match (change, before.get(change.symbol_id), after.get(change.symbol_id)):
         case SymbolAdded(), _, added if added is not None:
-            return FrozenList((
+            return FrozenList(
                 Edit(
                     target=_scope(added, symbols=after), aspect=Aspect.MEMBERS
                 ),
                 Edit(target=added, aspect=_outline(added)),
-            ))
+            )
         case SymbolRemoved(), removed, _ if removed is not None:
-            return FrozenList((Edit(target=removed, aspect=_outline(removed)),))
+            return FrozenList(Edit(target=removed, aspect=_outline(removed)))
         case SignatureChanged(), _, changed if changed is not None:
-            return FrozenList((Edit(target=changed, aspect=Aspect.SIGNATURE),))
+            return FrozenList(Edit(target=changed, aspect=Aspect.SIGNATURE))
         case BodyChanged(), _, changed if changed is not None:
-            return FrozenList((Edit(target=changed, aspect=Aspect.BODY),))
+            return FrozenList(Edit(target=changed, aspect=Aspect.BODY))
         case _:
             return FrozenList()
 
@@ -133,7 +133,7 @@ def proposed(
     changes = diff_symbols(before, new=after)
     return Proposed(
         changes=changes,
-        edits=FrozenOrderedSet(
+        edits=FrozenOrderedSet.of(
             edit
             for change in changes
             for edit in required(change, before=before, after=after)
@@ -148,22 +148,27 @@ def config_proposed(
     before: SettingDigests,
     after: SettingDigests,
 ) -> Proposed:
-    return replace(
+    return amend(
         proposal,
-        edits=FrozenOrderedSet(
-            Edit(
-                target=Setting(file=classify(path), path=key),
-                aspect=Aspect.BODY,
-            )
-            for key in changed_settings(before, after=after)
+        to(
+            Proposed,
+            edits=FrozenOrderedSet.of(
+                Edit(
+                    target=Setting(file=classify(path), path=key),
+                    aspect=Aspect.BODY,
+                )
+                for key in changed_settings(before, after=after)
+            ),
         ),
     )
 
 
 def combined(parts: OrderedSequence[Proposed]) -> Proposed:
     return Proposed(
-        changes=FrozenList(chain.from_iterable(part.changes for part in parts)),
-        edits=FrozenOrderedSet(
+        changes=FrozenList.of(
+            chain.from_iterable(part.changes for part in parts)
+        ),
+        edits=FrozenOrderedSet.of(
             chain.from_iterable(part.edits for part in parts)
         ),
     )
@@ -177,7 +182,7 @@ def decide(
     if result.ok:
         return Decision(
             status=DecisionStatus.ALLOWED,
-            changes=FrozenList(changes),
+            changes=FrozenList.of(changes),
             conflicts=FrozenList(),
             message="",
         )
@@ -188,7 +193,7 @@ def decide(
     )
     return Decision(
         status=DecisionStatus.BLOCKED,
-        changes=FrozenList(changes),
+        changes=FrozenList.of(changes),
         conflicts=result.conflicts,
         message=message,
     )

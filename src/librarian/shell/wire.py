@@ -334,7 +334,7 @@ class WireFailed:
     @property
     def outcome(self) -> Failed:
         first, *rest = (each.finding for each in self.findings)
-        return Failed(first=first, rest=FrozenList(rest))
+        return Failed(first=first, rest=FrozenList.of(rest))
 
 
 type WireOutcome = WirePassed | WireFailed
@@ -372,7 +372,9 @@ def _wire_outcome(outcome: Outcome) -> WirePassed | WireFailed:
         case Failed(findings=findings):
             return WireFailed(
                 kind="failed",
-                findings=FrozenList(_wire_finding(each) for each in findings),
+                findings=FrozenList.of(
+                    _wire_finding(each) for each in findings
+                ),
             )
         case _:
             assert_never(outcome)

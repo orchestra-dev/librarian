@@ -10,10 +10,10 @@ lazy from collections.abc import Iterator
 
 from pygit2 import Repository
 from std.collections import FrozenList, FrozenOrderedDict
-from std.command import INHERIT, MERGED, executed
+from std.command import INHERIT, MERGED, Argv, executed
 from std.effect import effect
 from std.files import read, unlinked
-from std.record import record, replace
+from std.record import amend, record, to
 from std.result import Ok, raised, value
 lazy from std.collections import OrderedMapping, OrderedSequence
 
@@ -75,8 +75,8 @@ MODULE: Final = "tools.measure_verification"
 FIXTURE: Final = "shop"
 PYTEST: Final = "pytest"
 PYTEST_VERSION: Final = metadata.version(PYTEST)
-COLLECT: Final = FrozenList(("--collect-only",))
-OPTIONS: Final = FrozenList((
+COLLECT: Final = FrozenList("--collect-only")
+OPTIONS: Final = FrozenList(
     "-q",
     "-c",
     "pyproject.toml",
@@ -84,14 +84,14 @@ OPTIONS: Final = FrozenList((
     "no:cacheprovider",
     "-p",
     "tools.replay_results",
-))
+)
 EMPTY_SUITE: Final = Suite(cases=FrozenList())
 CHECK: Final = Check(
     tool=Tool(name=ToolName(PYTEST), version=Version(PYTEST_VERSION)),
     rule=RuleTool(id=RuleId(PYTEST)),
     config=FrozenList(),
     reach=Recorded(),
-    invocation=Invocation(arguments=FrozenList((PYTEST, *OPTIONS))),
+    invocation=Invocation(arguments=FrozenList(PYTEST, *OPTIONS)),
 )
 CACHE_STATE: Final = (
     "This experiment measures candidate reuse by static key against fresh pytest. "
@@ -143,15 +143,15 @@ class Runner:
 
     @classmethod
     def for_shop(cls, root: Path, *, project: Path) -> Runner:
-        environment = FrozenOrderedDict(
+        environment = FrozenOrderedDict.of_pairs(
             (name, setting)
             for name, setting in environ.items()
             if not name.startswith("PYTEST_") and name != "SHOP_MODE"
-        ) | FrozenOrderedDict((
+        ) | FrozenOrderedDict(
             ("PYTHONPATH", str(project)),
             ("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1"),
             ("PYTHONDONTWRITEBYTECODE", "1"),
-        ))
+        )
         return cls(root=root, environment=environment)
 
     @effect
@@ -163,18 +163,11 @@ class Runner:
     ) -> Ok[Suite]:
         cleared = (destination >> unlinked).on(FileNotFoundError) | Ok(None)
         raised(await cleared)
-        invocation = FrozenList((
-            executable,
-            "-m",
-            PYTEST,
-            *OPTIONS,
-            *arguments,
-        ))
-        launch = executed(
-            invocation,
+        invocation = FrozenList(executable, "-m", PYTEST, *OPTIONS, *arguments)
+        launch = Argv.of(*invocation) >> executed(
             cwd=self.root,
             env=self.environment
-            | FrozenOrderedDict(((RESULT_ENV, str(destination)),)),
+            | FrozenOrderedDict((RESULT_ENV, str(destination))),
             stdin=INHERIT,
             stderr=MERGED,
         )
@@ -201,10 +194,10 @@ def _unit(keys: Keys, *, node: str) -> Unit | None:
 
 
 def _keyed(keys: Keys, inventory: Suite) -> OrderedSequence[KeyedUnit]:
-    units = FrozenList(
+    units = FrozenList.of(
         (
             node,
-            FrozenList(case.node for case in collected),
+            FrozenList.of(case.node for case in collected),
             _unit(keys, node=node),
         )
         for node, collected in grouped_cases(inventory.cases)
@@ -212,7 +205,7 @@ def _keyed(keys: Keys, inventory: Suite) -> OrderedSequence[KeyedUnit]:
     found = keys.analysis.static_unit_keys(
         unit for _, _, unit in units if unit is not None
     )
-    return FrozenList(
+    return FrozenList.of(
         KeyedUnit(
             node=node,
             cases=collected,
@@ -250,17 +243,17 @@ def _outcome(
     if unit.path is None:
         return None
     results = selected.by_node
-    if failures := FrozenList(
+    if failures := FrozenList.of(
         Finding(path=unit.path, span=None, rule=PYTEST, message=node)
         for node in unit.cases
         if results.get(node) in {Outcome.FAILED, Outcome.ERROR}
     ):
         first, *rest = failures
-        return Failed(first=first, rest=FrozenList(rest))
+        return Failed(first=first, rest=FrozenList.of(rest))
     return (
         Passed()
         if (cases := passed.get(unit.node))
-        and FrozenList(case.node for case in cases) == unit.cases
+        and FrozenList.of(case.node for case in cases) == unit.cases
         else None
     )
 
@@ -273,7 +266,7 @@ def _publish(
     commit: Commit,
 ) -> OrderedMapping[Key, FrozenList[CaseResult]]:
     passed = passed_cases(selected)
-    observed = FrozenOrderedDict(
+    observed = FrozenOrderedDict.of_pairs(
         (unit.key, Observed(outcome=outcome, commit=commit))
         for unit in keyed
         if isinstance(unit.key, str)
@@ -286,7 +279,7 @@ def _publish(
         for unit in keyed
         if isinstance(unit.key, str) and unit.key in observed
     )
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (key, group) for key, name in published if (group := passed.get(name))
     )
 
@@ -330,7 +323,7 @@ class Sequence:
     def _open(self) -> MeasuredApplication:
         match Librarian.at(
             self.runner.root,
-            environment=FrozenOrderedDict[str, str](((OUTCOME_SCOPE, "main"),)),
+            environment=FrozenOrderedDict[str, str]((OUTCOME_SCOPE, "main")),
         ):
             case Librarian() as application:
                 return MeasuredApplication(application=application)
@@ -354,7 +347,7 @@ class Sequence:
         computed = monotonic()
         decisions = _planned(keys, keyed=keyed, previous=self.passes)
         planned = monotonic()
-        units = FrozenList(
+        units = FrozenList.of(
             UnitRun(
                 unit=unit.node,
                 key=unit.key,
@@ -363,7 +356,7 @@ class Sequence:
             )
             for unit in keyed
         )
-        selection = FrozenList(
+        selection = FrozenList.of(
             case
             for unit in units
             if unit.decision is not Decision.REUSED
@@ -376,7 +369,7 @@ class Sequence:
             else EMPTY_SUITE
         )
         executed = monotonic()
-        reused = FrozenList(
+        reused = FrozenList.of(
             case
             for unit in units
             if unit.decision is Decision.REUSED and isinstance(unit.key, str)
@@ -390,13 +383,16 @@ class Sequence:
             inventory=inventory,
             selected=suite,
             units=units,
-            timings=replace(
+            timings=amend(
                 timings,
-                inventory=collected - collecting,
-                keying=computed - collected,
-                retrieval=planned - computed,
-                execution=executed - executing,
-                publication=monotonic() - executed,
+                to(
+                    Timings,
+                    inventory=collected - collecting,
+                    keying=computed - collected,
+                    retrieval=planned - computed,
+                    execution=executed - executing,
+                    publication=monotonic() - executed,
+                ),
             ),
         )
 
@@ -436,7 +432,9 @@ class Sequence:
             commit=commit,
             index_refresh=application.index_refresh,
             full_seconds=full_seconds,
-            incremental=replace(verified.timings, wall=verified_at - started),
+            incremental=amend(
+                verified.timings, to(Timings, wall=verified_at - started)
+            ),
             units=verified.units,
             selected=verified.selected,
             fresh=fresh,
@@ -474,7 +472,7 @@ def _measured(
     sources: OrderedMapping[str, bytes],
 ) -> OrderedSequence[Sample]:
     with scratch_directory(inside=scratch) as temporary:
-        return FrozenList(
+        return FrozenList.of(
             _sequence(
                 project, scratch=temporary, sources=sources, number=number
             )
@@ -507,13 +505,13 @@ def _report(project: Path, *, arguments: Arguments) -> Report:
         fixture=fixture.name,
         fixture_digest=repo_digest(sources),
         runner=f"Python {version}, pytest {PYTEST_VERSION}",
-        indexers=FrozenList((str(SCIP_PYTHON),)),
+        indexers=FrozenList(str(SCIP_PYTHON)),
         key_format=KEY_FORMAT,
         cache_state=CACHE_STATE,
         check=PYTEST,
         declaration=arguments.declaration,
         command=command,
-        samples=FrozenList(
+        samples=FrozenList.of(
             sample
             for number in range(1, arguments.samples + 1)
             for sample in _measured(

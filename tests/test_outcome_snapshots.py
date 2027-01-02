@@ -51,12 +51,12 @@ def test_snapshot_retains_applicable_observations(
     repository = init_repository(tmp_path)
     outcomes = Outcomes(repository=repository)
     outcomes.put(
-        FrozenOrderedDict(
+        FrozenOrderedDict.of_pairs(
             (key, PASSED) for key in (UNCHANGED, EDITED, REMOVED, CONFLICT)
         )
     )
     earlier = repository.lookup_reference(LOCAL_OUTCOMES).peel(Commit)
-    outcomes.put(FrozenOrderedDict(((NEW, PASSED), (CONFLICT, FAILED))))
+    outcomes.put(FrozenOrderedDict((NEW, PASSED), (CONFLICT, FAILED)))
     observed = repository.lookup_reference(LOCAL_OUTCOMES).peel(Commit)
     same_tree = (UNCHANGED, CONFLICT, UNPROVEN)
     before = outcomes.noted(same_tree)
@@ -83,12 +83,14 @@ def test_snapshot_retains_applicable_observations(
 def _assert_same_conflict(before: Noted | None, after: Noted | None) -> None:
     assert isinstance(before, NonDeterministic)
     assert isinstance(after, NonDeterministic)
-    assert FrozenOrderedSet(after.observed) == FrozenOrderedSet(before.observed)
+    assert FrozenOrderedSet.of(after.observed) == FrozenOrderedSet.of(
+        before.observed
+    )
 
 
 def _published(remote: Repository, ref: str, *keys: Key) -> Oid:
     Outcomes(repository=remote).put(
-        FrozenOrderedDict((key, PASSED) for key in keys)
+        FrozenOrderedDict.of_pairs((key, PASSED) for key in keys)
     )
     tip = remote.lookup_reference(LOCAL_OUTCOMES).peel(Commit).id
     _ = remote.references.create(ref, tip)
@@ -100,12 +102,13 @@ def test_worktree_outcome_scope_tracks_remote_evidence(
 ) -> None:
     remote = init_repository(tmp_path / "remote", bare=True)
     repository = init_repository(tmp_path / "checkout")
-    _ = outcome_commits.revision(repository, parents=FrozenList(()))
+    _ = outcome_commits.revision(repository, parents=FrozenList())
     _ = repository.remotes.create("origin", remote.path)
     _ = _published(remote, MAIN_REF, UNCHANGED)
     earlier = _published(remote, pr_ref(12), NEW)
     environment = FrozenOrderedDict[str, str]((
-        ("LIBRARIAN_OUTCOME_SCOPE", "pr/12"),
+        "LIBRARIAN_OUTCOME_SCOPE",
+        "pr/12",
     ))
 
     assert isinstance(
@@ -120,15 +123,13 @@ def test_worktree_outcome_scope_tracks_remote_evidence(
     assert outcomes_at(repository, environment=environment).noted((
         UNCHANGED,
         NEW,
-    )) == FrozenOrderedDict((
-        (UNCHANGED, PASSED),
-        (NEW, PASSED),
-    ))
+    )) == FrozenOrderedDict((UNCHANGED, PASSED), (NEW, PASSED))
     assert (
         outcomes_at(
             repository,
             environment=FrozenOrderedDict[str, str]((
-                ("LIBRARIAN_OUTCOME_SCOPE", "pr/13"),
+                "LIBRARIAN_OUTCOME_SCOPE",
+                "pr/13",
             )),
         )
         .noted((NEW,))
@@ -149,10 +150,7 @@ def test_worktree_outcome_scope_tracks_remote_evidence(
     assert outcomes_at(repository, environment=environment).noted((
         UNCHANGED,
         NEW,
-    )) == FrozenOrderedDict((
-        (UNCHANGED, PASSED),
-        (NEW, None),
-    ))
+    )) == FrozenOrderedDict((UNCHANGED, PASSED), (NEW, None))
     assert not repository.references.get(LOCAL_OUTCOMES)
     assert remote.lookup_reference(LOCAL_OUTCOMES).target == earlier
     remote.references.delete(MAIN_REF)
@@ -180,7 +178,8 @@ def test_a_read_rejection_hides_a_published_pass(tmp_path: Path) -> None:
     _ = _published(remote, MAIN_REF, UNCHANGED, NEW)
     Outcomes(repository=remote).reject_reads((UNCHANGED,))
     environment = FrozenOrderedDict[str, str]((
-        ("LIBRARIAN_OUTCOME_SCOPE", "main"),
+        "LIBRARIAN_OUTCOME_SCOPE",
+        "main",
     ))
     assert isinstance(
         fetched(
@@ -194,7 +193,7 @@ def test_a_read_rejection_hides_a_published_pass(tmp_path: Path) -> None:
     assert outcomes_at(repository, environment=environment).noted((
         UNCHANGED,
         NEW,
-    )) == FrozenOrderedDict(((UNCHANGED, None), (NEW, PASSED)))
+    )) == FrozenOrderedDict((UNCHANGED, None), (NEW, PASSED))
 
 
 def test_merge_scope_reads_only_included_remote_outcomes(
@@ -202,20 +201,21 @@ def test_merge_scope_reads_only_included_remote_outcomes(
 ) -> None:
     remote = init_repository(tmp_path / "remote", bare=True)
     repository = init_repository(tmp_path / "checkout")
-    revision = outcome_commits.revision(repository, parents=FrozenList(()))
+    revision = outcome_commits.revision(repository, parents=FrozenList())
     _ = repository.remotes.create("origin", remote.path)
     outcomes = Outcomes(repository=remote)
     outcomes.put(
-        FrozenOrderedDict((
+        FrozenOrderedDict(
             (UNCHANGED, PASSED),
             (NEW, PASSED),
             (EDITED, PASSED),
             (REMOVED, PASSED),
-        ))
+        )
     )
     earlier = remote.lookup_reference(LOCAL_OUTCOMES).peel(Commit).id
     environment = FrozenOrderedDict[str, str]((
-        ("LIBRARIAN_OUTCOME_SCOPE", "merge/12,13"),
+        "LIBRARIAN_OUTCOME_SCOPE",
+        "merge/12,13",
     ))
     without_main = fetched(
         repository, kinds=(OUTCOMES,), remote="origin", environment=environment
@@ -246,20 +246,20 @@ def test_merge_scope_reads_only_included_remote_outcomes(
         Synced,
     )
     merged = outcomes_at(repository, environment=environment)
-    merged.put(FrozenOrderedDict(((CONFLICT, FAILED),)))
+    merged.put(FrozenOrderedDict((CONFLICT, FAILED)))
     assert merged.noted((
         UNCHANGED,
         NEW,
         EDITED,
         REMOVED,
         CONFLICT,
-    )) == FrozenOrderedDict((
+    )) == FrozenOrderedDict(
         (UNCHANGED, PASSED),
         (NEW, PASSED),
         (EDITED, PASSED),
         (REMOVED, None),
         (CONFLICT, None),
-    ))
+    )
     assert (
         staged_tip(repository, revision=revision, environment=environment)
         is None
@@ -274,7 +274,7 @@ def test_sync_reads_main_and_never_publishes_unscoped_results(
     repository = init_repository(tmp_path / "checkout")
     _ = repository.remotes.create("origin", remote.path)
     outcomes = Outcomes(repository=repository)
-    outcomes.put(FrozenOrderedDict(((NEW, PASSED),)))
+    outcomes.put(FrozenOrderedDict((NEW, PASSED)))
     environment = FrozenOrderedDict[str, str]()
 
     def refresh() -> None:
@@ -289,22 +289,20 @@ def test_sync_reads_main_and_never_publishes_unscoped_results(
         )
 
     refresh()
-    assert not FrozenList(remote.references)
+    assert not FrozenList.of(remote.references)
     assert outcomes.noted((NEW,)).get(NEW) == PASSED
     published = _published(remote, MAIN_REF, UNCHANGED)
     refresh()
     assert remote.lookup_reference(MAIN_REF).target == published
-    assert outcomes.noted((NEW, UNCHANGED)) == FrozenOrderedDict((
-        (NEW, PASSED),
-        (UNCHANGED, PASSED),
-    ))
+    assert outcomes.noted((NEW, UNCHANGED)) == FrozenOrderedDict(
+        (NEW, PASSED), (UNCHANGED, PASSED)
+    )
 
     remote.references.delete(MAIN_REF)
     refresh()
-    assert outcomes.noted((NEW, UNCHANGED)) == FrozenOrderedDict((
-        (NEW, PASSED),
-        (UNCHANGED, None),
-    ))
+    assert outcomes.noted((NEW, UNCHANGED)) == FrozenOrderedDict(
+        (NEW, PASSED), (UNCHANGED, None)
+    )
     assert not remote.references.get(MAIN_REF)
 
 
@@ -330,7 +328,7 @@ def test_publication_state_distinguishes_an_unscoped_origin(
     assert results.snapshot(number=12, channel="checks", slot=1) is None
     _ = _published(remote, pr_ref(12), NEW)
     assert results.publication_state() is not None
-    assert results.pull_requests() == FrozenOrderedSet((12,))
+    assert results.pull_requests() == FrozenOrderedSet(12)
 
 
 def test_proof_requires_matching_sources_and_an_unchanged_slot(

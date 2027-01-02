@@ -35,11 +35,9 @@ def test_one_session_descriptor_lives_only_for_its_attachment() -> None:
 
 @pytest.mark.parametrize(
     "raw",
-    FrozenList((
-        b"\xff",
-        b"{",
-        pytest.param(b"x" * (MAX_PACKET + 1), id="oversized"),
-    )),
+    FrozenList(
+        b"\xff", b"{", pytest.param(b"x" * (MAX_PACKET + 1), id="oversized")
+    ),
 )
 def test_invalid_attachments_drop_their_descriptors(raw: bytes) -> None:
     sender, receiver = socketpair(AF_UNIX, SOCK_SEQPACKET)

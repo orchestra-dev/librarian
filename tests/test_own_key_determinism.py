@@ -43,7 +43,7 @@ README: Final = "README.md"
 INDEXERS: Final = "src/librarian/core/indexers.py"
 COMMAND_FOR: Final = symbol(f"{INDEXERS}::command_for")
 GRAPH_CORE: Final = "tests/test_graph_core.py"
-SOURCES: Final = FrozenList((
+SOURCES: Final = FrozenList(
     ".python-version",
     "pyproject.toml",
     "uv.lock",
@@ -53,18 +53,17 @@ SOURCES: Final = FrozenList((
     INDEXERS,
     "tests/__init__.py",
     GRAPH_CORE,
-))
+)
 IN_UV: Final = "test_python_runs_in_the_uv_environment_only_beside_a_uv_lock"
 CALLER: Final = symbol(f"{GRAPH_CORE}::{IN_UV}")
 SIGNATURE: Final = "has_uv_lock: UvLockPresence,\n) -> str:"
 WIDENED: Final = 'has_uv_lock: UvLockPresence,\n    lead: str = "",\n) -> str:'
 BODY: Final = "return prefix + indexer.command + environment + tsconfig"
 LED: Final = "return lead + prefix + indexer.command + environment + tsconfig"
-MOVED: Final = FrozenOrderedDict[str, str]((
-    ("TZ", "Asia/Tokyo"),
-    ("LIBRARIAN_FIXTURE", "moved"),
-))
-KEPT: Final = FrozenOrderedDict[str, str]((("TZ", "UTC"),))
+MOVED: Final = FrozenOrderedDict[str, str](
+    ("TZ", "Asia/Tokyo"), ("LIBRARIAN_FIXTURE", "moved")
+)
+KEPT: Final = FrozenOrderedDict[str, str](("TZ", "UTC"))
 type Keyed = FrozenOrderedDict[str, UnitKey]
 
 
@@ -131,11 +130,11 @@ def _environment(
     extra: OrderedMapping[str, str],
 ) -> FrozenOrderedDict[str, str]:
     home = base / "homes" / name
-    environment = FrozenOrderedDict((
+    environment = FrozenOrderedDict(
         ("HOME", str(home)),
         ("XDG_CACHE_HOME", str(home / "cache")),
         *extra.items(),
-    ))
+    )
     shared = indexer_cache(environment)
     shared.parent.mkdir(parents=True)
     shared.symlink_to(indexer_cache(environ), target_is_directory=True)
@@ -145,7 +144,7 @@ def _environment(
 def _sample(keys: Keys) -> FrozenOrderedDict[str, Unit]:
     graph = keys.session.graph
     indexers = InFile(file=tracked_file(keys.tree, INDEXERS))
-    return FrozenOrderedDict((
+    return FrozenOrderedDict(
         ("lint", Unit(check=LOCAL, subject=indexers)),
         ("interface", Unit(check=INTERFACE, subject=indexers)),
         (
@@ -167,7 +166,7 @@ def _sample(keys: Keys) -> FrozenOrderedDict[str, Unit]:
                 ),
             ),
         ),
-    ))
+    )
 
 
 def _keyed(clone: Path, environment: OrderedMapping[str, str]) -> Keyed:
@@ -177,7 +176,7 @@ def _keyed(clone: Path, environment: OrderedMapping[str, str]) -> Keyed:
     assert isinstance(keys, Keys)
     sample = _sample(keys)
     found = keys.analysis.static_unit_keys(sample.values())
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (label, entry(found, unit)) for label, unit in sample.items()
     )
 
@@ -227,7 +226,7 @@ def test_librarian_keys_change_only_inside_their_supports(
     before = _keyed(moved, environment)
     _widened(moved)
     after = _keyed(moved, environment)
-    unchanged = FrozenOrderedSet(
+    unchanged = FrozenOrderedSet.of(
         label for label, key in after.items() if checkout.keys.get(label) == key
     )
     assert before == checkout.keys
@@ -241,7 +240,7 @@ def _billing_key(root: Path, *, test_name: str) -> str:
     keys = Keys.opened(application)
     assert isinstance(keys, Keys)
     graph = keys.session.graph
-    assert symbol("rates.py::Rate.cents") in FrozenOrderedSet(
+    assert symbol("rates.py::Rate.cents") in FrozenOrderedSet.of(
         edge.dst for edge in graph.uses.get(symbol("billing.py::bill"), ())
     )
     test = entry(graph.by_id, symbol(f"{test_name}::test_bill"))
@@ -254,10 +253,10 @@ def _billing_key(root: Path, *, test_name: str) -> str:
 @pytest.mark.slow
 @pytest.mark.parametrize(
     ("manifest", "test_name", "library"),
-    FrozenList((
+    FrozenList(
         ("pyproject.toml", "test_billing.py", "lib"),
         ("part/pyproject.toml", "part/test_billing.py", "../lib"),
-    )),
+    ),
 )
 def test_the_static_key_follows_a_method_returned_through_a_declared_root(
     tmp_path: Path,

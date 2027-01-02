@@ -54,15 +54,9 @@ lazy from librarian.core.settings import KeyPath
 lazy from librarian.core.tree import RepoPath
 lazy from librarian.core.units import Subject, Unit
 
-PYTHON_PROJECT_TOOLS: Final = FrozenOrderedSet((
-    "pyright",
-    "uv",
-    "setuptools",
-    "hatch",
-    "poetry",
-    "pdm",
-    "maturin",
-))
+PYTHON_PROJECT_TOOLS: Final = FrozenOrderedSet(
+    "pyright", "uv", "setuptools", "hatch", "poetry", "pdm", "maturin"
+)
 
 
 @final
@@ -108,9 +102,9 @@ def _path_selection(
                 input_closure_paths = closure_paths(
                     closed(of, reach=reach), reach=reach
                 )
-                return FrozenOrderedSet(input_closure_paths)
+                return FrozenOrderedSet.of(input_closure_paths)
             case _:
-                found = FrozenOrderedSet(
+                found = FrozenOrderedSet.of(
                     node_path(node)
                     for node in select(
                         selection, tree=snapshot.tree, graph=snapshot.graph
@@ -179,7 +173,9 @@ def _target_name(setting: AnalyzerSetting) -> str:
 def named_analyzers(
     inputs: AnalyzerInputs,
 ) -> Iterator[tuple[Invocation, IndexerPin]]:
-    pins = FrozenOrderedDict((pin.name, pin) for pin in inputs.indexers)
+    pins = FrozenOrderedDict.of_pairs(
+        (pin.name, pin) for pin in inputs.indexers
+    )
     commands = (
         inputs.index.commands if isinstance(inputs.index, Indexed) else ()
     )
@@ -205,7 +201,7 @@ def _graph_paths(
     reads: OrderedSequence[Read],
     paths: Callable[[Selection], FrozenOrderedSet[RepoPath]],
 ) -> FrozenOrderedSet[RepoPath]:
-    return FrozenOrderedSet((
+    return FrozenOrderedSet(
         *(
             (subject_path(unit.subject),)
             if not isinstance(unit.check.reach, Local)
@@ -217,7 +213,7 @@ def _graph_paths(
             if _graph_read(read.selection)
             for path in paths(read.selection)
         ),
-    ))
+    )
 
 
 def _build_paths(
@@ -236,7 +232,7 @@ def _build_paths(
 def _settings_files(
     snapshot: Snapshot,
 ) -> FrozenList[tuple[RepoPath, FileDigest]]:
-    return FrozenList(
+    return FrozenList.of(
         sorted(
             (
                 entry
@@ -272,7 +268,7 @@ def _product_paths(
     *,
     snapshot: Snapshot,
 ) -> Iterator[tuple[RepoPath, RepoPath]]:
-    consumers = FrozenOrderedSet(_product_consumers(product))
+    consumers = FrozenOrderedSet.of(_product_consumers(product))
     sources = (
         source
         for name in product.inputs
@@ -308,7 +304,7 @@ def _indexed_selection(
 ) -> SelectAnalyzers:
     commands = index.commands
     pins = snapshot.pins.indexers
-    known = FrozenOrderedDict[Invocation, Indexer](
+    known: FrozenOrderedDict[Invocation, Indexer] = FrozenOrderedDict.of_pairs(
         (command, indexer)
         for command in commands
         if (indexer := ANALYZER_COMMANDS.get(command.arguments)) is not None
@@ -316,24 +312,24 @@ def _indexed_selection(
     unidentified = any(command not in known for command in commands)
     uncertain_build = isinstance(snapshot.declarations.products, Misdeclared)
     resolution_specs = (
-        INDEXERS if unidentified else FrozenOrderedSet(known.values())
+        INDEXERS if unidentified else FrozenOrderedSet.of(known.values())
     )
     settings = _settings_files(snapshot) if resolution_specs else FrozenList()
-    resolution = FrozenOrderedDict(
+    resolution = FrozenOrderedDict.of_pairs(
         (
             indexer.pin.name,
-            FrozenList(
+            FrozenList.of(
                 _resolution(indexer, snapshot=snapshot, settings=settings)
             ),
         )
         for indexer in resolution_specs
     )
-    versions = FrozenOrderedSet(pin.name for pin in pins)
-    all_commands = FrozenOrderedSet(commands)
+    versions = FrozenOrderedSet.of(pin.name for pin in pins)
+    all_commands = FrozenOrderedSet.of(commands)
 
     @cache
     def matching(path: RepoPath) -> OrderedSet[Invocation]:
-        return FrozenOrderedSet(
+        return FrozenOrderedSet.of(
             command
             for command, indexer in known.items()
             if _matches(indexer, path=path)
@@ -341,22 +337,22 @@ def _indexed_selection(
 
     @cache
     def inputs(selected: OrderedSet[Invocation]) -> AnalyzerInputs:
-        names = FrozenOrderedSet(
+        names = FrozenOrderedSet.of(
             indexer.pin.name
             for command in selected
             if (indexer := known.get(command)) is not None
         )
-        scoped = FrozenList(
+        scoped = FrozenList.of(
             pin for pin in pins if pin.name in names or unidentified
         )
         return AnalyzerInputs(
             index=Indexed(
-                commands=FrozenList(
+                commands=FrozenList.of(
                     command for command in commands if command in selected
                 )
             ),
-            indexers=FrozenList(sorted(scoped, key=str)),
-            settings=FrozenList(
+            indexers=FrozenList.of(sorted(scoped, key=str)),
+            settings=FrozenList.of(
                 setting
                 for name in sorted(resolution if unidentified else names)
                 for setting in resolution.get(name, ())
@@ -387,7 +383,7 @@ def _indexed_selection(
         ):
             return inputs(all_commands)
         return inputs(
-            FrozenOrderedSet(
+            FrozenOrderedSet.of(
                 command for path in graph | build for command in matching(path)
             )
         )
@@ -412,20 +408,20 @@ def analyzer_scope(reach: Reach) -> ScopeAnalyzers:
 
     @cache
     def product_support(path: RepoPath) -> OrderedSet[RepoPath]:
-        seeds = FrozenOrderedSet((path,))
-        return FrozenOrderedSet(
+        seeds = FrozenOrderedSet(path)
+        return FrozenOrderedSet.of(
             node for node, _ in reachable(seeds, links=sources) if node != path
         )
 
     def scope(unit: Unit, reads: OrderedSequence[Read]) -> AnalyzerSelection:
         graph = _graph_paths(unit, reads=reads, paths=paths)
         build = (
-            FrozenOrderedSet(_build_paths(reads, paths=paths))
+            FrozenOrderedSet.of(_build_paths(reads, paths=paths))
             if graph or products
             else FrozenOrderedSet()
         )
         upstream = (
-            FrozenOrderedSet(
+            FrozenOrderedSet.of(
                 source
                 for path in graph | build
                 for source in product_support(path)
@@ -435,8 +431,8 @@ def analyzer_scope(reach: Reach) -> ScopeAnalyzers:
         )
         if not graph and not upstream:
             return AnalyzerSelection(graph_paths=graph, inputs=NO_ANALYZERS)
-        profile = FrozenOrderedSet(unit.check.profile_files())
-        relevant = FrozenOrderedSet(
+        profile = FrozenOrderedSet.of(unit.check.profile_files())
+        relevant = FrozenOrderedSet.of(
             path
             for path in build
             if path not in profile or index_setting(str(path))

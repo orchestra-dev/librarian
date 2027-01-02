@@ -12,7 +12,7 @@ STD_EDGE: Final = Requires(
     package=ROOT_PACKAGE,
     extra=None,
     needs=PackageName("std"),
-    extras=FrozenList(("shell",)),
+    extras=FrozenList("shell"),
     marker=None,
 )
 
@@ -36,6 +36,6 @@ WINDOWS_EDGE: Final = Requires(
 
 
 GRAPHED_LOCK: Final = LockGraph(
-    roots=FrozenOrderedSet((ROOT_PACKAGE,)),
-    requires=FrozenList((STD_EDGE, WINDOWS_EDGE, TEST_EDGE)),
+    roots=FrozenOrderedSet(ROOT_PACKAGE),
+    requires=FrozenList(STD_EDGE, WINDOWS_EDGE, TEST_EDGE),
 )

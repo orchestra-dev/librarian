@@ -80,17 +80,18 @@ class Saved:
         )
 
     def __call__(self, ran: SessionRuns) -> FrozenList[Unrecorded]:
-        runs = FrozenList((*ran.modules, *ran.cases))
-        self.ran = FrozenOrderedDict(
-            (_test(each), FrozenList(self._codes(each.codes))) for each in runs
+        runs = FrozenList(*ran.modules, *ran.cases)
+        self.ran = FrozenOrderedDict.of_pairs(
+            (_test(each), FrozenList.of(self._codes(each.codes)))
+            for each in runs
         )
-        self.opened = FrozenOrderedDict(
-            (_test(each), FrozenList(map(str, each.opened))) for each in runs
+        self.opened = FrozenOrderedDict.of_pairs(
+            (_test(each), FrozenList.of(map(str, each.opened))) for each in runs
         )
         return FrozenList()
 
     def _codes(self, codes: OrderedSequence[Code]) -> OrderedSequence[str]:
-        return FrozenList(
+        return FrozenList.of(
             f"{name}:{code.co_name}"
             for code in codes
             if (name := self._name(Path(code.co_filename))) is not None
@@ -131,7 +132,7 @@ def _run(pytester: pytest.Pytester, test: str, *, passed: int = 1) -> Saved:
 MODULE: Final = "test_calc.py"
 COLLECTED: Final = (
     MODULE,
-    FrozenList(("test_calc.py:<module>", "calc.py:<module>", "calc.py:Box")),
+    FrozenList("test_calc.py:<module>", "calc.py:<module>", "calc.py:Box"),
 )
 
 
@@ -139,18 +140,18 @@ def test_a_test_function_records_the_code_it_ran_with_its_fixtures(
     pytester: pytest.Pytester,
 ) -> None:
     saved = _run(pytester, TEST)
-    assert saved.ran == FrozenOrderedDict((
+    assert saved.ran == FrozenOrderedDict(
         COLLECTED,
         (
             "test_calc.py::test_double",
-            FrozenList((
+            FrozenList(
                 "test_calc.py:value",
                 "test_calc.py:test_double",
                 "calc.py:double",
                 "test_calc.py:value",
-            )),
+            ),
         ),
-    ))
+    )
 
 
 def test_a_test_function_records_the_files_it_opened(
@@ -165,43 +166,41 @@ def test_a_test_function_records_the_files_it_opened(
 def test_a_test_function_records_only_what_it_ran(
     pytester: pytest.Pytester,
 ) -> None:
-    assert _run(pytester, UNCALLED).ran == FrozenOrderedDict((
-        (MODULE, FrozenList(("test_calc.py:<module>",))),
+    assert _run(pytester, UNCALLED).ran == FrozenOrderedDict(
+        (MODULE, FrozenList("test_calc.py:<module>")),
         (
             "test_calc.py::test_nothing",
-            FrozenList(("test_calc.py:test_nothing",)),
+            FrozenList("test_calc.py:test_nothing"),
         ),
-    ))
+    )
 
 
 def test_each_case_records_apart_with_the_fixtures_it_shares(
     pytester: pytest.Pytester,
 ) -> None:
-    assert _run(pytester, SIBLINGS, passed=3).ran == FrozenOrderedDict((
+    assert _run(pytester, SIBLINGS, passed=3).ran == FrozenOrderedDict(
         COLLECTED,
         (
             "test_calc.py::test_double[1]",
-            FrozenList((
+            FrozenList(
                 "test_calc.py:value",
                 "test_calc.py:test_double",
                 "calc.py:double",
                 "test_calc.py:value",
-            )),
+            ),
         ),
         (
             "test_calc.py::test_double[2]",
-            FrozenList((
+            FrozenList(
                 "test_calc.py:test_double",
                 "calc.py:double",
                 "test_calc.py:value",
-            )),
+            ),
         ),
         (
             "test_calc.py::test_box",
-            FrozenList((
-                "test_calc.py:test_box",
-                "calc.py:size",
-                "test_calc.py:value",
-            )),
+            FrozenList(
+                "test_calc.py:test_box", "calc.py:size", "test_calc.py:value"
+            ),
         ),
-    ))
+    )

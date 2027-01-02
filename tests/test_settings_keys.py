@@ -4,7 +4,7 @@ lazy from collections.abc import Iterator
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 
 from librarian.core import units
 from librarian.core.collection import Miscollected
@@ -14,13 +14,14 @@ from librarian.core.indexers import Commands, Disabled
 from librarian.core.keys import (
     KEY_FORMAT,
     Indexed,
+    Interpreter,
     InterpreterLags,
     Pins,
     Version,
 )
 from librarian.core.reaches import keying
 from librarian.core.resync import IndexPolicy, Since
-from librarian.core.scip import NO_CONTENTS
+from librarian.core.scip import NO_CONTENTS, IndexContents, IndexMeta, Snapshot
 from librarian.shell.application import Librarian
 from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.interfaces.library import CommandGraph, Keys
@@ -52,21 +53,28 @@ lazy from librarian.core.reaches import UnitKey
 def test_a_snapshot_pins_the_index_its_graph_holds_and_the_python() -> None:
     worktree = FakeWorktree(
         Path("/repo"),
-        FrozenOrderedDict((
-            (".python-version", "3.15.2\n"),
-            ("uv.lock", ""),
-            ("a.md", ""),
-        )),
+        FrozenOrderedDict(
+            (".python-version", "3.15.2\n"), ("uv.lock", ""), ("a.md", "")
+        ),
     )
-    commands = FrozenList(("scip-python index",))
-    built = replace(
-        NO_CONTENTS, meta=replace(NO_CONTENTS.meta, commands=commands)
+    commands = FrozenList("scip-python index")
+    built = amend(
+        NO_CONTENTS,
+        to(
+            IndexContents,
+            meta=amend(
+                NO_CONTENTS.meta, to(IndexMeta[Snapshot], commands=commands)
+            ),
+        ),
     )
-    indexed = replace(
+    indexed = amend(
         configured_workspace.librarian(worktree),
-        index=FakeIndex(stored=built),
-        tree=FakeTree(root=TREE_ROOT, resolved=RESOLVED),
-        indexers=Commands(steps=commands),
+        to(
+            Librarian,
+            index=FakeIndex(stored=built),
+            tree=FakeTree(root=TREE_ROOT, resolved=RESOLVED),
+            indexers=Commands(steps=commands),
+        ),
     )
     assert configured_workspace.opened(indexed).pins == Pins(
         key_format=KEY_FORMAT,
@@ -81,16 +89,20 @@ def test_a_snapshot_pins_the_index_its_graph_holds_and_the_python() -> None:
 def test_an_unchanged_lock_cannot_conceal_an_interpreter_change() -> None:
     worktree = FakeWorktree(
         Path("/repo"),
-        FrozenOrderedDict(((".python-version", "3.15\n"), ("uv.lock", ""))),
+        FrozenOrderedDict((".python-version", "3.15\n"), ("uv.lock", "")),
     )
     app = configured_workspace.librarian(worktree)
     command = CommandGraph(policy=IndexPolicy.LOCAL)
-    current = replace(app, tree=FakeTree(root=TREE_ROOT, resolved=RESOLVED))
+    current = amend(
+        app, to(Librarian, tree=FakeTree(root=TREE_ROOT, resolved=RESOLVED))
+    )
     before = Keys.opened(current, command=command)
     assert isinstance(before, Keys)
     assert before.session.pins.interpreter == RESOLVED
-    lagging = replace(RESOLVED, version=Version("3.14.1"))
-    changed = replace(app, tree=FakeTree(root=TREE_ROOT, resolved=lagging))
+    lagging = amend(RESOLVED, to(Interpreter, version=Version("3.14.1")))
+    changed = amend(
+        app, to(Librarian, tree=FakeTree(root=TREE_ROOT, resolved=lagging))
+    )
     assert Keys.opened(changed, command=command) == InterpreterLags(
         requested=Version("3.15"), resolved=lagging
     )
@@ -98,7 +110,7 @@ def test_an_unchanged_lock_cannot_conceal_an_interpreter_change() -> None:
 
 def test_refreshed_keys_read_the_edited_config() -> None:
     worktree = FakeWorktree(
-        Path("/repo"), FrozenOrderedDict(((PYPROJECT, CONFIG), ("a.py", "")))
+        Path("/repo"), FrozenOrderedDict((PYPROJECT, CONFIG), ("a.py", ""))
     )
     librarian = configured_workspace.librarian(worktree)
     before = configured_workspace.opened(librarian)
@@ -107,7 +119,7 @@ def test_refreshed_keys_read_the_edited_config() -> None:
     after = configured_workspace.opened(
         librarian,
         since=Since(
-            session=before, changed=FrozenOrderedSet((repo_path(PYPROJECT),))
+            session=before, changed=FrozenOrderedSet(repo_path(PYPROJECT))
         ),
     )
     assert (
@@ -125,13 +137,13 @@ def test_verification_reads_the_project_once_and_carries_other_configs() -> (
 ):
     worktree = FakeWorktree(
         Path("/repo"),
-        FrozenOrderedDict((
+        FrozenOrderedDict(
             (PYPROJECT, CONFIG),
             ("a.py", ""),
             ("b.json", "{}"),
             (".python-version", "3.15\n"),
             ("uv.lock", "version = 1\n"),
-        )),
+        ),
     )
     before = _keys(worktree)
     opened = worktree.read_paths
@@ -140,8 +152,8 @@ def test_verification_reads_the_project_once_and_carries_other_configs() -> (
     worktree.write("a.py", b"x = 1\n")
     worktree.stage()
     after = _refreshed(before)
-    pins = FrozenOrderedSet((PYPROJECT, "uv.lock", ".python-version"))
-    configs = FrozenOrderedSet((*pins, "b.json"))
+    pins = FrozenOrderedSet(PYPROJECT, "uv.lock", ".python-version")
+    configs = FrozenOrderedSet(*pins, "b.json")
     assert sorted(path for path in opened if path in configs) == sorted(configs)
     assert sorted(
         path for path in reread[len(opened) :] if path in configs
@@ -154,12 +166,12 @@ def test_verification_reads_the_project_once_and_carries_other_configs() -> (
     assert after.session.graph.packages == before.session.graph.packages
 
 
-WORKSPACE: Final = FrozenOrderedDict[str, str]((
+WORKSPACE: Final = FrozenOrderedDict[str, str](
     ("web/package.json", '{"name": "app", "workspaces": []}'),
     ("web/ui/package.json", '{"name": "@w/ui"}'),
     ("web/ui/src/index.ts", sample("data/web/export-ui.ts")),
     ("web/main.ts", sample("data/web/import-ui.ts")),
-))
+)
 
 
 def _keys(worktree: FakeWorktree) -> Keys:
@@ -190,13 +202,13 @@ def _modules(keys: Keys) -> Modules:
 
 @pytest.mark.parametrize(
     "name",
-    FrozenList((
+    FrozenList(
         "METADATA",
         "RECORD",
         "direct_url.json",
         "entry_points.txt",
         "top_level.txt",
-    )),
+    ),
 )
 def test_unreadable_installation_evidence_cannot_authorize_a_snapshot(
     tmp_path: Path,
@@ -205,7 +217,7 @@ def test_unreadable_installation_evidence_cannot_authorize_a_snapshot(
     info = settings_inputs.installed(tmp_path, "six", top_level="six\n")
     worktree = FakeWorktree(
         tmp_path,
-        FrozenOrderedDict((("a.py", "import six\n"), ("uv.lock", LOCKED))),
+        FrozenOrderedDict(("a.py", "import six\n"), ("uv.lock", LOCKED)),
     )
     app = configured_workspace.librarian(worktree)
     before = Keys.opened(app)
@@ -226,7 +238,7 @@ def test_unreadable_installation_evidence_cannot_authorize_a_snapshot(
 
 @pytest.mark.parametrize(
     ("name", "text"),
-    FrozenList((
+    FrozenList(
         ("METADATA", "Version: 1.0\n"),
         ("METADATA", "Name: six\nName: other\nVersion: 1.0\n"),
         ("RECORD", "six.py,,size\n"),
@@ -244,7 +256,7 @@ def test_unreadable_installation_evidence_cannot_authorize_a_snapshot(
             '{"url":"https://example.com","vcs_info":{"vcs":"hg","commit_id":"1"}}',
         ),
         ("entry_points.txt", "[pytest11]\nbroken\n"),
-    )),
+    ),
 )
 def test_malformed_package_inputs_refuse_the_previous_keys(
     tmp_path: Path,
@@ -254,7 +266,7 @@ def test_malformed_package_inputs_refuse_the_previous_keys(
     info = settings_inputs.installed(tmp_path, "six", top_level="six\n")
     worktree = FakeWorktree(
         tmp_path,
-        FrozenOrderedDict((("a.py", "import six\n"), ("uv.lock", LOCKED))),
+        FrozenOrderedDict(("a.py", "import six\n"), ("uv.lock", LOCKED)),
     )
     app = configured_workspace.librarian(worktree)
     before = Keys.opened(app, command=CommandGraph(policy=IndexPolicy.LOCAL))
@@ -265,21 +277,21 @@ def test_malformed_package_inputs_refuse_the_previous_keys(
 
 @pytest.mark.parametrize(
     ("source", "python_input"),
-    FrozenList((
+    FrozenList(
         ("src/main.rs", "tasks.py"),
         ("src/index.ts", "support/stub.pyi"),
         ("src/index.js", "uv.lock"),
         ("src/lib.rs", "tools/pyproject.toml"),
         ("src/index.ts", "tests/pytest.ini"),
         ("src/lib.rs", "pyrightconfig.json"),
-    )),
+    ),
 )
 def test_only_tracked_python_inputs_require_the_checkout_installation(
     tmp_path: Path,
     source: str,
     python_input: str,
 ) -> None:
-    worktree = FakeWorktree(tmp_path, FrozenOrderedDict(((source, ""),)))
+    worktree = FakeWorktree(tmp_path, FrozenOrderedDict((source, "")))
     app = configured_workspace.librarian(worktree)
     command = CommandGraph(policy=IndexPolicy.LOCAL)
     before = Keys.opened(app, command=command)
@@ -307,13 +319,13 @@ def test_duplicate_installations_cannot_choose_a_provider_by_directory_order(
     _ = settings_inputs.installed(tmp_path, "ruff", top_level="shared\n")
     worktree = FakeWorktree(
         tmp_path,
-        FrozenOrderedDict((("a.py", "import shared\n"), ("uv.lock", LOCKED))),
+        FrozenOrderedDict(("a.py", "import shared\n"), ("uv.lock", LOCKED)),
     )
     app = configured_workspace.librarian(worktree)
     before = Keys.opened(app)
     assert isinstance(before, Keys)
     modules = before.session.graph.configs.environment.modules
-    assert modules.get("shared") == FrozenOrderedSet(("six", "ruff"))
+    assert modules.get("shared") == FrozenOrderedSet("six", "ruff")
     duplicate = settings_inputs.installed(tmp_path, "SIX", top_level="other\n")
     for observed in (before.refreshed(), Keys.opened(app), app.keys()):
         assert isinstance(observed, EnvironmentFailed)
@@ -328,7 +340,7 @@ def test_a_link_to_moved_metadata_cannot_confirm_ownership(
     info = settings_inputs.installed(tmp_path, "six", top_level="six\n")
     worktree = FakeWorktree(
         tmp_path,
-        FrozenOrderedDict((("a.py", "import six\n"), ("uv.lock", LOCKED))),
+        FrozenOrderedDict(("a.py", "import six\n"), ("uv.lock", LOCKED)),
     )
     before = Keys.opened(configured_workspace.librarian(worktree))
     assert isinstance(before, Keys)
@@ -344,7 +356,7 @@ def test_an_unresolvable_record_entry_cannot_prove_a_file_absent(
     _ = (info / "RECORD").write_text("six.py,,\n")
     worktree = FakeWorktree(
         tmp_path,
-        FrozenOrderedDict((("a.py", "import six\n"), ("uv.lock", LOCKED))),
+        FrozenOrderedDict(("a.py", "import six\n"), ("uv.lock", LOCKED)),
     )
     app = configured_workspace.librarian(worktree)
     before = Keys.opened(app)
@@ -365,14 +377,15 @@ def _with_pytest_options(root: Path, *, source: str) -> Librarian:
     instance = Librarian.at(
         root,
         environment=FrozenOrderedDict[str, str]((
-            ("PYTEST_ADDOPTS", "--ignore=spec"),
+            "PYTEST_ADDOPTS",
+            "--ignore=spec",
         )),
     )
     assert instance is not None
-    return replace(instance, indexers=Disabled())
+    return amend(instance, to(Librarian, indexers=Disabled()))
 
 
-@pytest.mark.parametrize("source", FrozenList(("main.ts", "main.rs")))
+@pytest.mark.parametrize("source", FrozenList("main.ts", "main.rs"))
 def test_pytest_options_only_refuse_keys_while_python_inputs_are_tracked(
     tmp_path: Path,
     source: str,
@@ -414,11 +427,14 @@ def test_local_stages_recheck_nested_providers_and_their_record(
     info = _nested_providers(tmp_path)
     worktree = FakeWorktree(
         tmp_path,
-        FrozenOrderedDict((("a.py", "import six\n"), ("uv.lock", LOCKED))),
+        FrozenOrderedDict(("a.py", "import six\n"), ("uv.lock", LOCKED)),
     )
-    app = replace(
+    app = amend(
         configured_workspace.librarian(worktree),
-        graph=GraphStore.open(tmp_path / "graph.db"),
+        to(
+            Librarian,
+            graph=GraphStore.open(tmp_path / "graph.db"),
+        ),
     )
     marker = tmp_path / "command"
     marker.mkdir()
@@ -451,22 +467,27 @@ def test_providers_follow_the_files_present_under_an_unchanged_record(
     module.touch()
     worktree = FakeWorktree(
         tmp_path,
-        FrozenOrderedDict((("a.py", "import six\n"), ("uv.lock", LOCKED))),
+        FrozenOrderedDict(("a.py", "import six\n"), ("uv.lock", LOCKED)),
     )
-    app = replace(
+    app = amend(
         configured_workspace.librarian(worktree),
-        graph=GraphStore.open(tmp_path / "graph.db"),
+        to(
+            Librarian,
+            graph=GraphStore.open(tmp_path / "graph.db"),
+        ),
     )
     before = Keys.opened(app)
     assert isinstance(before, Keys)
     assert _modules(before) == FrozenOrderedDict((
-        ("six", FrozenOrderedSet(("six",))),
+        "six",
+        FrozenOrderedSet("six"),
     ))
     other = module.rename(info.parent / "other.py")
     changed = _refreshed(before)
     assert _modules(changed) == _modules(_keys(worktree))
     assert _modules(changed) == FrozenOrderedDict((
-        ("other", FrozenOrderedSet(("six",))),
+        "other",
+        FrozenOrderedSet("six"),
     ))
     _ = other.rename(module)
     assert _refreshed(changed).session == before.session
@@ -478,7 +499,7 @@ def test_environment_follows_metadata_edits_in_existing_distributions(
     ruff = settings_inputs.installed(tmp_path, "ruff", top_level="ruff\n")
     worktree = FakeWorktree(
         tmp_path,
-        FrozenOrderedDict((("a.py", "import ruff\n"), ("uv.lock", LOCKED))),
+        FrozenOrderedDict(("a.py", "import ruff\n"), ("uv.lock", LOCKED)),
     )
     keys = _keys(worktree)
     _ = (ruff / "top_level.txt").write_text("other\n")
@@ -488,27 +509,27 @@ def test_environment_follows_metadata_edits_in_existing_distributions(
     _ = settings_inputs.installed(tmp_path, "six", top_level="six\n")
     grown = _refreshed(edited)
     assert _modules(edited) == FrozenOrderedDict((
-        ("other", FrozenOrderedSet(("ruff",))),
+        "other",
+        FrozenOrderedSet("ruff"),
     ))
-    assert _modules(grown) == FrozenOrderedDict((
-        ("other", FrozenOrderedSet(("ruff",))),
-        ("six", FrozenOrderedSet(("six",))),
-    ))
+    assert _modules(grown) == FrozenOrderedDict(
+        ("other", FrozenOrderedSet("ruff")), ("six", FrozenOrderedSet("six"))
+    )
 
 
 def test_new_and_removed_plugins_match_a_fresh_open(tmp_path: Path) -> None:
     folder = settings_inputs.installed(tmp_path, "six", top_level="six\n")
     worktree = FakeWorktree(
         tmp_path,
-        FrozenOrderedDict((("a.py", "import six\n"), ("uv.lock", LOCKED))),
+        FrozenOrderedDict(("a.py", "import six\n"), ("uv.lock", LOCKED)),
     )
     before = _keys(worktree)
     entry = folder / "entry_points.txt"
     _ = entry.write_text("[pytest11]\nsix = six.plugin\n")
     after = _refreshed(before)
-    assert after.session.graph.configs.environment.plugins == FrozenOrderedSet((
-        "six",
-    ))
+    assert after.session.graph.configs.environment.plugins == FrozenOrderedSet(
+        "six"
+    )
     assert after.session == _keys(worktree).session
     entry.unlink()
     assert _refreshed(after).session == before.session
@@ -522,10 +543,10 @@ def test_pytest_plugins_are_the_packages_registering_pytest11(
     _ = (six / "entry_points.txt").write_text("[pytest11]\nsix = six.plugin\n")
     worktree = FakeWorktree(
         tmp_path,
-        FrozenOrderedDict((("a.py", "import ruff\n"), ("uv.lock", LOCKED))),
+        FrozenOrderedDict(("a.py", "import ruff\n"), ("uv.lock", LOCKED)),
     )
     plugins = _keys(worktree).session.graph.configs.environment.plugins
-    assert plugins == FrozenOrderedSet(("six",))
+    assert plugins == FrozenOrderedSet("six")
 
 
 def test_an_indented_plugin_group_still_belongs_to_its_distribution(
@@ -538,10 +559,10 @@ def test_an_indented_plugin_group_still_belongs_to_its_distribution(
     )
     worktree = FakeWorktree(
         tmp_path,
-        FrozenOrderedDict((("a.py", "import six\n"), ("uv.lock", LOCKED))),
+        FrozenOrderedDict(("a.py", "import six\n"), ("uv.lock", LOCKED)),
     )
     plugins = _keys(worktree).session.graph.configs.environment.plugins
-    assert plugins == FrozenOrderedSet(("six",))
+    assert plugins == FrozenOrderedSet("six")
 
 
 COLLECTED_CHECK: Final = "spec/check_a.py"
@@ -556,11 +577,11 @@ INI_CHECKS: Final = "python_files = check_*.py\npython_functions = verify_*\n"
 def _collected_names(*files: tuple[str, str]) -> Iterator[str]:
     worktree = FakeWorktree(
         Path("/repo"),
-        FrozenOrderedDict((
+        FrozenOrderedDict(
             (COLLECTED_CHECK, TEST_NAMES),
             ("spec/test_a.py", TEST_NAMES),
             *files,
-        )),
+        ),
     )
     snapshot = _keys(worktree).session
     return (
@@ -572,26 +593,26 @@ def _collected_names(*files: tuple[str, str]) -> Iterator[str]:
 
 @pytest.mark.parametrize(
     ("file", "options"),
-    FrozenList((
+    FrozenList(
         ("pytest.ini", "[pytest]\n" + INI_CHECKS),
         (".pytest.ini", "[pytest]\n" + INI_CHECKS),
         ("tox.ini", "[pytest]\n" + INI_CHECKS),
         ("setup.cfg", "[tool:pytest]\n" + INI_CHECKS),
         ("pytest.toml", "[pytest]\n" + TOML_CHECKS),
         (".pytest.toml", "[pytest]\n" + TOML_CHECKS),
-    )),
+    ),
 )
 def test_collection_reads_the_pytest_config_files(
     file: str,
     options: str,
 ) -> None:
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         _collected_names((file, options))
-    ) == FrozenOrderedSet((f"{COLLECTED_CHECK}::verify_a",))
+    ) == FrozenOrderedSet(f"{COLLECTED_CHECK}::verify_a")
 
 
 def test_a_nearer_pyproject_collects_from_its_own_root() -> None:
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         _collected_names(
             (
                 "spec/pyproject.toml",
@@ -600,40 +621,39 @@ def test_a_nearer_pyproject_collects_from_its_own_root() -> None:
             ("spec/unit/check_b.py", TEST_NAMES),
             ("tests/test_root.py", TEST_NAMES),
         )
-    ) == FrozenOrderedSet((
-        "spec/unit/check_b.py::verify_a",
-        "tests/test_root.py::test_a",
-    ))
+    ) == FrozenOrderedSet(
+        "spec/unit/check_b.py::verify_a", "tests/test_root.py::test_a"
+    )
 
 
 def test_empty_dedicated_settings_override_lower_priority_files() -> None:
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         _collected_names(
             ("pytest.toml", ""),
             ("pytest.ini", "[pytest]\n" + INI_CHECKS),
             (PYPROJECT, "[tool.pytest]\n" + TOML_CHECKS),
         )
-    ) == FrozenOrderedSet(("spec/test_a.py::test_a",))
+    ) == FrozenOrderedSet("spec/test_a.py::test_a")
 
 
 def test_generic_configs_without_pytest_do_not_shadow_the_next_config() -> None:
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         _collected_names(
             (PYPROJECT, '[project]\nname = "calc"\n'),
             ("tox.ini", "[tox]\n"),
             ("setup.cfg", "[tool:pytest]\n" + INI_CHECKS),
         )
-    ) == FrozenOrderedSet((f"{COLLECTED_CHECK}::verify_a",))
-    assert FrozenOrderedSet(
+    ) == FrozenOrderedSet(f"{COLLECTED_CHECK}::verify_a")
+    assert FrozenOrderedSet.of(
         _collected_names(
             (PYPROJECT, "[tool.pytest]\n"),
             ("tox.ini", "[pytest]\n" + INI_CHECKS),
         )
-    ) == FrozenOrderedSet((f"{COLLECTED_CHECK}::verify_a",))
+    ) == FrozenOrderedSet(f"{COLLECTED_CHECK}::verify_a")
 
 
 def test_conftest_ignores_stay_relative_to_their_own_directory() -> None:
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         _collected_names(
             (
                 "spec/conftest.py",
@@ -643,11 +663,11 @@ def test_conftest_ignores_stay_relative_to_their_own_directory() -> None:
             ("spec/test_skipped.py", TEST_NAMES),
             ("other/test_a.py", TEST_NAMES),
         )
-    ) == FrozenOrderedSet(("other/test_a.py::test_a",))
+    ) == FrozenOrderedSet("other/test_a.py::test_a")
 
 
 def test_norecursedirs_starts_below_explicit_testpaths() -> None:
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         _collected_names(
             (
                 "pytest.ini",
@@ -656,7 +676,7 @@ def test_norecursedirs_starts_below_explicit_testpaths() -> None:
             ("build/tests/test_b.py", TEST_NAMES),
             ("build/tests/build/test_c.py", TEST_NAMES),
         )
-    ) == FrozenOrderedSet(("build/tests/test_b.py::test_a",))
+    ) == FrozenOrderedSet("build/tests/test_b.py::test_a")
 
 
 def test_changing_just_pytest_ini_relinks_custom_fixture_requests(
@@ -664,18 +684,18 @@ def test_changing_just_pytest_ini_relinks_custom_fixture_requests(
 ) -> None:
     worktree = FakeWorktree(
         tmp_path,
-        FrozenOrderedDict((
+        FrozenOrderedDict(
             ("pytest.ini", "[pytest]\npython_files = check_*.py\n"),
             (
                 "spec/conftest.py",
                 "import pytest\n\n@pytest.fixture\ndef gate():\n    return True\n",
             ),
             (COLLECTED_CHECK, "def verify_gate(gate):\n    assert gate\n"),
-        )),
+        ),
     )
     graph = GraphStore.open(tmp_path / "graph.db")
-    revised_librarian = replace(
-        configured_workspace.librarian(worktree), graph=graph
+    revised_librarian = amend(
+        configured_workspace.librarian(worktree), to(Librarian, graph=graph)
     )
     before = Keys.opened(revised_librarian)
     assert isinstance(before, Keys)
@@ -685,9 +705,9 @@ def test_changing_just_pytest_ini_relinks_custom_fixture_requests(
     worktree.write("pytest.ini", ("[pytest]\n" + INI_CHECKS).encode())
     worktree.stage()
     after = _refreshed(before)
-    assert FrozenList(
+    assert FrozenList.of(
         edge.dst for edge in after.session.graph.uses.get(test, ())
-    ) == FrozenList((fixture,))
+    ) == FrozenList(fixture)
     assert graph.edges_to(fixture)
     worktree.write("pytest.ini", b"[pytest]\npython_files = check_*.py\n")
     worktree.stage()
@@ -727,25 +747,25 @@ BILLING_IMPORT: Final = (
 
 @pytest.mark.parametrize(
     "other",
-    FrozenList((
+    FrozenList(
         "basket.py",
         "other/basket.py",
         "other/basket/__init__.py",
         "other/basket.pyi",
-    )),
+    ),
 )
 def test_only_tests_reaching_a_shadowed_import_require_execution(
     other: str,
 ) -> None:
     worktree = FakeWorktree(
         Path("/repo"),
-        FrozenOrderedDict((
+        FrozenOrderedDict(
             ("pytest.ini", "[pytest]\npythonpath = lib other\n"),
             ("lib/basket.py", "def rate(): return 4\n"),
             ("other/item.py", ""),
             ("lib/billing.py", BILLING_IMPORT),
             ("test_billing.py", BILLING_TESTS),
-        )),
+        ),
     )
     before = _keys(worktree)
     clean = _test_key(before, TEST_OTHER)
@@ -766,7 +786,7 @@ def test_only_tests_reaching_a_shadowed_import_require_execution(
 
 
 @pytest.mark.parametrize(
-    "setup", FrozenList(("import basket\n", 'pytest_plugins = "basket"\n'))
+    "setup", FrozenList("import basket\n", 'pytest_plugins = "basket"\n')
 )
 def test_a_conflict_in_shared_setup_only_affects_tests_below_it(
     tmp_path: Path,
@@ -774,7 +794,7 @@ def test_a_conflict_in_shared_setup_only_affects_tests_below_it(
 ) -> None:
     worktree = FakeWorktree(
         tmp_path,
-        FrozenOrderedDict((
+        FrozenOrderedDict(
             ("pytest.ini", "[pytest]\npythonpath = lib\n"),
             ("lib/basket.py", ""),
             ("spec/lib/basket.py", ""),
@@ -782,10 +802,12 @@ def test_a_conflict_in_shared_setup_only_affects_tests_below_it(
             ("spec/conftest.py", setup),
             ("spec/test_one.py", "def test_one(): pass\n"),
             ("test_billing.py", BILLING_TESTS),
-        )),
+        ),
     )
     graph = GraphStore.open(tmp_path / "graph.db")
-    application = replace(configured_workspace.librarian(worktree), graph=graph)
+    application = amend(
+        configured_workspace.librarian(worktree), to(Librarian, graph=graph)
+    )
     before = Keys.opened(application)
     assert isinstance(before, Keys)
     affected = "spec/test_one.py::test_one"
@@ -814,7 +836,7 @@ def price():
 """
     worktree = FakeWorktree(
         tmp_path,
-        FrozenOrderedDict((
+        FrozenOrderedDict(
             ("pytest.ini", "[pytest]\npythonpath = lib\n"),
             ("basket.py", "def rate(): return 9\n"),
             ("lib/basket.py", "def rate(): return 4\n"),
@@ -823,11 +845,14 @@ def price():
                 "test_billing.py",
                 "def test_bill(price): assert price == 4\n\ndef test_other():\n    import lib.basket\n    assert lib.basket.rate() == 4\n",
             ),
-        )),
+        ),
     )
-    application = replace(
+    application = amend(
         configured_workspace.librarian(worktree),
-        graph=GraphStore.open(tmp_path / "graph.db"),
+        to(
+            Librarian,
+            graph=GraphStore.open(tmp_path / "graph.db"),
+        ),
     )
     before = Keys.opened(application)
     assert isinstance(before, Keys)
@@ -854,17 +879,20 @@ def test_a_provider_outside_the_tests_search_path_does_not_justify_reuse(
 ) -> None:
     worktree = FakeWorktree(
         tmp_path,
-        FrozenOrderedDict((
+        FrozenOrderedDict(
             ("pytest.ini", "[pytest]\npythonpath = lib\n"),
             ("lib/billing.py", "def bill(): return 4\n"),
             ("spec/pytest.ini", "[pytest]\n"),
             ("spec/test_billing.py", BILLING_TESTS),
             ("test_billing.py", BILLING_TESTS),
-        )),
+        ),
     )
-    application = replace(
+    application = amend(
         configured_workspace.librarian(worktree),
-        graph=GraphStore.open(tmp_path / "graph.db"),
+        to(
+            Librarian,
+            graph=GraphStore.open(tmp_path / "graph.db"),
+        ),
     )
     before = Keys.opened(application)
     assert isinstance(before, Keys)
@@ -884,10 +912,7 @@ def test_a_provider_outside_the_tests_search_path_does_not_justify_reuse(
 
 @pytest.mark.parametrize(
     "imports",
-    FrozenList((
-        "lazy import basket as source",
-        "import bridge as source",
-    )),
+    FrozenList("lazy import basket as source", "import bridge as source"),
 )
 def test_a_lazy_import_conflict_follows_reads_of_the_binding(
     imports: str,
@@ -902,13 +927,13 @@ def test_other():
 """
     worktree = FakeWorktree(
         Path("/repo"),
-        FrozenOrderedDict((
+        FrozenOrderedDict(
             ("pytest.ini", "[pytest]\npythonpath = lib\n"),
             ("basket.py", "def rate(): return 9\n"),
             ("lib/basket.py", "def rate(): return 4\n"),
             ("bridge.py", "lazy from basket import rate\n"),
             ("test_billing.py", tests),
-        )),
+        ),
     )
     keys = _keys(worktree)
     assert "basket" in str(_test_key(keys, TEST_IMPORT))
@@ -917,7 +942,7 @@ def test_other():
 
 @pytest.mark.parametrize(
     ("file", "source"),
-    FrozenList((
+    FrozenList(
         ("part/pytest.ini", "[pytest]\npythonpath = ../shared\n"),
         ("part/pytest.ini", "[pytest]\npythonpath = ../part/../shared\n"),
         ("part/pytest.toml", '[pytest]\npythonpath = ["../shared"]\n'),
@@ -926,7 +951,7 @@ def test_other():
             "part/pyproject.toml",
             '[tool.pytest.ini_options]\npythonpath = "../shared"\n',
         ),
-    )),
+    ),
 )
 def test_a_package_can_import_from_a_tracked_sibling(
     file: str,
@@ -934,12 +959,12 @@ def test_a_package_can_import_from_a_tracked_sibling(
 ) -> None:
     worktree = FakeWorktree(
         Path("/repo"),
-        FrozenOrderedDict((
+        FrozenOrderedDict(
             (file, source),
             ("shared/basket.py", "def rate(): return 4\n"),
             ("shared/billing.py", BILLING_IMPORT),
             ("part/test_billing.py", BILLING_TESTS),
-        )),
+        ),
     )
     before = _keys(worktree)
     assert before.session.collection.python_roots == (repo_path("shared"),)
