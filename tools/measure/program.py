@@ -23,6 +23,7 @@ from std.effect import effect
 from std.files import ensured_directory, read, write
 from std.record import record
 from std.result import Ok, raised, value
+from std.stream import streamed
 
 from librarian.core.edges import ALL_KINDS
 from librarian.core.keys import Snapshot
