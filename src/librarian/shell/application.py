@@ -2609,13 +2609,16 @@ def _refresh_in_background(repo: _Repository, *, plan: IndexPlan) -> None:
             _ = repo.index.rebuild(root)
 
 
+@do
 def _prepare_claim(
     indexes: _Indexes,
     worker: PrepareGraph,
     *,
     selected: _PreparedIndex,
     trigger: IndexTrigger,
-) -> _PreparedIndex | EnvironmentFailed | IndexFailure | IndexPending:
+) -> Steps[
+    _PreparedIndex | EnvironmentFailed | IndexFailure | IndexPending, Never
+]:
     request = Analysis(root=indexes.repo.checkout.root, trigger=trigger)
     lock = _compiler_lock(indexes.repo.indexer, selected.plan)
     match worker:
@@ -2631,7 +2634,8 @@ def _prepare_claim(
     match worker(request, compiler_lock=lock):
         case PreparedGraph() as answer:
             reopening = _reopening(indexes, answer, plan=selected.plan)
-            return raised(_installed(reopening) > run)
+            reopened = yield from _installed(reopening)
+            return reopened
         case failure:
             return failure
 
@@ -3281,23 +3285,36 @@ class _Indexes:
     def dependencies(self, reads: ConfigReads) -> OrderedSequence[Dependency]:
         return raised(self.needs.depending(reads) > run)
 
+    @do
     def _prepared(
         self,
         trigger: IndexTrigger,
         *,
         policy: IndexPolicy,
-    ) -> _PreparedIndex | EnvironmentFailed | IndexFailure | IndexPending:
+    ) -> Steps[
+        _PreparedIndex | EnvironmentFailed | IndexFailure | IndexPending,
+        OSError | Malformed,
+    ]:
         ensuring = _ensuring(self, trigger, policy=policy)
-        match _started(_installed(ensuring)):
+        match (yield from _installed(ensuring)):
             case _Delegated(selected=selected, worker=worker):
-                return _prepare_claim(
+                delegated = yield from _prepare_claim(
                     self, worker, selected=selected, trigger=trigger
                 )
+                return delegated
             case prepared:
                 return prepared
 
-    def for_claim(self) -> _PreparedIndex | EnvironmentFailed | IndexProblem:
-        match self._prepared(IndexTrigger.AUTOMATIC, policy=IndexPolicy.CLAIM):
+    @do
+    def claiming(
+        self,
+    ) -> Steps[
+        _PreparedIndex | EnvironmentFailed | IndexProblem, _Unbuilt
+    ]:
+        preparing = self._prepared(
+            IndexTrigger.AUTOMATIC, policy=IndexPolicy.CLAIM
+        )
+        match (yield from preparing):
             case _PreparedIndex() as selected:
                 missing = selected.unavailable()
                 if missing is None:
@@ -3312,11 +3329,13 @@ class _Indexes:
                 | IndexStage.OUTPUT
                 | IndexStage.COLUMNS
             ) if self.claim_policy is not ClaimPolicy.REQUIRE_INDEX:
-                return raised(_source_claim(self, problem) > run)
+                source_only = yield from _source_claim(self, problem)
+                return source_only
             case IndexPending() if (
                 self.claim_policy is ClaimPolicy.WARN_ON_RUST_GAPS
             ):
-                return raised(_pending_claim(self, problem) > run)
+                pending = yield from _pending_claim(self, problem)
+                return pending
             case _:
                 return problem
 
@@ -3326,7 +3345,7 @@ class _Indexes:
         *,
         policy: IndexPolicy,
     ) -> IndexResult:
-        match self._prepared(trigger, policy=policy):
+        match _started(self._prepared(trigger, policy=policy)):
             case (
                 EnvironmentFailed() | IndexFailure() | IndexPending()
             ) as failure:
@@ -3345,21 +3364,52 @@ class _Indexes:
         return _started(work)
 
 
-@catching(_SupersededClaimError)
-def _resolve_claim(
+@effect.catching(_SupersededClaimError)
+def _resolving(
     repo: _Repository,
     agent: Identity,
     *,
     request: ClaimRequest,
     prepared: _PreparedIndex,
-) -> ClaimResult:
+) -> Effect[ClaimResult, OSError | Malformed]:
     claiming = partial(
         _Edits(repo=repo).claiming, agent, request=request, prepared=prepared
     )
     resolving = _editing(repo, claiming, view=prepared.view, claim=prepared)
     invalid = amend(_NOTHING, to(ClaimResult, error=str(INVALID_INSTALLATION)))
-    settled_claim = resolving.on(InstallationError) | Ok(invalid)
-    return _started(settled_claim)
+    return resolving.on(InstallationError) | Ok(invalid)
+
+
+@do
+def _claim(
+    repo: _Repository,
+    agent: Identity,
+    *,
+    request: ClaimRequest,
+) -> Steps[ClaimResult, _Unbuilt]:
+    for _ in range(2):
+        match (yield from repo.indexes.claiming()):
+            case _PreparedIndex() as prepared:
+                if prepared.warning:
+                    yield from reporting(prepared.warning)
+            case IndexPending() as pending:
+                return amend(
+                    _NOTHING,
+                    to(ClaimResult, pending=pending, error=str(pending)),
+                )
+            case failure:
+                return amend(_NOTHING, to(ClaimResult, error=str(failure)))
+        yield from reporting(
+            "Resolving the claim against the current graph and holds"
+        )
+        resolving = _resolving(repo, agent, request=request, prepared=prepared)
+        resolved = yield from resolving.on(_SupersededClaimError) | Ok(None)
+        if resolved is not None:
+            return resolved
+        yield from reporting(
+            "The compiler index changed. Checking the new index"
+        )
+    return amend(_NOTHING, to(ClaimResult, error=str(GraphChanged())))
 
 
 class _Repository(ABC):
@@ -3385,17 +3435,17 @@ class _Repository(ABC):
 
     @property
     @abstractmethod
-    def _indexes(self) -> _Indexes: ...
+    def indexes(self) -> _Indexes: ...
 
     def build_index(
         self,
         *,
         policy: IndexPolicy = IndexPolicy.BUILD_IF_NEEDED,
     ) -> IndexResult:
-        return self._indexes.result(IndexTrigger.AUTOMATIC, policy=policy)
+        return self.indexes.result(IndexTrigger.AUTOMATIC, policy=policy)
 
     def retry_index(self) -> IndexResult:
-        return self._indexes.result(
+        return self.indexes.result(
             IndexTrigger.RETRY_FAILED, policy=IndexPolicy.CLAIM
         )
 
@@ -3403,27 +3453,7 @@ class _Repository(ABC):
         return _started(_refresh(self))
 
     def claim(self, agent: Identity, *, request: ClaimRequest) -> ClaimResult:
-        for _ in range(2):
-            match self._indexes.for_claim():
-                case _PreparedIndex() as prepared:
-                    if prepared.warning:
-                        report(prepared.warning)
-                case IndexPending() as pending:
-                    return amend(
-                        _NOTHING,
-                        to(ClaimResult, pending=pending, error=str(pending)),
-                    )
-                case failure:
-                    return amend(_NOTHING, to(ClaimResult, error=str(failure)))
-            report("Resolving the claim against the current graph and holds")
-            match _resolve_claim(
-                self, agent, request=request, prepared=prepared
-            ):
-                case Err():
-                    report("The compiler index changed. Checking the new index")
-                case result:
-                    return result.value
-        return amend(_NOTHING, to(ClaimResult, error=str(GraphChanged())))
+        return _started(_claim(self, agent, request=request))
 
     def renew(self, agent: AgentName) -> int:
         return self.holds.renew(agent, renewable=renewable)
@@ -3912,7 +3942,7 @@ class Librarian(_Repository):
 
     @property
     @override
-    def _indexes(self) -> _Indexes:
+    def indexes(self) -> _Indexes:
         return _Indexes(
             repo=self, worker=self.claim_worker, claim_policy=self.claim_policy
         )
