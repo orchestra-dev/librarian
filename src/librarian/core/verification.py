@@ -61,12 +61,18 @@ class RuleSelection:
     arguments: FrozenList[str] = field(default_factory=FrozenList)
 
 
+class ScanUnits(Enum):
+    RULE_ON_FILE = auto()
+    FILE = auto()
+
+
 @final
 @record
 class FileScan:
     check: Check
     files: FrozenOrderedSet[File]
     rules: FrozenOrderedDict[RuleId, RuleSelection]
+    units: ScanUnits = ScanUnits.RULE_ON_FILE
 
 
 type Request = FileScan | FrozenList[Target]
@@ -126,6 +132,16 @@ def _scan(
         and execution_required(scan.check, enforced=enforced) is not None
     ):
         yield _grouped(scan, part=part)
+        return
+    if scan.units is ScanUnits.FILE:
+        together = _scan_check(scan, rules=scan.rules)
+        yield from (
+            Target(
+                scope=ScopeName(str(file.path)),
+                unit=Unit(check=together, subject=InFile(file=file)),
+            )
+            for file in scan.files
+        )
         return
     for name, rule in scan.rules.items():
         check = _scan_check(scan, rules=FrozenOrderedDict(((name, rule),)))
