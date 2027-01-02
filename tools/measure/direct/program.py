@@ -14,7 +14,7 @@ from std.record import record
 from std.result import Ok, raised
 
 from librarian.core.receipts import Checkout
-from librarian.shell.infrastructure.shared.files import waiting
+from librarian.shell.infrastructure.shared.files import occupying
 from librarian.shell.runtime import run
 from tools.measure.paired.program import (
     CURRENT,
@@ -289,7 +289,7 @@ def replay(
     lock: Path,
     command: OrderedSequence[str],
 ) -> Arm:
-    with waiting(lock):
+    with occupying(lock):
         warmup = invoke(arm, command=command, name="warmup")
     if (
         warmup.status not in {0, 1}
@@ -306,7 +306,7 @@ def measure(starting: Arm, *, paired: Path, edit: Edit) -> Report:
     refs = outcome_refs(starting)
     lock = starting.folder.parent.parent / "full-checks.lock"
     arm = replay(starting, edit=edit, lock=lock, command=command)
-    with waiting(lock):
+    with occupying(lock):
         execution = invoke(arm, command=command, name="run")
     results = check_results(arm.folder / "run.jsonl")
     error = baseline_observer(arm)
