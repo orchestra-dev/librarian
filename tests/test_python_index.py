@@ -645,12 +645,11 @@ def test_a_python_only_project_requires_a_complete_isolated_index() -> None:
     unisolated = _manifest(
         original, plan=plan, outputs=outputs, environment=plain
     )
-    assert (
-        _update(
-            unisolated, plan=plan, taken=edited, data=data, environment=plain
-        )
-        is None
+    patch = _update(
+        unisolated, plan=plan, taken=edited, data=data, environment=plain
     )
+    assert isinstance(patch, PythonPatch)
+    assert patch.plan.python_files == ("item.py",)
 
 
 def test_the_compiler_must_have_proved_the_binding_for_every_edited_source() -> (
@@ -665,7 +664,7 @@ def test_the_compiler_must_have_proved_the_binding_for_every_edited_source() -> 
     assert basis is not None
     python, scripts = basis.outputs
     missing = _manifest(original)
-    assert isinstance(_update(missing, taken=edited), CommandRefresh)
+    assert isinstance(_update(missing, taken=edited), PythonPatch)
     for proof in (None, content_digest(b"other")):
         entries = FrozenList(
             amend(python, to(IndexOutput, complete=proof)), scripts
@@ -678,7 +677,7 @@ def test_the_compiler_must_have_proved_the_binding_for_every_edited_source() -> 
             ),
         )
         assert isinstance(
-            _update(invalid, taken=edited, data=data), CommandRefresh
+            _update(invalid, taken=edited, data=data), PythonPatch
         )
     another = edited.sources | FrozenOrderedDict((
         "use.py",

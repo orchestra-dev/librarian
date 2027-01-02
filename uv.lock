@@ -7,7 +7,7 @@ resolution-markers = [
 ]
 
 [manifest]
-overrides = [{ name = "std", extras = ["protobuf", "shell"], git = "https://github.com/orchestra-dev/std.git?rev=a0f1dc0812b3ae10de1383d51ab7e90a0cfa4d62" }]
+overrides = [{ name = "std", extras = ["protobuf", "shell"], git = "https://github.com/orchestra-dev/std.git?rev=2e3279bb914e682f279b1362ef99e824741c3fe4" }]
 
 [[package]]
 name = "annotated-types"
@@ -453,7 +453,7 @@ requires-dist = [
     { name = "mfusepy", marker = "sys_platform == 'linux'", specifier = ">=3.2,<4" },
     { name = "packaging", specifier = ">=26" },
     { name = "pygit2", specifier = ">=1.21" },
-    { name = "std", extras = ["protobuf", "shell"], git = "https://github.com/orchestra-dev/std.git?rev=a0f1dc0812b3ae10de1383d51ab7e90a0cfa4d62" },
+    { name = "std", extras = ["protobuf", "shell"], git = "https://github.com/orchestra-dev/std.git?rev=2e3279bb914e682f279b1362ef99e824741c3fe4" },
     { name = "tree-sitter", specifier = ">=0.23" },
     { name = "tree-sitter-python", specifier = ">=0.23" },
     { name = "tree-sitter-rust", specifier = ">=0.23" },
@@ -1005,7 +1005,7 @@ wheels = [
 [[package]]
 name = "std"
 version = "0.1.0"
-source = { git = "https://github.com/orchestra-dev/std.git?rev=a0f1dc0812b3ae10de1383d51ab7e90a0cfa4d62#a0f1dc0812b3ae10de1383d51ab7e90a0cfa4d62" }
+source = { git = "https://github.com/orchestra-dev/std.git?rev=2e3279bb914e682f279b1362ef99e824741c3fe4#2e3279bb914e682f279b1362ef99e824741c3fe4" }
 dependencies = [
     { name = "anyio" },
 ]
