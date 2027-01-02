@@ -11,7 +11,8 @@ LIBRARY: Final = "scip-python python python-stdlib 3.12 _ast"
 
 
 def test_each_library_class_keeps_its_own_name_and_package() -> None:
-    documents = raised(decode_index(recorded(library_files()).index))
+    index = recorded(library_files()).index
+    documents = raised(decode_index(index))
     classes = FrozenOrderedSet.of(
         occurrence.symbol
         for document in documents
