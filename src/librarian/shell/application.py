@@ -195,7 +195,7 @@ from librarian.core.tree import (
     parse_paths,
 )
 from librarian.core.writes import Notification, WriteRequest, new_content
-from librarian.shell.claim_graph.pending import pending_graph
+from librarian.shell.claim_graph.pending import in_project, pending_graph
 from librarian.shell.claim_graph.sources import ClaimSources
 from librarian.shell.environment import (
     VENV,
@@ -482,14 +482,14 @@ def share(recordings: Iterable[Recording], *, notes: Notes) -> None:
 
 
 class Holds(Protocol):
-    def claim(
+    def claiming[E](
         self,
         agent: Identity,
         *,
-        plan: Callable[[FrozenList[Held], int], ClaimPlan],
+        plan: Callable[[FrozenList[Held], int], Effect[ClaimPlan, E]],
         base: Commit | None,
         worktree: WorktreeRoot,
-    ) -> ClaimResult: ...
+    ) -> Effect[ClaimResult, E]: ...
 
     def renew(
         self,
@@ -654,8 +654,6 @@ class IndexView(Protocol):
     def loading(self) -> Effect[None, OSError]: ...
 
     def contents(self) -> IndexContents: ...
-
-    def superseded(self) -> bool: ...
 
     def superseding(self) -> Effect[bool]: ...
 
@@ -916,9 +914,6 @@ class _PreparedIndex:
     warning: str | None = None
     pending: _FirstIndex | None = None
 
-    def superseded(self) -> bool:
-        return raised(self.superseding() > run)
-
     @do
     def superseding(self) -> Steps[bool, OSError]:
         replaced = yield from self.view.superseding()
@@ -1032,13 +1027,15 @@ class _Sources:
     def tree(self) -> FileTree | InvalidPath:
         return mounted_tree(self.reads.tracked, mounted=self.index.mounted())
 
-    def digests(
+    @do
+    def digesting(
         self,
         tree: FileTree,
         *,
         status: WorktreeStatus,
-    ) -> OrderedMapping[RepoPath, FileDigest]:
-        return self.with_mounted(self.checkout.digests(tree, status=status))
+    ) -> Steps[OrderedMapping[RepoPath, FileDigest], Never]:
+        tracked = yield from self.checkout.reads.digests(tree, status=status)
+        return self.with_mounted(tracked)
 
     def with_mounted(
         self,
@@ -1119,6 +1116,10 @@ def _claim_sources(
             return None
 
 
+def _started[T, E](work: Effect[T, E]) -> T:
+    return raised(followed(in_project(work)) > run)
+
+
 @final
 @stateful
 class _Workspace:
@@ -1129,19 +1130,6 @@ class _Workspace:
             self.repo.checkout.contents,
             tracked=self.repo.checkout.tracked_files(),
         )
-
-    def refreshed(
-        self,
-        status: WorktreeStatus,
-        *,
-        view: IndexView,
-        collection: PytestDiscovery | Miscollected | None = None,
-        claim: _PreparedIndex | None = None,
-    ) -> Refresh:
-        refreshing = _refreshing(
-            self.repo, status, view=view, collection=collection, claim=claim
-        )
-        return raised(refreshing > run)
 
     def current(self) -> SymbolGraph:
         reads = self.config_reads()
@@ -1182,89 +1170,9 @@ class _Workspace:
                 interpreter=interpreter,
             )
 
-    def _editing_graph(
-        self,
-        session: ExitStack,
-        status: WorktreeStatus,
-        *,
-        view: IndexView,
-        claim: _PreparedIndex | None,
-        collection: PytestDiscovery | Miscollected,
-    ) -> GraphRead:
-        shared = (
-            _claim_sources(self.repo, status=status)
-            if claim is not None and claim.pending is not None
-            else None
-        )
-        with pending_graph(
-            shared, status=status, collection=_fixtures(collection)
-        ) as pending:
-            if pending is not None and claim is not None:
-                if claim.superseded():
-                    raise _SupersededClaimError
-                if borrowed := pending.read(session):
-                    return borrowed
-            _ = self.refreshed(
-                status, view=view, collection=collection, claim=claim
-            )
-            graph = session.enter_context(self.repo.graph.pinned())
-            match self.repo.graph:
-                case GraphStore() as store if pending is not None:
-                    pending.remember(store, root=graph.root)
-                case _:
-                    pass
-            return graph
-
-    @contextmanager
-    def editing(
-        self,
-        view: IndexView,
-        *,
-        claim: _PreparedIndex | None = None,
-    ) -> Generator[tuple[_Sources, WorktreeStatus]]:
-        with ExitStack() as session:
-            if claim is not None and claim.pending is not None:
-                status = self.repo.checkout.status()
-                reads = ConfigReads(
-                    self.repo.checkout.contents, tracked=status.tracked
-                )
-                graph = self._editing_graph(
-                    session,
-                    status,
-                    view=view,
-                    claim=claim,
-                    collection=reads.collection,
-                )
-            else:
-                opening = _editing_refresh(self.repo, view=view, claim=claim)
-                status, reads = raised(opening > run)
-                graph = session.enter_context(self.repo.graph.pinned())
-            yield (
-                _Sources(
-                    index=view.state,
-                    graph=graph,
-                    checkout=self.repo.checkout,
-                    reads=reads,
-                    interpreter=InterpreterEvidence.OMIT,
-                    untracked=status.untracked,
-                ),
-                status,
-            )
-
     def snapshot(self) -> WorkspaceRead[Snapshot]:
-        with self.editing(self.repo.index.view()) as (sources, status):
-            match sources.tree():
-                case InvalidPath() as invalid:
-                    return invalid
-                case tree:
-                    linked = _Snapshots(
-                        repo=self.repo, tracked=sources.reads.tracked
-                    ).linked(tree, sources=sources, status=status)
-        match _validated(linked):
-            case Opened() as opened:
-                return opened.session
-            case problem:
-                return problem
+        snapshotting = _installed(_snapshotting(self.repo))
+        return _started(snapshotting)
 
     def test_candidates(
         self,
@@ -1328,9 +1236,8 @@ class _Workspace:
         with self.sources(
             view.state, reads=reads, interpreter=InterpreterEvidence.OMIT
         ) as sources:
-            result = _Snapshots(repo=self.repo, tracked=reads.tracked).opened(
-                sources, status=self.repo.checkout.status()
-            )
+            keying = _Keying(_Snapshots(repo=self.repo, tracked=reads.tracked))
+            result = raised(keying.current(sources) > run)
         match result:
             case Snapshot() as opened:
                 pass
@@ -1733,19 +1640,113 @@ def _refreshed_now(
 
 
 @do
-def _editing_refresh(
+def _pending_graph(
     repo: _Repository,
+    session: ExitStack,
+    *,
+    status: WorktreeStatus,
+    claim: _PreparedIndex,
+    collection: PytestDiscovery | Miscollected,
+) -> Steps[GraphRead, OSError]:
+    parser = yield from parser_digested()
+    with pending_graph(
+        _claim_sources(repo, status=status),
+        status=status,
+        collection=_fixtures(collection),
+        parser=parser,
+    ) as pending:
+        if pending is not None:
+            replaced = yield from claim.superseding()
+            if replaced:
+                raise _SupersededClaimError
+            current = yield from parser_digested()
+            if borrowed := pending.read(session, parser=current):
+                return borrowed
+        yield from _refreshing(
+            repo, status, view=claim.view, collection=collection, claim=claim
+        )
+        graph = session.enter_context(repo.graph.pinned())
+        match repo.graph:
+            case GraphStore() as store if pending is not None:
+                pending.remember(store, root=graph.root)
+            case _:
+                pass
+        return graph
+
+
+@final
+@stateful
+class _Edited:
+    sources: _Sources
+    status: WorktreeStatus
+
+
+@do
+def _editing[T, E](
+    repo: _Repository,
+    work: Callable[[_Edited], Effect[T, E]],
     *,
     view: IndexView,
     claim: _PreparedIndex | None,
-) -> Steps[tuple[WorktreeStatus, ConfigReads], OSError]:
+) -> Steps[T, E | OSError]:
     status = yield from repo.checkout.reads.status()
     reads = ConfigReads(repo.checkout.contents, tracked=status.tracked)
     yield from _tracked_loaded(reads.collecting(), repo=repo, reads=reads)
-    yield from _refreshing(
-        repo, status, view=view, collection=reads.collection, claim=claim
+    with ExitStack() as session:
+        if claim is not None and claim.pending is not None:
+            graph = yield from _pending_graph(
+                repo,
+                session,
+                status=status,
+                claim=claim,
+                collection=reads.collection,
+            )
+        else:
+            yield from _refreshing(
+                repo,
+                status,
+                view=view,
+                collection=reads.collection,
+                claim=claim,
+            )
+            graph = session.enter_context(repo.graph.pinned())
+        sources = _Sources(
+            index=view.state,
+            graph=graph,
+            checkout=repo.checkout,
+            reads=reads,
+            interpreter=InterpreterEvidence.OMIT,
+            untracked=status.untracked,
+        )
+        done = yield from work(_Edited(sources=sources, status=status))
+        return done
+
+
+@do
+def _session(
+    repo: _Repository,
+    edited: _Edited,
+) -> Steps[Snapshot | InvalidPath, InstallationError]:
+    sources, status = edited.sources, edited.status
+    match sources.tree():
+        case InvalidPath() as invalid:
+            return invalid
+        case tree:
+            pass
+    keying = _Keying(_Snapshots(repo=repo, tracked=sources.reads.tracked))
+    linked = yield from keying.linking(tree, sources=sources, status=status)
+    return linked.session
+
+
+@do
+def _snapshotting(
+    repo: _Repository,
+) -> Steps[Snapshot | InvalidPath, InstallationError | OSError]:
+    view = yield from repo.index.viewing()
+    session = yield from _editing(
+        repo, partial(_session, repo), view=view, claim=None
     )
-    return status, reads
+    return session
 
 
 @do
@@ -1861,132 +1862,29 @@ class _Snapshots:
             and snapshot.lock == lock_of(sources.reads.lock.sources)
         )
 
-    def _layout(
-        self,
-        tree: FileTree,
-        *,
-        sources: _Sources,
-        status: WorktreeStatus,
-    ) -> _Layout:
-        return self.laid_out(
-            tree,
-            sources=sources,
-            digests=sources.digests(tree, status=status),
-        )
 
-    def laid_out(
-        self,
-        tree: FileTree,
-        *,
-        sources: _Sources,
-        digests: OrderedMapping[RepoPath, FileDigest],
-    ) -> _Layout:
-        configs = self._decoded(config_digests(digests), sources=sources)
-        match package_graph(
-            configs.manifests.values(),
-            tree=tree,
-            python_roots=_fixtures(sources.reads.collection).python_roots,
-        ):
-            case DuplicatePackage() as duplicate:
-                packages, unlinked = NO_PACKAGES, duplicate
-            case packages:
-                unlinked = None
-        return _Layout(
-            files=FrozenOrderedDict.of(digests),
-            configs=configs,
-            packages=packages,
-            unlinked=unlinked,
-        )
-
-    @catching(InstallationError)
-    def holding(
-        self,
-        tree: FileTree,
-        *,
-        sources: _Sources,
-        status: WorktreeStatus,
-        request: ClaimRequest,
-    ) -> _HoldView:
-        layout = self._layout(tree, sources=sources, status=status)
-        _ = self.inputs.inventory
-        graph = Graph.of(
-            symbols=sources.graph.definitions(request.targets),
-            edges=FrozenList(),
-            configs=Configs.of(layout.configs.settings),
-        )
-        return _HoldView(
-            scope=EditScope(tree=tree, graph=graph, files=layout.files),
-            pins=self.pins(layout.files, sources=sources),
-            unlinked=layout.unlinked,
-        )
-
-    @catching(InstallationError)
-    def linked(
-        self,
-        tree: FileTree,
-        *,
-        sources: _Sources,
-        status: WorktreeStatus,
-    ) -> Opened:
-        layout = self._layout(tree, sources=sources, status=status)
-        return Opened(
-            session=self.keyed(
-                tree,
-                sources=sources,
-                packages=layout.packages,
-                digests=layout.files,
-                configs=layout.configs,
-            ),
-            unlinked=layout.unlinked,
-        )
-
-    def opened(
-        self,
-        sources: _Sources,
-        *,
-        status: WorktreeStatus,
-    ) -> WorkspaceRead[Snapshot | DuplicatePackage | GraphChanged]:
-        match sources.tree():
-            case InvalidPath() as invalid:
-                return invalid
-            case tree:
-                linked = self.linked(tree, sources=sources, status=status)
-        match _validated(linked):
-            case EnvironmentFailed() as failure:
-                return failure
-            case opened:
-                if not sources.reads.matches(opened.session.files):
-                    return GraphChanged()
-                return opened.unlinked or without_names(opened.session)
-
-    def contents(
-        self,
-        path_names: OrderedSequence[str],
-        *,
-        mounted: InstalledFiles,
-    ) -> FrozenOrderedDict[str, bytes]:
-        return mounted.contents(path_names) | self.repo.checkout.contents(
-            FrozenList.of(
-                path for path in path_names if path not in mounted.files
-            )
-        )
-
-    def _decoded(
-        self,
-        digests: OrderedMapping[RepoPath, FileDigest],
-        *,
-        sources: _Sources,
-    ) -> ConfigFiles:
-        reads = sources.reads
-        contents = partial(
-            self.contents,
-            mounted=InstalledFiles(sources.index.dependencies),
-        )
-        reads.load(
-            digests,
-            contents=contents,
-        )
-        return _configurations(digests, reads=reads)
+def _laid_out(
+    tree: FileTree,
+    *,
+    sources: _Sources,
+    digests: OrderedMapping[RepoPath, FileDigest],
+) -> _Layout:
+    configs = _configurations(config_digests(digests), reads=sources.reads)
+    match package_graph(
+        configs.manifests.values(),
+        tree=tree,
+        python_roots=_fixtures(sources.reads.collection).python_roots,
+    ):
+        case DuplicatePackage() as duplicate:
+            packages, unlinked = NO_PACKAGES, duplicate
+        case packages:
+            unlinked = None
+    return _Layout(
+        files=FrozenOrderedDict.of(digests),
+        configs=configs,
+        packages=packages,
+        unlinked=unlinked,
+    )
 
 
 @final
@@ -1999,19 +1897,6 @@ class _Keying:
 
     def _scanned(self) -> Effect[Inventory | None]:
         return self.inputs.scanning() | Ok(None)
-
-    @do
-    def _digests(
-        self,
-        tree: FileTree,
-        *,
-        sources: _Sources,
-        status: WorktreeStatus,
-    ) -> Steps[OrderedMapping[RepoPath, FileDigest], Never]:
-        tracked = yield from self.repo.checkout.reads.digests(
-            tree, status=status
-        )
-        return sources.with_mounted(tracked)
 
     def _contents(
         self,
@@ -2091,15 +1976,52 @@ class _Keying:
                 return invalid
             case tree:
                 pass
-        digests = yield from self._digests(tree, sources=sources, status=status)
+        linking = self.linking(tree, sources=sources, status=status)
+        match (yield from _installed(linking)):
+            case EnvironmentFailed() as failed:
+                return failed
+            case linked:
+                pass
+        if not sources.reads.matches(linked.session.files):
+            return GraphChanged()
+        return linked.unlinked or without_names(linked.session)
+
+    @do
+    def current(
+        self,
+        sources: _Sources,
+    ) -> Steps[
+        WorkspaceRead[Snapshot | DuplicatePackage | GraphChanged], Never
+    ]:
+        status = yield from self.repo.checkout.reads.status()
+        opened = yield from self._opening(sources, status=status)
+        return opened
+
+    @do
+    def _laying(
+        self,
+        tree: FileTree,
+        *,
+        sources: _Sources,
+        status: WorktreeStatus,
+    ) -> Steps[_Layout, InstallationError]:
+        digests = yield from sources.digesting(tree, status=status)
         _ = yield from self._loaded(config_digests(digests), sources=sources)
         _ = yield from _tracked_loaded(
             (PYTHON_VERSION, LOCKFILE), repo=self.repo, reads=sources.reads
         )
-        inventory = yield from self._scanned()
-        if inventory is None:
-            return INVALID_INSTALLATION
-        layout = self.snapshots.laid_out(tree, sources=sources, digests=digests)
+        _ = yield from self.inputs.scanning()
+        return _laid_out(tree, sources=sources, digests=digests)
+
+    @do
+    def linking(
+        self,
+        tree: FileTree,
+        *,
+        sources: _Sources,
+        status: WorktreeStatus,
+    ) -> Steps[Opened, InstallationError]:
+        layout = yield from self._laying(tree, sources=sources, status=status)
         session = self.snapshots.keyed(
             tree,
             sources=sources,
@@ -2107,9 +2029,28 @@ class _Keying:
             digests=layout.files,
             configs=layout.configs,
         )
-        if not sources.reads.matches(session.files):
-            return GraphChanged()
-        return layout.unlinked or without_names(session)
+        return Opened(session=session, unlinked=layout.unlinked)
+
+    @do
+    def holding(
+        self,
+        tree: FileTree,
+        *,
+        sources: _Sources,
+        status: WorktreeStatus,
+        request: ClaimRequest,
+    ) -> Steps[_HoldView, InstallationError]:
+        layout = yield from self._laying(tree, sources=sources, status=status)
+        graph = Graph.of(
+            symbols=sources.graph.definitions(request.targets),
+            edges=FrozenList(),
+            configs=Configs.of(layout.configs.settings),
+        )
+        return _HoldView(
+            scope=EditScope(tree=tree, graph=graph, files=layout.files),
+            pins=self.snapshots.pins(layout.files, sources=sources),
+            unlinked=layout.unlinked,
+        )
 
     @do
     def _verifying(
@@ -2178,7 +2119,7 @@ class _Keying:
         snapshot, changed = since.session, since.changed
         tree = snapshot.tree
         reads = sources.reads
-        digests = yield from self._digests(tree, sources=sources, status=status)
+        digests = yield from sources.digesting(tree, status=status)
         _ = yield from _tracked_loaded(
             (PYTHON_VERSION, LOCKFILE), repo=self.repo, reads=reads
         )
@@ -2338,26 +2279,28 @@ def _coverage_gap(
     return f"Rust index lacks a confirmed definition for {first}."
 
 
-def _confirm_definitions(
+@do
+def _confirming_definitions(
     prepared: _PreparedIndex,
     *,
     request: ClaimRequest,
     sources: _Sources,
     scope: EditScope,
-) -> Result[_PreparedIndex, str]:
+) -> Steps[_PreparedIndex | str, OSError]:
     gap = _coverage_gap(request, sources=sources)
     if gap is None:
-        return Ok(prepared)
+        return prepared
     if prepared.policy is not ClaimPolicy.WARN_ON_RUST_GAPS:
-        return Err(gap)
-    if changed := _recheck_sources(prepared, sources=sources, scope=scope):
-        return Err(str(changed))
+        return gap
+    changed = yield from _rechecking(prepared, sources=sources, scope=scope)
+    if changed is not None:
+        return str(changed)
     warning = (
         f"{gap} Using source names for uncovered declarations. "
         "Name matching can miss aliases or flag unrelated symbols. "
         "Declare critical reads explicitly."
     )
-    return Ok(amend(prepared, to(_PreparedIndex, warning=warning)))
+    return amend(prepared, to(_PreparedIndex, warning=warning))
 
 
 @final
@@ -2365,95 +2308,102 @@ def _confirm_definitions(
 class _Edits:
     repo: _Repository
 
-    def confirmed(
+    @do
+    def confirming(
         self,
         prepared: _PreparedIndex,
         *,
         request: ClaimRequest,
         sources: _Sources,
         opened: _HoldView,
-    ) -> Result[_PreparedIndex, str]:
+    ) -> Steps[_PreparedIndex | str, OSError]:
         if prepared.warning is not None:
-            indexes = _Indexes(repo=self.repo)
-            problem = indexes.changed_attempt(
-                prepared, sources=sources, scope=opened.scope
+            problem = yield from _changed_attempt(
+                _Indexes(repo=self.repo),
+                prepared,
+                sources=sources,
+                scope=opened.scope,
             )
-            return Err(str(problem)) if problem else Ok(prepared)
+            return str(problem) if problem is not None else prepared
         if not prepared.plan.commands:
-            return Ok(prepared)
+            return prepared
         collection = _fixtures(sources.reads.collection)
         if stale := sources.changed(
             opened.scope, collection=collection
         ) or _unindexed(opened, plan=prepared.plan, index=sources.index):
-            return Err(str(stale))
-        return _confirm_definitions(
+            return str(stale)
+        confirmed = yield from _confirming_definitions(
             prepared, request=request, sources=sources, scope=opened.scope
         )
+        return confirmed
 
-    def claim(
+    @do
+    def claiming(
         self,
         agent: Identity,
+        edited: _Edited,
         *,
         request: ClaimRequest,
         prepared: _PreparedIndex,
-        sources: _Sources,
-        status: WorktreeStatus,
-    ) -> ClaimResult:
+    ) -> Steps[ClaimResult, OSError | InstallationError]:
+        sources, status = edited.sources, edited.status
         match sources.tree():
             case InvalidPath() as invalid:
                 return amend(_NOTHING, to(ClaimResult, error=str(invalid)))
             case tree:
-                snapshots = _Snapshots(
-                    repo=self.repo, tracked=sources.reads.tracked
-                )
-                held = snapshots.holding(
-                    tree, sources=sources, status=status, request=request
-                )
-        match _validated(held):
-            case EnvironmentFailed() as failure:
-                return amend(_NOTHING, to(ClaimResult, error=str(failure)))
-            case opened:
                 pass
+        keying = _Keying(
+            _Snapshots(repo=self.repo, tracked=sources.reads.tracked)
+        )
+        opened = yield from keying.holding(
+            tree, sources=sources, status=status, request=request
+        )
         match request.terms(opened.scope.graph):
             case Err(unknown):
                 return amend(_NOTHING, to(ClaimResult, error=str(unknown)))
             case resolved:
                 terms = resolved.value
-        match self.confirmed(
+        confirming = self.confirming(
             prepared, request=request, sources=sources, opened=opened
-        ):
-            case Err(error):
+        )
+        match (yield from confirming):
+            case str() as error:
                 return amend(_NOTHING, to(ClaimResult, error=error))
-            case accepted:
-                checked = accepted.value
+            case checked:
+                pass
 
         def scope(needed: EditSources) -> EditScope:
             return opened.scope.with_uses(sources.graph.direct_uses(needed))
 
-        result = self.held(
+        result = yield from self.holding(
             agent,
             terms=terms,
             scope=scope,
             source=checked,
         )
-        return self.tested(
+        tested = yield from self.tested(
             amend(result, to(ClaimResult, unlinked=opened.unlinked)),
             snapshot=opened.scope,
             graph=sources.graph,
         )
+        return tested
 
-    def held(
+    def holding(
         self,
         agent: Identity,
         *,
         terms: Terms,
         scope: Callable[[EditSources], EditScope],
         source: _PreparedIndex | None = None,
-    ) -> ClaimResult:
+    ) -> Effect[ClaimResult, OSError]:
         name = name_of(agent)
         workspace = _Workspace(repo=self.repo)
 
-        def session_plan(live: OrderedSequence[Held], cap: int) -> ClaimPlan:
+        @do
+        def planning(
+            live: OrderedSequence[Held],
+            cap: int,
+        ) -> Steps[ClaimPlan, OSError]:
             sources = edit_sources(terms, live=live)
             planned = plan_claim(
                 name, terms=terms, snapshot=scope(sources), live=live, cap=cap
@@ -2461,32 +2411,39 @@ class _Edits:
             check_request()
             if source is None:
                 return planned
-            if source.superseded():
+            if (yield from source.superseding()):
                 problem = IndexFailure(stage=IndexStage.INPUTS)
                 return amend(
                     planned, to(ClaimPlan, grant=None, error=str(problem))
                 )
             return amend(planned, to(ClaimPlan, warning=source.warning))
 
-        return self.repo.holds.claim(
+        return self.repo.holds.claiming(
             agent,
-            plan=session_plan,
+            plan=planning,
             base=workspace.base(),
             worktree=workspace.worktree(),
         )
 
+    @do
     def tested(
         self,
         result: ClaimResult,
         *,
         snapshot: EditScope,
         graph: GraphRead,
-    ) -> ClaimResult:
+    ) -> Steps[ClaimResult, Never]:
         writes = granted_writes(result.granted, snapshot=snapshot)
         if not writes:
             return result
         recorded = self.repo.graph.recorded_tests(writes)
         reads = _Workspace(repo=self.repo).config_reads()
+        files = tree_files(snapshot.tree)
+        yield from _tracked_loaded(
+            (*reads.collecting(), *conftest_paths(files)),
+            repo=self.repo,
+            reads=reads,
+        )
         match _discovery(snapshot, collection=reads.collection, reads=reads):
             case PytestDiscovery() as resolved:
                 collection = resolved
@@ -2506,8 +2463,14 @@ class _Edits:
             ),
         )
 
-    def planned(self, agent: Identity, *, terms: Terms) -> ClaimResult:
-        view = raised(_refreshed_view(self.repo) > run)
+    @do
+    def planning(
+        self,
+        agent: Identity,
+        *,
+        terms: Terms,
+    ) -> Steps[ClaimResult, OSError]:
+        view = yield from _refreshed_view(self.repo)
         match self.repo.checkout.tree(mounted=view.state.mounted()):
             case InvalidPath() as invalid:
                 return amend(_NOTHING, to(ClaimResult, error=str(invalid)))
@@ -2519,12 +2482,14 @@ class _Edits:
                 tree=tree, graph=self.repo.graph.direct_uses(needed)
             )
 
-        return self.held(agent, terms=terms, scope=scope)
+        planned = yield from self.holding(agent, terms=terms, scope=scope)
+        return planned
 
     def check(self, agent: Identity, *, change: Proposed) -> Decision:
         if not change.edits:
             return decide(change.changes, result=_NOTHING)
-        result = self.planned(agent, terms=change.automatic())
+        planning = self.planning(agent, terms=change.automatic())
+        result = _started(planning)
         return decide(
             change.changes,
             result=result,
@@ -2725,27 +2690,27 @@ def _complete_inputs(scope: EditScope) -> bool:
     return True
 
 
-def _recheck_sources(
+@do
+def _rechecking(
     prepared: _PreparedIndex,
     *,
     sources: _Sources,
     scope: EditScope,
-) -> GraphChanged | None:
-    status = sources.checkout.status()
+) -> Steps[GraphChanged | None, OSError]:
+    status = yield from sources.checkout.reads.status()
     if (
         sources.untracked != status.untracked
         or not sources.same_files(scope.tree, status=status)
         or not _complete_inputs(scope)
-    ):
-        return GraphChanged()
-    if (
-        not sources.reads.matches(scope.files)
+        or not sources.reads.matches(scope.files)
         or not prepared.reads.matches(scope.files)
-        or sources.digests(scope.tree, status=status) != scope.files
-        or prepared.superseded()
     ):
         return GraphChanged()
-    return None
+    digests = yield from sources.digesting(scope.tree, status=status)
+    if digests != scope.files:
+        return GraphChanged()
+    replaced = yield from prepared.superseding()
+    return GraphChanged() if replaced else None
 
 
 @stream.step
@@ -3231,6 +3196,26 @@ def _attempt_problem(
 
 
 @do
+def _changed_attempt(
+    indexes: _Indexes,
+    prepared: _PreparedIndex,
+    *,
+    sources: _Sources,
+    scope: EditScope,
+) -> Steps[IndexFailure | EnvironmentFailed | GraphChanged | None, OSError]:
+    collection = _fixtures(sources.reads.collection)
+    if sources.graph.root.index != NO_INDEX or sources.changed(
+        scope, collection=collection
+    ):
+        return GraphChanged()
+    problem = yield from _installed(_attempt_problem(indexes, prepared))
+    if problem is not None or prepared.pending is None:
+        return problem
+    changed = yield from _rechecking(prepared, sources=sources, scope=scope)
+    return changed
+
+
+@do
 def _key_inputs(
     indexes: _Indexes,
     *,
@@ -3298,7 +3283,7 @@ class _Indexes:
         policy: IndexPolicy,
     ) -> _PreparedIndex | EnvironmentFailed | IndexFailure | IndexPending:
         ensuring = _ensuring(self, trigger, policy=policy)
-        match raised(followed(_installed(ensuring)) > run):
+        match _started(_installed(ensuring)):
             case _Delegated(selected=selected, worker=worker):
                 return _prepare_claim(
                     self, worker, selected=selected, trigger=trigger
@@ -3330,24 +3315,6 @@ class _Indexes:
             case _:
                 return problem
 
-    def changed_attempt(
-        self,
-        prepared: _PreparedIndex,
-        *,
-        sources: _Sources,
-        scope: EditScope,
-    ) -> IndexFailure | EnvironmentFailed | GraphChanged | None:
-        collection = _fixtures(sources.reads.collection)
-        if sources.graph.root.index != NO_INDEX or sources.changed(
-            scope, collection=collection
-        ):
-            return GraphChanged()
-        comparing = _installed(_attempt_problem(self, prepared))
-        problem = raised(comparing > run)
-        if problem is not None or prepared.pending is None:
-            return problem
-        return _recheck_sources(prepared, sources=sources, scope=scope)
-
     def result(
         self,
         trigger: IndexTrigger,
@@ -3370,7 +3337,7 @@ class _Indexes:
         indexing: Callable[[], AbstractContextManager[None]],
     ) -> _KeyInputs:
         work = _key_inputs(self, policy=policy, check=check, indexing=indexing)
-        return raised(followed(work) > run)
+        return _started(work)
 
 
 @catching(_SupersededClaimError)
@@ -3381,15 +3348,13 @@ def _resolve_claim(
     request: ClaimRequest,
     prepared: _PreparedIndex,
 ) -> ClaimResult:
-    workspace = _Workspace(repo=repo)
-    with workspace.editing(prepared.view, claim=prepared) as (sources, status):
-        return _Edits(repo=repo).claim(
-            agent,
-            request=request,
-            prepared=prepared,
-            sources=sources,
-            status=status,
-        )
+    claiming = partial(
+        _Edits(repo=repo).claiming, agent, request=request, prepared=prepared
+    )
+    resolving = _editing(repo, claiming, view=prepared.view, claim=prepared)
+    invalid = amend(_NOTHING, to(ClaimResult, error=str(INVALID_INSTALLATION)))
+    settled_claim = resolving.on(InstallationError) | Ok(invalid)
+    return _started(settled_claim)
 
 
 class _Repository(ABC):
@@ -3430,7 +3395,7 @@ class _Repository(ABC):
         )
 
     def refresh(self) -> Refresh:
-        return raised(_refresh(self) > run)
+        return _started(_refresh(self))
 
     def claim(self, agent: Identity, *, request: ClaimRequest) -> ClaimResult:
         for _ in range(2):
@@ -3703,7 +3668,7 @@ class _ClaimGraph:
         return PreparedGraph(stamp=view.state.stamp)
 
     def build(self) -> Preparation:
-        return raised(followed(self._building()) > run)
+        return _started(self._building())
 
 
 @final
