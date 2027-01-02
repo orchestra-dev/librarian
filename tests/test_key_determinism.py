@@ -794,12 +794,9 @@ def test_unobserved_file_access_rejects_reuse_across_the_pytest_run(
         """import sqlite3
 import subprocess
 import sys
-import pytest
 
-@pytest.fixture(scope="session", autouse=True)
-def shared():
-    sqlite3.connect("native.sqlite").close()
-    subprocess.run([sys.executable, "-c", "pass"], check=True)
+sqlite3.connect("native.sqlite").close()
+subprocess.run([sys.executable, "-c", "pass"], check=True)
 """
     )
     _committed(Repository(root), "Track the pytest configuration")
@@ -849,6 +846,67 @@ def reaching(request):
         "pytest:tests/test_billing.py::test_total",
         "pytest:tests/test_billing.py::test_lazy_first",
     )
+
+
+SHARED_LAUNCH: Final = """import subprocess
+import sys
+from threading import Thread
+import pytest
+
+def launch():
+    subprocess.run([sys.executable, "-c", "pass"], check=True)
+
+@pytest.fixture(scope="session")
+def launched():
+    launch()
+
+@pytest.fixture(autouse=True)
+def reaching(request):
+    if request.node.originalname in {"test_quote", "test_lazy_first"}:
+        request.getfixturevalue("launched")
+    if request.node.name == "test_lazy_second":
+        worker = Thread(target=launch)
+        worker.start()
+        worker.join()
+"""
+
+
+def _shared_launch(tmp_path: Path, *, conftest: str) -> OrderedSet[str]:
+    shops = _audit_shops(tmp_path)
+    root = shops.baseline
+    _ = (root / "pyproject.toml").write_text(shops.declared)
+    _ = (root / "conftest.py").write_text(conftest)
+    _committed(Repository(root), "Track the pytest configuration")
+    keys = _keys(root, shops.environment, indexer=WITH_SETUP)
+    execution = _audit_shop(
+        keys, root, directory=tmp_path, environment=shops.environment
+    )
+    _ = keys.pytest.audit(execution, commit=shops.revision, enforced=ENFORCED)
+    return _matching_functions(keys)
+
+
+def test_a_launch_in_shared_setup_rejects_every_test_that_uses_it(
+    tmp_path: Path,
+) -> None:
+    assert _shared_launch(tmp_path, conftest=SHARED_LAUNCH) == FrozenOrderedSet(
+        "pytest:tests/test_billing.py::test_total"
+    )
+
+
+def test_shared_setup_that_looks_up_fixtures_rejects_the_whole_run(
+    tmp_path: Path,
+) -> None:
+    looking = SHARED_LAUNCH.replace("def launched():", "def launched(request):")
+    assert not _shared_launch(tmp_path, conftest=looking)
+
+
+def test_a_launch_behind_a_cached_function_rejects_the_whole_run(
+    tmp_path: Path,
+) -> None:
+    cached = SHARED_LAUNCH.replace(
+        "def launch():", "from functools import cache\n\n@cache\ndef launch():"
+    )
+    assert not _shared_launch(tmp_path, conftest=cached)
 
 
 SCRATCH: Final = """import tempfile
