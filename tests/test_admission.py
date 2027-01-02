@@ -26,9 +26,9 @@ BARGING: Final = Waiting(blocked=_cancel, check=_continue)
 
 def _taken(lock: Path) -> bool:
     with lock.open("ab") as other:
-        return catching(BlockingIOError)(flock)(
-            other, LOCK_EX | LOCK_NB
-        ) != Ok(None)
+        return catching(BlockingIOError)(flock)(other, LOCK_EX | LOCK_NB) != Ok(
+            None
+        )
 
 
 def test_a_later_request_cannot_take_the_slot_from_a_waiter(

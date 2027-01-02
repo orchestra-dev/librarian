@@ -261,7 +261,13 @@ class DependencyIndexer:
             1 for each in self.log.calls if each.method == "index_dependency"
         )
 
-    def prepare(self, _root: Path, /, *, plan: IndexPlan) -> Effect[PythonEnvironment]:
+    def prepare(
+        self,
+        _root: Path,
+        /,
+        *,
+        plan: IndexPlan,
+    ) -> Effect[PythonEnvironment]:
         _ = plan
         return settled(Ok(self.environment))
 

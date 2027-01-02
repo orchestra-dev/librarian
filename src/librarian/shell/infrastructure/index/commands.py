@@ -971,9 +971,7 @@ class ProcessIndexer:
     ) -> Steps[FrozenList[bytes], Uncompiled]:
         checkout = yield from (target.source >> resolved_path)
         controls = _controls(plan, checkout=checkout, environment=prepared)
-        yield from amend(
-            target, to(Target, source=checkout)
-        ).install_controls(
+        yield from amend(target, to(Target, source=checkout)).install_controls(
             controls, workdir=self.workdir, projection=self.projection
         )
         parts = yield from collected(

@@ -10,7 +10,7 @@ from std import effect
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import CAPTURE, DISCARD, INHERIT, PARENT_STDERR, Argv, executed
 from std.record import record
-from std.result import raised
+from std.result import catching, raised
 lazy from std.command import Exited
 lazy from std.effect import Effect
 
@@ -73,6 +73,7 @@ class Process:
             CAPTURE if self.output is ProcessOutput.CAPTURE else PARENT_STDERR
         )
 
+    @catching(CalledProcessError, UnicodeError)
     def checked_output(self, child: Exited) -> str:
         captured = self.output is ProcessOutput.CAPTURE
         if status := child.status:
@@ -107,4 +108,4 @@ async def start_process(
         stdin=None if exact else INHERIT,
         env=process.variables(inherited),
     )
-    return process.checked_output(raised(await launch))
+    return raised(process.checked_output(raised(await launch)))

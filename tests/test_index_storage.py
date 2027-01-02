@@ -5,7 +5,6 @@ from functools import partial
 from pathlib import Path
 from shlex import split
 from sqlite3 import connect
-from subprocess import SubprocessError
 from typing import Final
 lazy from collections.abc import Generator
 
@@ -106,7 +105,7 @@ from librarian.shell.infrastructure.index.store import (
     IndexView,
     busy,
 )
-from librarian.shell.infrastructure.shared.processes import Process
+from librarian.shell.infrastructure.shared.processes import Process, Stopped
 from tests import billing_workspace, index_builds, projections, settings_inputs
 from tests.activity import recording, tracking
 from tests.calls import CallLog, call
@@ -588,8 +587,7 @@ def test_installation_follows_a_missing_toolchain_and_stops_on_a_signal(
     [setup] = chosen.setup
     install = FrozenList.of(split(setup))
 
-    @blocking.step(catching=(OSError, SubprocessError, UnicodeError))
-    def unavailable(process: Process) -> str:
+    def unavailable(process: Process) -> Effect[str, Stopped]:
         if Invocation.capture(process) == probe:
             code = status
         else:
@@ -598,7 +596,7 @@ def test_installation_follows_a_missing_toolchain_and_stops_on_a_signal(
         stopped = Exited(
             argv=process.arguments, status=code, stdout=b"\xff", stderr=b""
         )
-        return process.checked_output(stopped)
+        return settled(process.checked_output(stopped))
 
     indexer = amend(_indexer(tmp_path), to(ProcessIndexer, start=unavailable))
     files = index_builds.files(tmp_path)
@@ -978,19 +976,18 @@ def test_a_mixed_build_reports_which_indexer_exited(tmp_path: Path) -> None:
     chosen = detected(FrozenList("a.py", "app.ts", "src/lib.rs"), project="app")
     inputs = amend(chosen, to(IndexPlan, setup=FrozenList()))
 
-    @blocking.step(catching=SubprocessError)
-    def stop_after_python(process: Process) -> str:
+    def stop_after_python(process: Process) -> Effect[str, Stopped]:
         if "index" in process.arguments and "--cwd" in process.arguments:
             target = index_builds.output(process.arguments)
             assert target is not None
             _ = target.write_bytes(ONE)
-            return ""
+            return settled(Ok(""))
         command, *_ = process.arguments
         assert "scip-typescript" in command
         exited = Exited(
             argv=process.arguments, status=-9, stdout=b"", stderr=b""
         )
-        return process.checked_output(exited)
+        return settled(process.checked_output(exited))
 
     runner = amend(
         _indexer(tmp_path), to(ProcessIndexer, start=stop_after_python)
