@@ -134,6 +134,28 @@ def mounted_digests(
     )
 
 
+@do
+def mounted_digested(
+    dependencies: Iterable[Dependency],
+) -> Steps[OrderedMapping[RepoPath, Digest], Never]:
+    located = FrozenOrderedDict.of_pairs(
+        (path, Path(dependency.location) / name)
+        for dependency in dependencies
+        for path, name in dependency.mounts().items()
+    )
+    digests = yield from observed(
+        FrozenOrderedDict.of_pairs(
+            (str(path), file) for path, file in located.items()
+        ),
+        read=_file,
+    )
+    return FrozenOrderedDict.of_pairs(
+        (path, content)
+        for path in located
+        if (content := digests.get(str(path))) is not None
+    )
+
+
 @final
 @record
 class _Attempt:
