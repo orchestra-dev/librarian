@@ -4,7 +4,7 @@ lazy from pathlib import Path
 from pygit2 import Commit, Oid, Repository, Signature, Tree, init_repository
 from std.codec import Json, Tags
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 
 from librarian.core import holds
 from librarian.core.digests import Digest
@@ -24,17 +24,15 @@ RUNS_REF: Final = "refs/notes/librarian-runs"
 NUMBERS: Final = Json(int, tags=Tags.OMITTED)
 
 
-RUN_NOTES: Final = FrozenList((RUNS,))
+RUN_NOTES: Final = FrozenList(RUNS)
 
 
 TWO: Final = 2
 
 
-LOCAL_ENVIRONMENT: Final = FrozenOrderedDict[str, str]((
-    ("GH_TOKEN", ""),
-    ("GITHUB_TOKEN", ""),
-    ("GIT_CONFIG_COUNT", "0"),
-))
+LOCAL_ENVIRONMENT: Final = FrozenOrderedDict[str, str](
+    ("GH_TOKEN", ""), ("GITHUB_TOKEN", ""), ("GIT_CONFIG_COUNT", "0")
+)
 
 
 UNIT: Final = Key("9f" * 32)
@@ -51,14 +49,14 @@ FOUND: Final = Finding(
 FAILED: Final = Observed(
     outcome=Failed(
         first=FOUND,
-        rest=FrozenList((
+        rest=FrozenList(
             Finding(
                 path=repo_path("rates.json"),
                 span=None,
                 rule="schema",
                 message="rates is not an object",
-            ),
-        )),
+            )
+        ),
     ),
     commit=holds.Commit("c1"),
 )
@@ -117,8 +115,8 @@ def case(test: str, *, case: str | None, body: str) -> CaseRecording:
         test=symbol(f"{TEST_FILE}::{test}"),
         case=case,
         body=Digest(body),
-        symbols=FrozenOrderedSet(symbols("billing.py::total")),
-        opened=FrozenOrderedSet((repo_path("rates.json"),)),
+        symbols=FrozenOrderedSet.of(symbols("billing.py::total")),
+        opened=FrozenOrderedSet(repo_path("rates.json")),
     )
 
 
@@ -135,7 +133,7 @@ NOTED_RECORDING: Final = Recording(
     module=module_ran(
         TEST_FILE, ran=symbols("billing.py::<toplevel>"), body=Digest("4d")
     ),
-    cases=FrozenList((CENTS, PLAIN)),
+    cases=FrozenList(CENTS, PLAIN),
 )
 
 
@@ -150,12 +148,19 @@ SHOP: Final = symbols("shop.py::price", "shop.py::fee", "b.py::rate")
 DATA: Final = (repo_path("z.csv"), repo_path("a.csv"))
 
 
-SHOP_CASE: Final = replace(
-    CENTS, symbols=FrozenOrderedSet(SHOP), opened=FrozenOrderedSet(DATA)
+SHOP_CASE: Final = amend(
+    CENTS,
+    to(
+        CaseRecording,
+        symbols=FrozenOrderedSet.of(SHOP),
+        opened=FrozenOrderedSet.of(DATA),
+    ),
 )
 
 
-SHOP_RECORDING: Final = replace(NOTED_RECORDING, cases=FrozenList((SHOP_CASE,)))
+SHOP_RECORDING: Final = amend(
+    NOTED_RECORDING, to(Recording, cases=FrozenList(SHOP_CASE))
+)
 
 
 def notes_tree(repository: Repository) -> Tree:

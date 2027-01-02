@@ -26,11 +26,7 @@ from librarian.core.tree import (
 lazy from librarian.core.digests import FileDigest
 lazy from librarian.core.scip import IndexManifest
 
-INSTALLER_WRITTEN: Final = FrozenOrderedSet((
-    ".dist-info",
-    "__pycache__",
-    ".pth",
-))
+INSTALLER_WRITTEN: Final = FrozenOrderedSet(".dist-info", "__pycache__", ".pth")
 
 
 @final
@@ -103,7 +99,7 @@ class Dependency:
         return SEPARATOR.join((DEPENDENCIES, self.name, path_text))
 
     def mounts(self) -> OrderedMapping[RepoPath, str]:
-        return FrozenOrderedDict(
+        return FrozenOrderedDict.of_pairs(
             (found, path)
             for path, mounted in (
                 (path, self.mounted(path)) for path in self.files
@@ -149,7 +145,7 @@ def _dependency(
     pin = _pin(locked.source, version=installed.version)
     if pin is None:
         return None
-    files = FrozenList(_sources(installed.files))
+    files = FrozenList.of(_sources(installed.files))
     if not files:
         return None
     return Dependency(
@@ -174,11 +170,11 @@ def dependencies(
     *,
     installed: OrderedSequence[Installed],
 ) -> OrderedSequence[Dependency]:
-    by_name = FrozenOrderedDict(
+    by_name = FrozenOrderedDict.of_pairs(
         (distribution_name(found.name), found) for found in installed
     )
     environment = environment_digest(installed)
-    return FrozenList(
+    return FrozenList.of(
         dependency
         for each in locked
         if (found := by_name.get(distribution_name(each.name))) is not None
@@ -224,7 +220,7 @@ def reinstalled(
     locked: OrderedSequence[Locked],
 ) -> Reinstalled | None:
     sources = (
-        FrozenList(
+        FrozenList.of(
             (distribution_name(each.name), each.source) for each in locked
         )
         ^ related()
@@ -291,18 +287,18 @@ def dependency_refused(
     )
     if unindexed := next(missing, None):
         return unindexed
-    hashes = FrozenOrderedDict(
+    hashes = FrozenOrderedDict.of_pairs(
         (snap.path, snap.hash)
         for meta in indexes.values()
         for snap in meta.files
     )
-    mounted = FrozenOrderedSet(
+    mounted = FrozenOrderedSet.of(
         path for path in files if _package(path) is not None
     )
     behind = (
-        FrozenList(
+        FrozenList.of(
             (package, path)
-            for path in mounted | FrozenOrderedSet(hashes)
+            for path in mounted | FrozenOrderedSet.of(hashes)
             if (
                 (digest := files.get(path)) is None
                 or hashes.get(path) != digest.content
@@ -313,7 +309,7 @@ def dependency_refused(
     )
     return next(
         (
-            DependencyBehind(package=package, paths=FrozenList(paths))
+            DependencyBehind(package=package, paths=FrozenList.of(paths))
             for package, paths in behind.items()
         ),
         None,

@@ -35,7 +35,7 @@ def _remove_worktree(
     assert not state.exists()
 
 
-@pytest.mark.parametrize("removal", FrozenList(Removal))
+@pytest.mark.parametrize("removal", FrozenList.of(Removal))
 def test_delayed_writers_cannot_restore_a_removed_worktree(
     repo: Path,
     removal: Removal,

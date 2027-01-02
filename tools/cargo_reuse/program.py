@@ -8,9 +8,9 @@ from typing import Final, final, override
 
 from std.codec import Json, Tags
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.command import Exited, executed
+from std.command import Argv, Exited, executed
 from std.effect import effect
-from std.record import error, record, replace
+from std.record import amend, error, record, to
 from std.result import Err, Ok, raised, value
 lazy from std.collections import OrderedMapping, OrderedSequence
 
@@ -47,6 +47,7 @@ from librarian.core.keys import (
 )
 from librarian.core.packages import PackageName
 from librarian.core.scip import (
+    Document,
     ScipPath,
     decode_index,
     index_meta,
@@ -149,37 +150,39 @@ class _Case:
     result: int = STANDARD_TOTAL
 
 
-CASES: Final = FrozenList((
+CASES: Final = FrozenList(
     _Case(name="default"),
     _Case(
         name="discount",
-        features=FrozenList(("discount",)),
+        features=FrozenList("discount"),
         price="discount.rs",
         result=6,
     ),
     _Case(
         name="target-cfg",
-        flags=FrozenList(TARGET_FLAGS),
+        flags=FrozenList.of(TARGET_FLAGS),
         adjustment="sse42.rs",
         result=8,
     ),
     _Case(
         name="unrelated",
-        edits=FrozenOrderedDict((("notes.txt", "Independent edit\n"),)),
+        edits=FrozenOrderedDict(("notes.txt", "Independent edit\n")),
     ),
     _Case(
         name="macro-input",
-        edits=FrozenOrderedDict((("crate/src/macro-input.txt", "2\n"),)),
+        edits=FrozenOrderedDict(("crate/src/macro-input.txt", "2\n")),
         result=8,
     ),
     _Case(
         name="build-input",
-        edits=FrozenOrderedDict((("crate/build-input.txt", "2\n"),)),
+        edits=FrozenOrderedDict(("crate/build-input.txt", "2\n")),
         result=8,
     ),
     _Case(name="revert"),
-))
-EDITED: Final = FrozenOrderedSet(path for case in CASES for path in case.edits)
+)
+EDITED: Final = FrozenOrderedSet.of(
+    path for case in CASES for path in case.edits
+)
 
 
 @final
@@ -220,7 +223,7 @@ class _Fixture:
         *,
         output: str,
     ) -> Exited:
-        environment = FrozenOrderedDict[str, str]((
+        environment = FrozenOrderedDict[str, str](
             ("PATH", getenv("PATH", defpath)),
             (
                 "RUSTUP_HOME",
@@ -231,9 +234,9 @@ class _Fixture:
             ("CARGO_NET_OFFLINE", "true"),
             ("CARGO_BUILD_JOBS", "1"),
             ("NO_COLOR", "1"),
-        ))
-        result = await executed(
-            arguments, cwd=self.crate, env=environment
+        )
+        result = await (
+            Argv.of(*arguments) >> executed(cwd=self.crate, env=environment)
         ).limited(seconds=45)
         match result:
             case Ok():
@@ -244,7 +247,7 @@ class _Fixture:
         raise ProbeError(detail=detail)
 
     async def read(self, *arguments: str) -> str:
-        return await self.checked(FrozenList(arguments), output="probe")
+        return await self.checked(FrozenList.of(arguments), output="probe")
 
     async def checked(
         self,
@@ -323,23 +326,23 @@ async def _build(
     return CargoBuild(
         crate=_crate(package, fixture=fixture),
         target=TARGET,
-        cfg=FrozenOrderedSet(cfg.splitlines()),
+        cfg=FrozenOrderedSet.of(cfg.splitlines()),
         tools=tools,
-        resolution=FrozenOrderedDict(
+        resolution=FrozenOrderedDict.of_pairs(
             (
                 node.id,
                 CargoPackage(
-                    features=FrozenOrderedSet(node.features),
-                    dependencies=FrozenOrderedSet(node.dependencies),
+                    features=FrozenOrderedSet.of(node.features),
+                    dependencies=FrozenOrderedSet.of(node.dependencies),
                 ),
             )
             for node in metadata.resolve.nodes
         ),
         invocation=Invocation(
-            arguments=FrozenList((*CARGO, "test", *BUILD, *options))
+            arguments=FrozenList(*CARGO, "test", *BUILD, *options)
         ),
         analyzer=Invocation(
-            arguments=FrozenList((
+            arguments=FrozenList(
                 *ANALYZER,
                 "scip",
                 ".",
@@ -349,7 +352,7 @@ async def _build(
                 str(fixture.root / "analysis.json"),
                 "--output",
                 str(fixture.root / "index.scip"),
-            ))
+            )
         ),
         package_tree=package_tree,
     )
@@ -359,7 +362,7 @@ async def _build(
 async def _sources(fixture: _Fixture) -> Ok[FrozenOrderedDict[str, bytes]]:
     paths = value(await glob_paths(fixture.checkout, "**/*"))
     return Ok(
-        FrozenOrderedDict(
+        FrozenOrderedDict.of_pairs(
             (path.relative_to(fixture.checkout).as_posix(), path.read_bytes())
             for path in sorted(paths)
             if path.is_file()
@@ -397,14 +400,14 @@ async def _index(
             "features": case.features,
             "allTargets": False,
             "extraArgs": case.flags,
-            "cfgs": FrozenList((
+            "cfgs": FrozenList(
                 "debug_assertions",
                 *(
                     cfg.replace('"', "")
                     for cfg in build.cfg
                     if cfg.startswith("target_feature=")
                 ),
-            )),
+            ),
         })
     })
     encoded = Json.render(config)
@@ -425,19 +428,23 @@ def _navigation(
     sources: OrderedMapping[str, bytes],
 ) -> FrozenList[str]:
     documents = unwrapped(decode_index(data))
-    analyzer = FrozenList((join(build.analyzer.arguments),))
+    analyzer = FrozenList(join(build.analyzer.arguments))
     meta = index_meta(None, commands=analyzer, sources=sources, data=data)
-    indexed_build = replace(build, index_digest=meta.data)
-    prefixed = FrozenList(
-        replace(
-            document, relative_path=ScipPath(f"crate/{document.relative_path}")
+    indexed_build = amend(build, to(CargoBuild, index_digest=meta.data))
+    prefixed = FrozenList.of(
+        amend(
+            document,
+            to(
+                Document,
+                relative_path=ScipPath(f"crate/{document.relative_path}"),
+            ),
         )
         for document in documents
     )
     edges = scip_edges(prefixed, meta=meta)
     files = _files(sources)
     snapshot = Snapshot(
-        tree=file_tree(FrozenList(files)),
+        tree=file_tree(FrozenList.of(files)),
         files=FrozenOrderedDict.of(files),
         pins=Pins(
             key_format=KEY_FORMAT,
@@ -448,7 +455,7 @@ def _navigation(
             index=Indexed.by(analyzer),
         ),
         graph=Graph.of(
-            symbols=FrozenList(
+            symbols=FrozenList.of(
                 symbol for file in meta.files for symbol in file.symbols
             ),
             edges=edges,
@@ -482,7 +489,7 @@ def _navigation(
         report.sources.get(build.crate.root),
         detail="the capability report has no crate root",
     )
-    return FrozenList(
+    return FrozenList.of(
         sorted(
             str(edge.dst)
             for edge in source.navigation
@@ -537,15 +544,15 @@ async def _evaluate(
     data = value(await _index(fixture, build=build, case=case))
     navigation = _navigation(data, build=build, sources=sources)
     _expect(
-        FrozenList(link for link in navigation if link.endswith("::price")),
-        expected=FrozenList((f"crate/src/{case.price}::price",)),
+        FrozenList.of(link for link in navigation if link.endswith("::price")),
+        expected=FrozenList(f"crate/src/{case.price}::price"),
         check=case.name,
     )
     _expect(
-        FrozenList(
+        FrozenList.of(
             link for link in navigation if link.endswith("::adjustment")
         ),
-        expected=FrozenList((f"crate/src/{case.adjustment}::adjustment",)),
+        expected=FrozenList(f"crate/src/{case.adjustment}::adjustment"),
         check=case.name,
     )
     result = value(await _fresh(fixture, build=build))
@@ -596,7 +603,7 @@ async def _try_cases(fixture: _Fixture) -> Ok[None]:
         analyzer=await fixture.read(*ANALYZER, "--version"),
     )
     original = value(await _sources(fixture))
-    editable = FrozenOrderedDict(
+    editable = FrozenOrderedDict.of_pairs(
         (path, data) for path, data in original.items() if path in EDITED
     )
     default = next(iter(CASES))

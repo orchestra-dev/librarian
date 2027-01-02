@@ -2,7 +2,7 @@ from typing import Final
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import replace
+from std.record import amend, to
 
 from librarian.core.codemap import (
     CodeMap,
@@ -31,11 +31,11 @@ SECOND: Final = function_named("tests/test_other.py::test_lazy_second")
 SNAPSHOT: Final = Digest("shop")
 INVOCATION: Final = PytestInvocation(
     directory="/shop",
-    arguments=FrozenList(("--collect-only",)),
-    targets=FrozenList(("tests",)),
+    arguments=FrozenList("--collect-only"),
+    targets=FrozenList("tests"),
     version="9.2",
 )
-CASES: Final = FrozenList((
+CASES: Final = FrozenList(
     CollectedCase(
         node="tests/test_billing.py::test_quote[items0]", test=QUOTE.id
     ),
@@ -45,7 +45,7 @@ CASES: Final = FrozenList((
     CollectedCase(node="tests/test_billing.py::test_total", test=TOTAL.id),
     CollectedCase(node="tests/test_other.py::test_lazy_first", test=FIRST.id),
     CollectedCase(node="tests/test_other.py::test_lazy_second", test=SECOND.id),
-))
+)
 SHOP: Final = RunnerInventory(
     snapshot=SNAPSHOT,
     invocation=INVOCATION,
@@ -71,7 +71,7 @@ def test_unmapped_collection_items_leave_the_mapped_cases_confirmed() -> None:
     inventory = assess_inventory(SHOP, snapshot=SNAPSHOT, symbols=(QUOTE,))
     assert inventory.report.status is InventoryStatus.PARTIAL
     assert inventory.report.unmapped_count == 3
-    assert FrozenList(inventory.units) == (QUOTE.id,)
+    assert FrozenList.of(inventory.units) == (QUOTE.id,)
 
 
 def test_an_inventory_cannot_confirm_a_different_snapshot() -> None:
@@ -129,7 +129,7 @@ def _views_at(pytester: pytest.Pytester) -> Librarian:
         pytester.path, environment=FrozenOrderedDict[str, str]()
     )
     assert librarian is not None
-    return replace(librarian, indexers=Disabled())
+    return amend(librarian, to(Librarian, indexers=Disabled()))
 
 
 def test_pytest_plugin_saves_the_cases_selected_by_the_invocation(
@@ -165,7 +165,9 @@ def test_pytest_plugin_saves_the_cases_selected_by_the_invocation(
         "-k [filtered]",
         "specs",
     )
-    found = FrozenOrderedDict((item.id, item.role) for item in mapping.symbols)
+    found = FrozenOrderedDict.of_pairs(
+        (item.id, item.role) for item in mapping.symbols
+    )
     quote = "specs/checks_total.py::SuiteBilling.verifies_quote"
     total = "specs/checks_total.py::SuiteBilling.verifies_total"
     assert (
@@ -187,19 +189,17 @@ def test_pytest_plugin_saves_the_cases_selected_by_the_invocation(
         (symbol(quote), symbol(total)), inventory="billing"
     )
     assert impact.tests == FrozenOrderedDict((
-        (
-            symbol(quote),
-            FrozenList((
-                "specs/checks_total.py::SuiteBilling::verifies_quote[1]",
-                "specs/checks_total.py::SuiteBilling::verifies_quote[2]",
-            )),
+        symbol(quote),
+        FrozenList(
+            "specs/checks_total.py::SuiteBilling::verifies_quote[1]",
+            "specs/checks_total.py::SuiteBilling::verifies_quote[2]",
         ),
     ))
     assert impact.candidates == (symbol(total),)
 
 
 @pytest.mark.parametrize(
-    "edited", FrozenList(("specs/checks_new.py", "specs/checks_total.py"))
+    "edited", FrozenList("specs/checks_new.py", "specs/checks_total.py")
 )
 def test_a_worktree_edit_makes_the_collection_outdated(
     pytester: pytest.Pytester,

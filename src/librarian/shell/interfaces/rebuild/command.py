@@ -99,7 +99,7 @@ def main(
     environment: EnvironmentVariables = os.environ,
     open_application: Opener = _at_root,
 ) -> int:
-    match FrozenList(arguments if arguments is not None else sys.argv):
+    match FrozenList.of(arguments if arguments is not None else sys.argv):
         case [_, mode, root] if mode == FOREGROUND:
             return _claim(
                 Path(root),

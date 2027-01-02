@@ -144,11 +144,11 @@ class WireTerms:
     @property
     def terms(self) -> Terms:
         return Terms(
-            edits=FrozenOrderedSet(
+            edits=FrozenOrderedSet.of(
                 Edit(target=_target(edit.target), aspect=edit.aspect)
                 for edit in self.edits
             ),
-            reads=FrozenList(
+            reads=FrozenList.of(
                 Reading(target=_target(reading.target), aspect=reading.aspect)
                 for reading in self.reads
             ),
@@ -158,11 +158,11 @@ class WireTerms:
 
 def _wire_terms(terms: Terms) -> WireTerms:
     return WireTerms(
-        edits=FrozenList(
+        edits=FrozenList.of(
             WireEdit(target=_wire_target(edit.target), aspect=edit.aspect)
             for edit in terms.edits
         ),
-        reads=FrozenList(
+        reads=FrozenList.of(
             WireReading(
                 target=_wire_target(reading.target), aspect=reading.aspect
             )
@@ -342,7 +342,7 @@ class HoldStore:
                 sql=HELD,
                 parameters=(WARNING,),
             )
-            planned = plan(FrozenList(live), self.max_per_agent)
+            planned = plan(FrozenList.of(live), self.max_per_agent)
             match planned.grant:
                 case None:
                     return ClaimResult(
@@ -374,7 +374,7 @@ class HoldStore:
                             value=planned.warning,
                         )
                     return ClaimResult(
-                        granted=FrozenList((granted,)),
+                        granted=FrozenList(granted),
                         conflicts=FrozenList(),
                         error=None,
                         warning=planned.warning,
@@ -394,7 +394,9 @@ class HoldStore:
                 sql=HELD + " WHERE agent = ?",
                 parameters=(WARNING, agent),
             )
-            extended = FrozenList(held.id for held in mine if renewable(held))
+            extended = FrozenList.of(
+                held.id for held in mine if renewable(held)
+            )
             _ = db.executemany(
                 "UPDATE holds SET expires_at = ? WHERE id = ?",
                 ((now + self.ttl, hold) for hold in extended),
@@ -419,7 +421,7 @@ class HoldStore:
     def holds_for(self, agent: AgentName) -> FrozenList[Held]:
         with transaction(self.path) as db:
             _purge(db, now=self.clock())
-            return FrozenList(
+            return FrozenList.of(
                 _holds(
                     db,
                     sql=HELD + " WHERE agent = ? ORDER BY id",
@@ -430,7 +432,7 @@ class HoldStore:
     def active(self) -> FrozenList[Held]:
         with transaction(self.path) as db:
             _purge(db, now=self.clock())
-            return FrozenList(
+            return FrozenList.of(
                 _holds(
                     db,
                     sql=HELD + " ORDER BY agent, id",
@@ -442,7 +444,7 @@ class HoldStore:
         now = self.clock()
         with transaction(self.path) as db:
             _purge(db, now=now)
-            items_holds = FrozenList(
+            items_holds = FrozenList.of(
                 _holds(
                     db,
                     sql=HELD,

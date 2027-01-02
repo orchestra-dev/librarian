@@ -25,17 +25,17 @@ from tests.recorded import RecordedIndexState, recorded_repo
 from tests.support import tracked_file
 lazy from tools.recordings import RecordingFiles
 
-LANGUAGES: Final = FrozenList((
+LANGUAGES: Final = FrozenList(
     ("py", imports_py_files()),
     ("ts", imports_ts_files()),
     ("rs", imports_rs_files()),
-))
+)
 RUST: Final = "rs"
 CRATE_ROOT: Final = "lib"
 
 
 def _files(tree: FileTree, language: str, *names: str) -> OrderedSequence[File]:
-    return FrozenList(
+    return FrozenList.of(
         tracked_file(tree, f"{name}.{language}") for name in names
     )
 
@@ -58,10 +58,9 @@ def test_imports_follow_imports_in_every_language(
     first = Exactly(file=tracked_file(tree, f"a.{language}"))
     everything = Under(directory=tree.root)
     closure = Union(
-        parts=FrozenList((
-            first,
-            Closure(step=Imports(of=first, within=everything)),
-        ))
+        parts=FrozenList(
+            first, Closure(step=Imports(of=first, within=everything))
+        )
     )
     roots = (CRATE_ROOT,) if language == RUST else ()
     assert found.selected(closure) == _files(
@@ -85,4 +84,4 @@ def test_a_name_links_only_to_files_the_caller_imports(tmp_path: Path) -> None:
             of=Exactly(file=tracked_file(tree, "a.py")),
             within=Under(directory=tree.root),
         )
-    ) == FrozenList((tracked_file(tree, "b.py"),))
+    ) == FrozenList(tracked_file(tree, "b.py"))

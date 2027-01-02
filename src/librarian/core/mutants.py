@@ -29,10 +29,10 @@ class MutantKeys:
 
     @property
     def noted(self) -> FrozenList[Key]:
-        return FrozenList((
+        return FrozenList(
             *self.kills.values(),
             *((self.full,) if isinstance(self.full, str) else ()),
-        ))
+        )
 
 
 @final
@@ -58,8 +58,8 @@ type Fate = Kept | TimedOut
 
 
 def mutations(changes: Iterable[Change]) -> OrderedSequence[Mutation]:
-    listed = FrozenList(changes)
-    return FrozenList(
+    listed = FrozenList.of(changes)
+    return FrozenList.of(
         Mutation(change=change, occurrence=listed[:index].count(change))
         for index, change in enumerate(listed)
     )
@@ -90,7 +90,7 @@ def kept(
     noted: OrderedMapping[Key, Noted | None],
     rejected: OrderedSet[Key] = NO_REJECTIONS,
 ) -> Kept | None:
-    usable = FrozenOrderedDict(
+    usable = FrozenOrderedDict.of_pairs(
         (test, key)
         for test, key in keys.kills.items()
         if (candidate := keys.tests.get(test)) is not None
@@ -138,7 +138,7 @@ def noting(
     *,
     commit: Commit,
 ) -> OrderedMapping[Key, Observed]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         pair
         for keys, fate in fates.items()
         for pair in _noting(keys, fate=fate, commit=commit)
@@ -158,14 +158,14 @@ def _mutant_keys(
             analyzers = keyed.plan.analyzers(unit)
             if analyzers is None:
                 return AlwaysRuns(
-                    limits=FrozenOrderedSet((Limit.SOURCE_COVERAGE,))
+                    limits=FrozenOrderedSet(Limit.SOURCE_COVERAGE)
                 )
             inputs = key_for(
                 unit,
                 reads=digested(reads, digests=keyed.digests),
                 analyzers=analyzers,
             )
-            tests = FrozenOrderedDict(
+            tests = FrozenOrderedDict.of_pairs(
                 (test, key)
                 for test in keyed.plan.covered.get(unit, FrozenList[Unit]())
                 if isinstance(key := keyed.tested.get(test), str)
@@ -174,12 +174,12 @@ def _mutant_keys(
                 full=full,
                 tests=tests,
                 inputs=inputs,
-                kills=FrozenOrderedDict(
+                kills=FrozenOrderedDict.of_pairs(
                     (
                         test,
                         key_for(
                             unit,
-                            reads=FrozenList((inputs, key)),
+                            reads=FrozenList(inputs, key),
                             analyzers=analyzers,
                         ),
                     )
@@ -197,7 +197,7 @@ def keyed_mutants(
     pins: Pins,
 ) -> OrderedMapping[Unit, MutantKeys | Unkeyable]:
     key_for = unit_keyer(pins)
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (
             unit,
             _mutant_keys(

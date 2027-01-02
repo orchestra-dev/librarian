@@ -33,13 +33,13 @@ class Coverage:
 
 
 def coverage(parts: Iterable[Coverage]) -> Coverage:
-    given = FrozenList(parts)
-    executions = FrozenList(
+    given = FrozenList.of(parts)
+    executions = FrozenList.of(
         sorted(stamp for item in given for stamp in item.executions)
     )
     if not executions:
         return Coverage()
-    bindings = FrozenList(
+    bindings = FrozenList.of(
         sorted(stamp for item in given for stamp in item.bindings)
     )
     return Coverage(executions=executions, bindings=bindings)
@@ -96,7 +96,7 @@ class Refused(Enum):
 def combined(
     contributions: Iterable[Contribution],
 ) -> Coverage | Refused:
-    groups = FrozenList(contributions)
+    groups = FrozenList.of(contributions)
     covered = coverage(item.coverage for item in groups)
     if (
         not groups

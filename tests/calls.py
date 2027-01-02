@@ -24,7 +24,7 @@ class Call:
 
 
 def call(method: str, *arguments: object) -> Call:
-    return Call(method=method, arguments=FrozenList(arguments))
+    return Call(method=method, arguments=FrozenList.of(arguments))
 
 
 @final
@@ -39,4 +39,4 @@ class CallLog:
         return self._calls
 
     def add(self, method: str, *arguments: object) -> None:
-        self._calls = FrozenList((*self._calls, call(method, *arguments)))
+        self._calls = FrozenList(*self._calls, call(method, *arguments))

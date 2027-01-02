@@ -3,13 +3,14 @@ from typing import Final
 
 from pygit2 import Commit, Repository, Tree
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 lazy from std.collections import OrderedSequence
 
 from librarian.core import holds
 from librarian.core.keys import Key
 from librarian.core.observations import Refused, Synced
 from librarian.core.outcomes import NonDeterministic, Observed, Passed
+from librarian.core.recordings import CaseRecording, Recording
 from librarian.shell.infrastructure.notes.store import (
     LOCAL_OUTCOMES,
     RUNS,
@@ -40,7 +41,7 @@ THREE: Final = 3
 
 def test_writing_the_same_recording_twice_adds_nothing(clones: Clones) -> None:
     store = RecordingNotes(repository=clones.ours, clock=FakeClock(now=1))
-    store.put(FrozenList((NOTED_RECORDING,)))
+    store.put(FrozenList(NOTED_RECORDING))
     tip = note_repositories.tip(clones.ours)
     later = RecordingNotes(repository=clones.ours, clock=FakeClock(now=10))
     later.put((NOTED_RECORDING,))
@@ -50,14 +51,13 @@ def test_writing_the_same_recording_twice_adds_nothing(clones: Clones) -> None:
 def test_run_notes_ignore_traversal_order(
     clones: Clones,
 ) -> None:
-    symbols = FrozenOrderedSet(reversed(SHOP))
-    opened = FrozenOrderedSet(reversed(DATA))
-    reordered = replace(
+    symbols = FrozenOrderedSet.of(reversed(SHOP))
+    opened = FrozenOrderedSet.of(reversed(DATA))
+    reordered = amend(
         SHOP_CASE,
-        symbols=symbols,
-        opened=opened,
+        to(CaseRecording, symbols=symbols, opened=opened),
     )
-    second = replace(SHOP_RECORDING, cases=FrozenList((reordered,)))
+    second = amend(SHOP_RECORDING, to(Recording, cases=FrozenList(reordered)))
     store = RecordingNotes(repository=clones.ours)
     store.put((SHOP_RECORDING,))
     tip = note_repositories.tip(clones.ours)
@@ -69,18 +69,18 @@ def test_a_log_keeps_every_value_added(clones: Clones) -> None:
     about = note_repositories.about(clones.ours, "a")
     log = note_repositories.runs(clones.ours)
     assert log.get(about) == FrozenList[int]()
-    log.add(FrozenOrderedDict(((about, 1),)))
-    log.add(FrozenOrderedDict(((about, 2),)))
-    assert log.get(about) == FrozenList((1, 2))
+    log.add(FrozenOrderedDict((about, 1)))
+    log.add(FrozenOrderedDict((about, 2)))
+    assert log.get(about) == FrozenList(1, 2)
 
 
 def test_two_clones_that_sync_end_with_the_same_notes(clones: Clones) -> None:
     shared = note_repositories.about(clones.ours, "shared")
     ours = note_repositories.about(clones.ours, "ours")
     note_repositories.runs(clones.ours).add(
-        FrozenOrderedDict(((shared, 4), (ours, 1)))
+        FrozenOrderedDict((shared, 4), (ours, 1))
     )
-    note_repositories.runs(clones.theirs).add(FrozenOrderedDict(((shared, 5),)))
+    note_repositories.runs(clones.theirs).add(FrozenOrderedDict((shared, 5)))
     for repository in (clones.ours, clones.theirs, clones.ours):
         assert sync(
             repository,
@@ -120,7 +120,8 @@ def test_sync_keeps_all_run_lines_in_one_parentless_commit(
     for value in range(THREE):
         log.add(
             FrozenOrderedDict((
-                (note_repositories.about(clones.ours, "a"), value),
+                note_repositories.about(clones.ours, "a"),
+                value,
             ))
         )
     _ = sync(
@@ -133,7 +134,8 @@ def test_sync_keeps_all_run_lines_in_one_parentless_commit(
     for later in range(THREE):
         log.add(
             FrozenOrderedDict((
-                (note_repositories.about(clones.ours, "b"), later),
+                note_repositories.about(clones.ours, "b"),
+                later,
             ))
         )
     _ = sync(
@@ -143,21 +145,19 @@ def test_sync_keeps_all_run_lines_in_one_parentless_commit(
         environment=LOCAL_ENVIRONMENT,
     )
     assert note_repositories.history(clones.remote) == 1
-    assert log.get(note_repositories.about(clones.ours, "b")) == FrozenList(
+    assert log.get(note_repositories.about(clones.ours, "b")) == FrozenList.of(
         range(THREE)
     )
     assert note_repositories.runs(clones.remote).get(
         note_repositories.about(clones.ours, "a")
-    ) == FrozenList(range(THREE))
+    ) == FrozenList.of(range(THREE))
 
 
 def test_sync_reuses_the_published_snapshot_for_identical_run_lines(
     clones: Clones,
 ) -> None:
     log = note_repositories.runs(clones.ours)
-    log.add(
-        FrozenOrderedDict(((note_repositories.about(clones.ours, "a"), 1),))
-    )
+    log.add(FrozenOrderedDict((note_repositories.about(clones.ours, "a"), 1)))
     assert sync(
         clones.ours,
         kinds=RUN_NOTES,
@@ -192,7 +192,7 @@ def test_sync_reuses_the_published_snapshot_for_identical_run_lines(
 def test_fetch_keeps_local_notes_without_sending_them(clones: Clones) -> None:
     theirs = note_repositories.about(clones.theirs, "theirs")
     ours = note_repositories.about(clones.ours, "ours")
-    note_repositories.runs(clones.ours).add(FrozenOrderedDict(((ours, 1),)))
+    note_repositories.runs(clones.ours).add(FrozenOrderedDict((ours, 1)))
 
     def receive() -> None:
         assert fetched(
@@ -204,9 +204,7 @@ def test_fetch_keeps_local_notes_without_sending_them(clones: Clones) -> None:
 
     receive()
     assert note_repositories.tip(clones.remote) is None
-    note_repositories.runs(clones.theirs).add(
-        FrozenOrderedDict(((theirs, TWO),))
-    )
+    note_repositories.runs(clones.theirs).add(FrozenOrderedDict((theirs, TWO)))
     assert sync(
         clones.theirs,
         kinds=RUN_NOTES,
@@ -223,9 +221,9 @@ def test_fetch_keeps_local_notes_without_sending_them(clones: Clones) -> None:
 
 def test_an_outcome_is_written_once_per_key(clones: Clones) -> None:
     outcomes = Outcomes(repository=clones.ours)
-    outcomes.put(FrozenOrderedDict(((UNIT, FAILED),)))
+    outcomes.put(FrozenOrderedDict((UNIT, FAILED)))
     later = Observed(outcome=FAILED.outcome, commit=holds.Commit("c3"))
-    outcomes.put(FrozenOrderedDict(((UNIT, later),)))
+    outcomes.put(FrozenOrderedDict((UNIT, later)))
     assert note_repositories.outcome(clones.ours) == FAILED
 
 
@@ -236,7 +234,7 @@ UNWANTED: Final = 20
 
 
 def _many(prefix: str, count: int) -> OrderedSequence[Key]:
-    return FrozenList(Key(f"{prefix}{index:060}") for index in range(count))
+    return FrozenList.of(Key(f"{prefix}{index:060}") for index in range(count))
 
 
 def test_the_outcomes_of_many_keys_read_back_in_one_pass(
@@ -245,21 +243,21 @@ def test_the_outcomes_of_many_keys_read_back_in_one_pass(
     wanted = _many("a", MANY_KEYS)
     outcomes = Outcomes(repository=clones.ours)
     outcomes.put(
-        FrozenOrderedDict(
+        FrozenOrderedDict.of_pairs(
             (key, PASSED) for key in (*wanted, *_many("b", UNWANTED))
         )
     )
     failed, flaky, unknown = Key("f" * 64), Key("e" * 64), Key("d" * 64)
-    outcomes.put(FrozenOrderedDict(((failed, FAILED),)))
-    outcomes.put(FrozenOrderedDict(((flaky, FAILED),)))
-    outcomes.put(FrozenOrderedDict(((flaky, PASSED),)))
-    asked = FrozenList((*wanted, failed, flaky, unknown))
+    outcomes.put(FrozenOrderedDict((failed, FAILED)))
+    outcomes.put(FrozenOrderedDict((flaky, FAILED)))
+    outcomes.put(FrozenOrderedDict((flaky, PASSED)))
+    asked = FrozenList(*wanted, failed, flaky, unknown)
     found = outcomes.noted(asked)
-    assert FrozenList(found) == asked
+    assert FrozenList.of(found) == asked
     assert all(found.get(key) == PASSED for key in wanted)
     assert found.get(failed) == FAILED
     assert found.get(flaky) == NonDeterministic(
-        observed=FrozenList((FAILED, PASSED))
+        observed=FrozenList(FAILED, PASSED)
     )
     assert found.get(unknown) is None
     notes = clones.ours.lookup_reference(LOCAL_OUTCOMES).peel(Tree)
@@ -269,18 +267,19 @@ def test_the_outcomes_of_many_keys_read_back_in_one_pass(
 def test_a_reader_observes_changes_to_the_outcomes_ref(clones: Clones) -> None:
     outcomes = Outcomes(repository=clones.ours)
     assert outcomes.noted((UNIT,)).get(UNIT) is None
-    outcomes.put(FrozenOrderedDict(((UNIT, PASSED),)))
+    outcomes.put(FrozenOrderedDict((UNIT, PASSED)))
     assert outcomes.noted((UNIT,)).get(UNIT) == PASSED
-    outcomes.put(FrozenOrderedDict(((UNIT, FAILED),)))
+    outcomes.put(FrozenOrderedDict((UNIT, FAILED)))
     assert isinstance(outcomes.noted((UNIT,)).get(UNIT), NonDeterministic)
     clones.ours.references.delete(LOCAL_OUTCOMES)
     assert outcomes.noted((UNIT,)).get(UNIT) is None
 
 
 def test_no_outcomes_noted_reads_every_key_as_none(clones: Clones) -> None:
-    keys = FrozenList((UNIT,))
+    keys = FrozenList(UNIT)
     assert Outcomes(repository=clones.ours).noted(keys) == FrozenOrderedDict((
-        (UNIT, None),
+        UNIT,
+        None,
     ))
 
 
@@ -292,15 +291,13 @@ def test_many_outcomes_observed_at_once_write_one_notes_commit(
 ) -> None:
     outcomes = Outcomes(repository=clones.ours)
     same, changed = Key("f" * 64), Key("e" * 64)
-    outcomes.put(FrozenOrderedDict(((same, PASSED), (changed, FAILED))))
+    outcomes.put(FrozenOrderedDict((same, PASSED), (changed, FAILED)))
     before = clones.ours.lookup_reference(LOCAL_OUTCOMES).target
     again = Observed(outcome=Passed(), commit=holds.Commit("c9"))
     fresh = _many("a", OBSERVED_AT_ONCE - 2)
-    observed = FrozenOrderedDict((
-        *((key, PASSED) for key in fresh),
-        (same, again),
-        (changed, PASSED),
-    ))
+    observed = FrozenOrderedDict(
+        *((key, PASSED) for key in fresh), (same, again), (changed, PASSED)
+    )
     outcomes.put(observed)
     after = clones.ours.lookup_reference(LOCAL_OUTCOMES).peel(Commit)
     assert after.id != before
@@ -309,16 +306,16 @@ def test_many_outcomes_observed_at_once_write_one_notes_commit(
     assert all(found.get(key) == PASSED for key in fresh)
     assert found.get(same) == PASSED
     assert found.get(changed) == NonDeterministic(
-        observed=FrozenList((FAILED, PASSED))
+        observed=FrozenList(FAILED, PASSED)
     )
 
 
 def test_outcomes_already_noted_write_no_notes_commit(clones: Clones) -> None:
     outcomes = Outcomes(repository=clones.ours)
-    outcomes.put(FrozenOrderedDict(((UNIT, FAILED),)))
+    outcomes.put(FrozenOrderedDict((UNIT, FAILED)))
     before = clones.ours.lookup_reference(LOCAL_OUTCOMES).target
     later = Observed(outcome=FAILED.outcome, commit=holds.Commit("c3"))
-    outcomes.put(FrozenOrderedDict(((UNIT, later),)))
+    outcomes.put(FrozenOrderedDict((UNIT, later)))
     assert clones.ours.lookup_reference(LOCAL_OUTCOMES).target == before
     assert note_repositories.outcome(clones.ours) == FAILED
 
@@ -332,16 +329,16 @@ KEYS_PER_WRITER: Final = 10
 def _written_alone(repository: str, prefix: str) -> None:
     outcomes = Outcomes(repository=Repository(repository))
     for key in _many(prefix, KEYS_PER_WRITER):
-        outcomes.put(FrozenOrderedDict(((key, PASSED),)))
+        outcomes.put(FrozenOrderedDict((key, PASSED)))
 
 
 def test_processes_observing_at_once_keep_every_outcome(clones: Clones) -> None:
-    prefixes = FrozenList(f"{writer:x}" for writer in range(WRITERS))
+    prefixes = FrozenList.of(f"{writer:x}" for writer in range(WRITERS))
     with ProcessPoolExecutor(WRITERS) as pool:
-        _ = FrozenList(
+        _ = FrozenList.of(
             pool.map(_written_alone, (clones.ours.path,) * WRITERS, prefixes)
         )
-    keys = FrozenList(
+    keys = FrozenList.of(
         key for prefix in prefixes for key in _many(prefix, KEYS_PER_WRITER)
     )
     found = Outcomes(repository=Repository(clones.ours.path)).noted(keys)
@@ -354,13 +351,13 @@ def test_private_outcomes_keep_rejections_inside_their_own_run(
     local = Outcomes(repository=clones.ours)
     queue = Outcomes.private(clones.ours, name="queue/one")
     next_run = Outcomes.private(clones.ours, name="queue/two")
-    queue.put(FrozenOrderedDict(((UNIT, PASSED),)))
+    queue.put(FrozenOrderedDict((UNIT, PASSED)))
     assert entry(queue.noted((UNIT,)), UNIT) == PASSED
     queue.reject_reads((UNIT,))
     assert queue.noted((UNIT,)).get(UNIT) is None
-    assert queue.rejected_reads((UNIT,)) == FrozenOrderedSet((UNIT,))
+    assert queue.rejected_reads((UNIT,)) == FrozenOrderedSet(UNIT)
     for other in (local, next_run):
         assert not other.rejected_reads((UNIT,))
         assert other.noted((UNIT,)).get(UNIT) is None
-    next_run.put(FrozenOrderedDict(((UNIT, PASSED),)))
+    next_run.put(FrozenOrderedDict((UNIT, PASSED)))
     assert entry(next_run.noted((UNIT,)), UNIT) == PASSED

@@ -9,7 +9,7 @@ lazy from collections.abc import Callable, Generator, Iterable, Iterator
 from std.codec import Json, Tags
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.consumers import related
-from std.record import record, replace, stateful
+from std.record import amend, record, stateful, to
 from std.result import raised
 lazy from std.collections import OrderedMapping
 
@@ -54,7 +54,7 @@ def stored_users(users: ImportUsers) -> str | None:
         case WholeModule():
             return None
         case UsedBy(symbols=symbols):
-            names = FrozenList(symbol.to_text() for symbol in symbols)
+            names = FrozenList.of(symbol.to_text() for symbol in symbols)
             return raised(Json.render(names))
         case _:
             assert_never(users)
@@ -111,22 +111,22 @@ class FileRows:
 
     @classmethod
     def of(cls, path: RepoPath, *, contents: ParsedFile) -> FileRows:
-        readers = FrozenList(map(str, contents.position_readers))
+        readers = FrozenList.of(map(str, contents.position_readers))
         return cls(
             path=SyncedFilePath(str(path)),
-            symbols=FrozenList(
+            symbols=FrozenList.of(
                 _Symbol.of(symbol) for symbol in contents.symbols
             ),
-            names=FrozenList(
+            names=FrozenList.of(
                 (str(row.src), row.name) for row in contents.names
             ),
-            literals=FrozenList(
+            literals=FrozenList.of(
                 (str(src), literal)
                 for src, literals in contents.literals.items()
                 for literal in literals
             ),
             readers=readers,
-            imports=FrozenList(
+            imports=FrozenList.of(
                 _Import(
                     owner=str(row.owner),
                     target=row.target,
@@ -137,10 +137,10 @@ class FileRows:
                 )
                 for row in contents.imports
             ),
-            fixtures=FrozenList(
+            fixtures=FrozenList.of(
                 (str(fixture.id), fixture.name) for fixture in contents.fixtures
             ),
-            requests=FrozenList(
+            requests=FrozenList.of(
                 _Request(
                     requester=str(request.requester),
                     name=request.name,
@@ -214,7 +214,7 @@ class _SharedParse:
             return
         _, node = result.addition
         if len(node.data) <= MAX_ROW_BYTES:
-            self.cached = replace(result, parses=0)
+            self.cached = amend(result, to(_File, parses=0))
 
     def read(self, path: RepoPath, data: bytes) -> _File:
         with self.lock:
@@ -282,8 +282,8 @@ def files_for(
     parser: Digest | None,
 ) -> Files:
     private = _SourceRows(parser=parser, prepared=prepared, project=None)
-    shared = replace(private, project=_PROJECT.get())
-    found = FrozenOrderedDict(
+    shared = amend(private, to(_SourceRows, project=_PROJECT.get()))
+    found = FrozenOrderedDict.of_pairs(
         (
             file.path,
             _file(
@@ -299,7 +299,7 @@ def files_for(
         for file in files
         if isinstance(path := parse_path(file.path), RepoPath)
     )
-    if additions := FrozenOrderedDict(
+    if additions := FrozenOrderedDict.of_pairs(
         file.addition
         for path, file in found.items()
         if (status is None or path not in status.untracked)
@@ -313,8 +313,8 @@ def files_for(
             objects=additions.values(),
         )
     return Files(
-        rows=FrozenList(file.rows for file in found.values()),
-        nodes=FrozenOrderedDict(
+        rows=FrozenList.of(file.rows for file in found.values()),
+        nodes=FrozenOrderedDict.of_pairs(
             (str(path), file.id) for path, file in found.items()
         ),
         parsed=sum(file.parses for file in found.values()),
@@ -392,15 +392,15 @@ def _indexed_files(
         )
         for edge in loaded.edges
     ) ^ related()
-    paths = FrozenOrderedSet(
+    paths = FrozenOrderedSet.of(
         chain((item.path for item in loaded.meta.files), symbols, edges)
     )
     return (
         (
             SyncedFilePath(str(path)),
             IndexedFile(
-                definitions=FrozenList(symbols.get(path, ())),
-                references=FrozenList(edges.get(path, ())),
+                definitions=FrozenList.of(symbols.get(path, ())),
+                references=FrozenList.of(edges.get(path, ())),
             ),
         )
         for path in paths
@@ -456,11 +456,11 @@ def _revised(
             case digest:
                 prior = restored(store, digest, codec=INDEXED)
         versions = symbol_hashes(symbols)
-        covered = FrozenOrderedSet(item.symbol for item in prior.definitions)
+        covered = FrozenOrderedSet.of(item.symbol for item in prior.definitions)
         yield (
             path,
             IndexedFile(
-                definitions=FrozenList(
+                definitions=FrozenList.of(
                     _Hashes.of(item)
                     for item in versions
                     if str(item.id) in covered
@@ -495,28 +495,28 @@ def index_for(
         if isinstance(source, IndexDocuments)
         else Analysis(contents=source)
     )
-    kept = FrozenOrderedDict(_kept(store, source, previous=prior))
+    kept = FrozenOrderedDict.of_pairs(_kept(store, source, previous=prior))
     entries = chain(
         _indexed_files(selection),
         _revised(store, selection=selection, kept=kept),
     )
-    files = FrozenOrderedDict(entries)
-    nodes = FrozenOrderedDict(
+    files = FrozenOrderedDict.of_pairs(entries)
+    nodes = FrozenOrderedDict.of_pairs(
         (path, Object.encoded(file, codec=INDEXED))
         for path, file in files.items()
     )
-    updated = kept | FrozenOrderedDict(
+    updated = kept | FrozenOrderedDict.of_pairs(
         (path, node.id) for path, node in nodes.items()
     )
     ordered_indexed_grammars = sorted(indexed_grammars(source.meta))
     ordered_items = sorted(updated.items())
     index = Index(
         grammars=" ".join(ordered_indexed_grammars),
-        files=FrozenOrderedDict(ordered_items),
+        files=FrozenOrderedDict.of_pairs(ordered_items),
     )
     root = Object.encoded(index, codec=INDEX)
     if stamp is not None:
-        roots = FrozenOrderedDict(selection.roots(stamp, index=root))
+        roots = FrozenOrderedDict.of_pairs(selection.roots(stamp, index=root))
         objects = chain(selection.objects, nodes.values(), roots.values())
         store.publish(
             (

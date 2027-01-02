@@ -30,5 +30,5 @@ def merged(ours: str, *, theirs: str) -> str:
     if not ours:
         return theirs
     combined_splitlines = chain(ours.splitlines(), theirs.splitlines())
-    lines = FrozenOrderedSet(combined_splitlines)
+    lines = FrozenOrderedSet.of(combined_splitlines)
     return "".join(f"{line}\n" for line in sorted(lines))

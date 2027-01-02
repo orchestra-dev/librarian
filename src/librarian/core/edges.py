@@ -30,7 +30,7 @@ class EdgeKind(StrEnum):
         return self is not EdgeKind.MEMBER
 
 
-ALL_KINDS: Final = FrozenOrderedSet(EdgeKind)
+ALL_KINDS: Final = FrozenOrderedSet.of(EdgeKind)
 
 
 class Site(StrEnum):
@@ -38,7 +38,7 @@ class Site(StrEnum):
     BODY = auto()
 
 
-ALL_SITES: Final = FrozenOrderedSet(Site)
+ALL_SITES: Final = FrozenOrderedSet.of(Site)
 
 
 class Evidence(StrEnum):
@@ -77,9 +77,9 @@ def of_kinds(
     *,
     kinds: OrderedSequence[EdgeKind] | None,
 ) -> FrozenList[Edge]:
-    wanted = FrozenOrderedSet(kinds) if kinds is not None else None
+    wanted = FrozenOrderedSet.of(kinds) if kinds is not None else None
     ordered = sorted(
         (edge for edge in edges if wanted is None or edge.kind in wanted),
         key=attrgetter("src", "dst", "kind"),
     )
-    return FrozenList(ordered)
+    return FrozenList.of(ordered)

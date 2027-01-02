@@ -3,7 +3,7 @@ lazy from pathlib import Path
 
 import pytest
 from std.collections import FrozenList
-from std.record import replace
+from std.record import amend, to
 
 from librarian.core import units
 from librarian.core.dependency_graph import Resolution
@@ -97,8 +97,9 @@ def test_recording_rejects_drift_and_conflicting_bindings_before_advancing(
                 files=(FILE,),
                 observation=observation,
             )
-        new_observation = replace(
-            observation, snapshot=revision_sources.snapshot(OTHER)
+        new_observation = amend(
+            observation,
+            to(Observation, snapshot=revision_sources.snapshot(OTHER)),
         )
         with pytest.raises(StaleRootError, match="views/"):
             _ = history.record(
@@ -134,14 +135,14 @@ def test_a_checkout_keeps_the_link_itself_and_the_executable_bit(
             files=source_files(tmp_path, paths),
         )
         assert history.revision(first).source != history.revision(second).source
-        assert history.files(first) == FrozenList((
+        assert history.files(first) == FrozenList(
             SourceFile(
                 path=repo_path("link"), mode=Mode.SYMLINK, data=b"../missing"
             ),
             SourceFile(
                 path=repo_path("run"), mode=Mode.EXECUTABLE, data=FILE.data
             ),
-        ))
+        )
 
 
 def _interrupted(item: Object) -> Iterator[Object]:
@@ -158,7 +159,9 @@ def _atomic(store: Store) -> None:
     with pytest.raises(InterruptedError):
         store.publish((advance,), objects=_interrupted(new))
     with pytest.raises(HistoryError, match="Damaged"):
-        store.publish((advance,), objects=(replace(new, data=old.data),))
+        store.publish(
+            (advance,), objects=(amend(new, to(Object, data=old.data)),)
+        )
     with pytest.raises(HistoryError, match="Missing"):
         store.publish((advance,), objects=())
     assert store.target(create.name) == old.id
@@ -166,7 +169,7 @@ def _atomic(store: Store) -> None:
         _ = store.read(new.id)
     store.publish((advance,), objects=(new,))
     with pytest.raises(StaleRootError, match="heads/main"):
-        store.publish((replace(advance, target=old.id),), objects=())
+        store.publish((amend(advance, to(Update, target=old.id)),), objects=())
     assert store.target(create.name) == new.id
     assert store.read(old.id) == old.data
 
@@ -183,7 +186,7 @@ def test_a_supplied_object_cannot_hide_damage_in_the_stored_copy(
 ) -> None:
     shared = Object.of(b"shared")
     left = Update(name="left", expected=None, target=shared.id)
-    right = replace(left, name="right")
+    right = amend(left, to(Update, name="right"))
     with connect(tmp_path / "store.db") as db:
         store = SQLiteHistory(db=db)
         store.publish((), objects=(shared,))
@@ -231,7 +234,9 @@ def test_unresolved_evidence_is_visible_but_is_not_a_resolved_call(
         evidence=Evidence.NAME,
     )
     unknown = symbol("shop.py::unknown")
-    missing = replace(guess, src=unknown, dst=ORIGINAL, evidence=Evidence.SCIP)
+    missing = amend(
+        guess, to(Edge, src=unknown, dst=ORIGINAL, evidence=Evidence.SCIP)
+    )
     snapshot = revision_sources.snapshot(extra=(guess, missing))
     with History.sqlite(tmp_path / "revision_sources.sqlite3") as history:
         assert history.current("main", context="py") is None

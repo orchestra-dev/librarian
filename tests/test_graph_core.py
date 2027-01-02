@@ -49,11 +49,11 @@ def test_a_target_kind_names_the_edge_kind() -> None:
 
 
 def test_name_edges_point_from_the_symbol_to_each_other_target() -> None:
-    targets = FrozenList((
+    targets = FrozenList(
         function_named("b.py::helper"),
         class_named("b.py::Model"),
         function_named("a.py::run"),
-    ))
+    )
     run, path = symbol("a.py::run"), repo_path("a.py")
     model = Edge(
         src=run,
@@ -69,14 +69,13 @@ def test_name_edges_point_from_the_symbol_to_each_other_target() -> None:
         path=path,
         evidence=Evidence.NAME,
     )
-    assert edges_from_names(run, targets=targets, kinds=None) == FrozenList((
-        model,
-        helper,
-    ))
-    calls = edges_from_names(
-        run, targets=targets, kinds=FrozenList((EdgeKind.CALL,))
+    assert edges_from_names(run, targets=targets, kinds=None) == FrozenList(
+        model, helper
     )
-    assert calls == FrozenList((helper,))
+    calls = edges_from_names(
+        run, targets=targets, kinds=FrozenList(EdgeKind.CALL)
+    )
+    assert calls == FrozenList(helper)
 
 
 def test_a_walk_of_depth_zero_goes_nowhere() -> None:
@@ -88,11 +87,11 @@ def test_a_walk_of_depth_zero_goes_nowhere() -> None:
 
 def test_a_step_reaches_new_users_and_remembers_them() -> None:
     a, b, z = symbols("a.py::a", "b.py::b", "z.py::z")
-    initial = start_walk(FrozenList((a, z)), depth=None)
+    initial = start_walk(FrozenList(a, z), depth=None)
     walk = step(initial, users=(b, b, z), depth=None)
-    assert walk.reached == FrozenOrderedDict(((b, 1),))
-    assert walk.seen == FrozenOrderedSet((a, z, b))
-    assert walk.frontier == FrozenList((b,))
+    assert walk.reached == FrozenOrderedDict((b, 1))
+    assert walk.seen == FrozenOrderedSet(a, z, b)
+    assert walk.frontier == FrozenList(b)
 
 
 def test_the_path_ends_at_the_first_separator() -> None:
@@ -102,14 +101,13 @@ def test_the_path_ends_at_the_first_separator() -> None:
 
 
 def test_indexers_match_by_suffix_or_file_name() -> None:
-    assert wanted(FrozenList(("src/a.py", "Cargo.toml"))) == FrozenList((
-        PYTHON,
-        RUST,
-    ))
-    assert wanted(FrozenList(("app.ts",))) == FrozenList((TYPESCRIPT,))
-    assert wanted(FrozenList(("app.mjs",))) == FrozenList((TYPESCRIPT,))
-    assert wanted(FrozenList(("app.cjs",))) == FrozenList((TYPESCRIPT,))
-    assert not wanted(FrozenList(("README.md",)))
+    assert wanted(FrozenList("src/a.py", "Cargo.toml")) == FrozenList(
+        PYTHON, RUST
+    )
+    assert wanted(FrozenList("app.ts")) == FrozenList(TYPESCRIPT)
+    assert wanted(FrozenList("app.mjs")) == FrozenList(TYPESCRIPT)
+    assert wanted(FrozenList("app.cjs")) == FrozenList(TYPESCRIPT)
+    assert not wanted(FrozenList("README.md"))
 
 
 def test_rust_runs_only_for_manifests_rust_analyzer_finds_from_the_root() -> (
@@ -126,22 +124,22 @@ def test_rust_runs_only_for_manifests_rust_analyzer_finds_from_the_root() -> (
         has_tsconfig=TsconfigPresence.PRESENT,
         has_uv_lock=UvLockPresence.ABSENT,
     ) == IndexPlan(
-        python_files=FrozenList((PythonSourcePath("src/a.py"),)),
+        python_files=FrozenList(PythonSourcePath("src/a.py")),
         project="app",
         setup=FrozenList(),
-        commands=FrozenList((PYTHON.command,)),
+        commands=FrozenList(PYTHON.command),
         environment=None,
         tsconfig=None,
     )
-    assert wanted(FrozenList(("rust/Cargo.toml",))) == FrozenList((RUST,))
+    assert wanted(FrozenList("rust/Cargo.toml")) == FrozenList(RUST)
 
 
 def test_rust_source_is_covered_without_starting_a_project() -> None:
     source = "example.rs"
     assert indexed(source)
-    assert not wanted(FrozenList((source,)))
-    assert wanted(FrozenList((source, "app.ts"))) == FrozenList((TYPESCRIPT,))
-    assert wanted(FrozenList((source, "Cargo.toml"))) == FrozenList((RUST,))
+    assert not wanted(FrozenList(source))
+    assert wanted(FrozenList(source, "app.ts")) == FrozenList(TYPESCRIPT)
+    assert wanted(FrozenList(source, "Cargo.toml")) == FrozenList(RUST)
 
 
 def test_typescript_reads_a_workdir_tsconfig_only_when_missing() -> None:
@@ -202,9 +200,9 @@ def test_the_workdir_tsconfig_includes_the_checkout_and_its_types() -> None:
     ) == TypescriptConfig(
         compiler_options=CompilerOptions(
             allow_js=JavaScript.ALLOWED,
-            type_roots=FrozenList(("/repo/node_modules/@types",)),
+            type_roots=FrozenList("/repo/node_modules/@types"),
         ),
-        include=FrozenList(("/repo/**/*",)),
+        include=FrozenList("/repo/**/*"),
     )
 
 
@@ -243,14 +241,10 @@ def test_every_language_in_the_checkout_plans_its_pinned_indexer() -> None:
         has_tsconfig=TsconfigPresence.PRESENT,
         has_uv_lock=UvLockPresence.ABSENT,
     ) == IndexPlan(
-        python_files=FrozenList((PythonSourcePath("src/a.py"),)),
+        python_files=FrozenList(PythonSourcePath("src/a.py")),
         project="app",
         setup=RUST.setup,
-        commands=FrozenList((
-            PYTHON.command,
-            TYPESCRIPT.command,
-            RUST.command,
-        )),
+        commands=FrozenList(PYTHON.command, TYPESCRIPT.command, RUST.command),
         environment=None,
         tsconfig=None,
     )
@@ -281,8 +275,8 @@ def test_pyright_imports_the_checkout_roots_through_the_link() -> None:
         ),
     ) == PyrightConfig(
         python_version="3.12",
-        include=FrozenList(("checkout",)),
-        extra_paths=FrozenList(
+        include=FrozenList("checkout"),
+        extra_paths=FrozenList.of(
             map(PythonSearchPath, ("checkout", "checkout/packages/a/src"))
         ),
     )

@@ -51,7 +51,7 @@ def _decision(
             return (
                 Decision.REUSED
                 if prior
-                and FrozenList(case.node for case in prior) == unit.cases
+                and FrozenList.of(case.node for case in prior) == unit.cases
                 else Decision.INVENTORY_CHANGED
             )
         case _:
@@ -64,7 +64,7 @@ def plan(
     noted: OrderedMapping[Key, Noted | None],
     previous: OrderedMapping[Key, FrozenList[CaseResult]],
 ) -> OrderedMapping[str, Decision]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (unit.node, _decision(unit, noted=noted, previous=previous))
         for unit in units
     )

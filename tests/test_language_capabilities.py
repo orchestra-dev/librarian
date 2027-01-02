@@ -3,7 +3,7 @@ from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.consumers import related
-from std.record import replace
+from std.record import amend, to
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core.capabilities import (
@@ -25,6 +25,7 @@ from librarian.core.declarations import (
     ActionName,
     AlwaysRuns,
     BuildAction,
+    Declarations,
     Limit,
     Product,
 )
@@ -48,13 +49,14 @@ from librarian.core.keys import (
     IndexerMissing,
     Invocation,
     NoIndex,
+    Pins,
     Snapshot,
     Version,
     without_names,
 )
 from librarian.core.packages import NO_PACKAGES, PackageName
 from librarian.core.reaches import ReadAnalysis
-from librarian.core.scip import index_meta
+from librarian.core.scip import IndexerPin, index_meta
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract, signature_of
 from librarian.core.tree import ROOT, file_tree
@@ -97,15 +99,17 @@ TEST: Final = "tests/test_lib.py"
 RUST: Final = "src/lib.rs"
 ISOLATED: Final = "isolated.py"
 CARGO_TEST: Final = Invocation(
-    arguments=FrozenList(("cargo", "test", "--features", "discount"))
+    arguments=FrozenList("cargo", "test", "--features", "discount")
 )
 DISCOUNT_INDEX: Final = b"discounted SCIP index"
 VALUE: Final = "def value() -> int:\n    return 1\n"
 PROFILE: Final = RunnerProfile(
     recipe=repo_path("runner.toml"),
-    inputs=FrozenOrderedDict((effect, FixedInput()) for effect in InputEffect),
+    inputs=FrozenOrderedDict.of_pairs(
+        (effect, FixedInput()) for effect in InputEffect
+    ),
 )
-SOURCE: Final = FrozenOrderedDict((
+SOURCE: Final = FrozenOrderedDict(
     ("runner.toml", "runner = 'isolated'\n"),
     (APP, "from lib import value\ndef use() -> int:\n    return value()\n"),
     (LIB, VALUE),
@@ -116,8 +120,8 @@ SOURCE: Final = FrozenOrderedDict((
     ),
     (RUST, "pub fn add() -> i32 { 1 }\n"),
     ("Cargo.toml", "[package]\nname = 'example'\n"),
-))
-PLAN: Final = detected(FrozenList(SOURCE), project="example")
+)
+PLAN: Final = detected(FrozenList.of(SOURCE), project="example")
 
 
 def _imports(texts: OrderedMapping[str, str]) -> OrderedSequence[FileImport]:
@@ -126,7 +130,7 @@ def _imports(texts: OrderedMapping[str, str]) -> OrderedSequence[FileImport]:
         for path, text in texts.items()
         if not path.endswith(".toml")
     )
-    return FrozenList(
+    return FrozenList.of(
         resolved(
             (row for parsed in sources for row in imported_paths(parsed)),
             files=texts,
@@ -158,28 +162,28 @@ def _snapshot(
     value: str = VALUE,
     rust_edge: Evidence = Evidence.NAME,
 ) -> Snapshot:
-    texts = FrozenOrderedDict(
+    texts = FrozenOrderedDict.of_pairs(
         (library if path == LIB else path, value if path == LIB else data)
         for path, data in SOURCE.items()
     )
-    items = FrozenList(map(repo_path, texts))
+    items = FrozenList.of(map(repo_path, texts))
     tree = file_tree(items)
     imports = import_graph(_imports(texts), tree=tree)
     return Snapshot(
         tree=tree,
-        files=FrozenOrderedDict(
+        files=FrozenOrderedDict.of_pairs(
             (repo_path(path), written(data)) for path, data in texts.items()
         ),
         graph=Graph.of(
             imports,
-            symbols=FrozenList(
+            symbols=FrozenList.of(
                 definition
                 for path, data in texts.items()
                 for definition in extract(
                     repo_path(path), source=data.encode()
                 ).values()
             ),
-            edges=FrozenList((
+            edges=FrozenList(
                 Edge(
                     src=symbol("app.py::use"),
                     dst=symbol(f"{library}::value"),
@@ -202,14 +206,17 @@ def _snapshot(
                     path=repo_path(TEST),
                     site=Site.BODY,
                 ),
-            )),
+            ),
         ),
-        pins=replace(
+        pins=amend(
             PINS,
-            index=Indexed.by(PLAN.commands),
-            indexers=indexer_pins(PLAN.commands),
+            to(
+                Pins,
+                index=Indexed.by(PLAN.commands),
+                indexers=indexer_pins(PLAN.commands),
+            ),
         ),
-        indexed_sources=FrozenOrderedSet(
+        indexed_sources=FrozenOrderedSet.of(
             map(repo_path, (APP, library, ISOLATED, RUST, TEST))
         ),
     )
@@ -222,7 +229,7 @@ def _interface(snapshot: Snapshot, path_text: str) -> Unit:
             rule=RuleTool(id=RuleId("checker")),
             config=FrozenList(),
             reach=Interface(),
-            invocation=Invocation(arguments=FrozenList(("checker", path_text))),
+            invocation=Invocation(arguments=FrozenList("checker", path_text)),
         ),
         subject=InFile(file=tracked_file(snapshot.tree, path_text)),
     )
@@ -234,7 +241,9 @@ def test_python_interface_reports_the_analyzer_for_its_resolved_support() -> (
     snapshot = without_names(_snapshot())
     keys = _opened(snapshot)
     unit = _interface(snapshot, APP)
-    profiled = replace(unit, check=replace(unit.check, execution=PROFILE))
+    profiled = amend(
+        unit, to(Unit, check=amend(unit.check, to(Check, execution=PROFILE)))
+    )
     assert keys.analysis.language_capability(unit).reuse is ReuseScope.RUN
     assert (
         Limit.RUNNER_INPUTS
@@ -242,15 +251,15 @@ def test_python_interface_reports_the_analyzer_for_its_resolved_support() -> (
     )
     report = keys.analysis.language_capability(profiled, enforced=(PROFILE,))
     assert report.reuse is ReuseScope.FILE
-    assert FrozenOrderedSet(report.analyzers.values()) == FrozenOrderedSet((
-        SCIP_PYTHON,
-    ))
-    assert FrozenOrderedSet(report.sources) == FrozenOrderedSet(
+    assert FrozenOrderedSet.of(report.analyzers.values()) == FrozenOrderedSet(
+        SCIP_PYTHON
+    )
+    assert FrozenOrderedSet.of(report.sources) == FrozenOrderedSet.of(
         map(repo_path, (APP, LIB))
     )
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         edge.evidence for edge in _source(report, LIB).navigation
-    ) == FrozenOrderedSet((Evidence.NAME,))
+    ) == FrozenOrderedSet(Evidence.NAME)
 
 
 def test_an_adapter_cannot_turn_a_name_match_into_an_input_on_open_or_refresh() -> (
@@ -258,7 +267,9 @@ def test_an_adapter_cannot_turn_a_name_match_into_an_input_on_open_or_refresh() 
 ):
     raw = _snapshot()
     unit = _interface(raw, APP)
-    profiled = replace(unit, check=replace(unit.check, execution=PROFILE))
+    profiled = amend(
+        unit, to(Unit, check=amend(unit.check, to(Check, execution=PROFILE)))
+    )
     checks = (profiled,)
     opened = Keys.opened(FakeApplication(snapshot=raw, plan=PLAN))
     assert isinstance(opened, Keys)
@@ -282,14 +293,20 @@ def test_rust_navigation_and_local_inputs_do_not_establish_cargo_resolution() ->
     snapshot = _snapshot()
     unit = _interface(snapshot, RUST)
     report = language_capability(unit, snapshot=snapshot, plan=PLAN)
-    local = replace(
-        unit, check=replace(unit.check, reach=Local(), execution=PROFILE)
+    local = amend(
+        unit,
+        to(
+            Unit,
+            check=amend(
+                unit.check, to(Check, reach=Local(), execution=PROFILE)
+            ),
+        ),
     )
     assert report.reuse is ReuseScope.RUN
     assert Limit.CARGO_CONFIGURATION in report.limits
-    assert FrozenOrderedSet(report.analyzers.values()) == FrozenOrderedSet((
-        RUST_ANALYZER,
-    ))
+    assert FrozenOrderedSet.of(report.analyzers.values()) == FrozenOrderedSet(
+        RUST_ANALYZER
+    )
     assert (
         language_capability(
             local, snapshot=snapshot, plan=PLAN, enforced=(PROFILE,)
@@ -302,8 +319,9 @@ def test_missing_index_and_known_empty_links_have_distinct_coverage() -> None:
     snapshot = _snapshot()
     unit = _interface(snapshot, LIB)
     empty = language_capability(unit, snapshot=snapshot, plan=PLAN)
-    new_snapshot = replace(
-        snapshot, pins=replace(snapshot.pins, index=NoIndex())
+    new_snapshot = amend(
+        snapshot,
+        to(Snapshot, pins=amend(snapshot.pins, to(Pins, index=NoIndex()))),
     )
     missing = language_capability(
         unit,
@@ -321,13 +339,13 @@ def test_a_stale_index_leaves_only_navigation() -> None:
     input_index_meta = index_meta(
         None,
         commands=PLAN.commands,
-        sources=FrozenOrderedDict(
+        sources=FrozenOrderedDict.of_pairs(
             (path, data.encode()) for path, data in SOURCE.items()
         ),
     )
-    built = replace(
+    built = amend(
         input_index_meta,
-        indexers=indexer_pins(PLAN.commands),
+        to(IndexMeta, indexers=indexer_pins(PLAN.commands)),
     )
     report = language_capability(
         _interface(snapshot, APP),
@@ -335,7 +353,7 @@ def test_a_stale_index_leaves_only_navigation() -> None:
         plan=PLAN,
         evidence=BuildEvidence(index=built),
     )
-    assert report.analysis == IndexBehind(paths=FrozenList((repo_path(LIB),)))
+    assert report.analysis == IndexBehind(paths=FrozenList(repo_path(LIB)))
     assert _source(report, APP).resolved is None
     assert _source(report, LIB).navigation
     assert report.reuse is ReuseScope.RUN
@@ -343,10 +361,13 @@ def test_a_stale_index_leaves_only_navigation() -> None:
 
 def test_incompatible_index_commands_refuse_reuse() -> None:
     original = _snapshot()
-    pins = replace(original.pins, index=Indexed.by(("other-indexer",)))
-    snapshot = replace(
+    pins = amend(original.pins, to(Pins, index=Indexed.by(("other-indexer",))))
+    snapshot = amend(
         original,
-        pins=pins,
+        to(
+            Snapshot,
+            pins=pins,
+        ),
     )
     report = language_capability(
         _interface(snapshot, APP), snapshot=snapshot, plan=PLAN
@@ -360,10 +381,9 @@ def test_a_resolved_cross_language_edge_adds_the_other_analyzer() -> None:
     report = language_capability(
         _interface(snapshot, APP), snapshot=snapshot, plan=PLAN
     )
-    assert FrozenOrderedSet(report.analyzers.values()) == FrozenOrderedSet((
-        SCIP_PYTHON,
-        RUST_ANALYZER,
-    ))
+    assert FrozenOrderedSet.of(report.analyzers.values()) == FrozenOrderedSet(
+        SCIP_PYTHON, RUST_ANALYZER
+    )
     assert Limit.CARGO_CONFIGURATION in report.limits
     assert report.reuse is ReuseScope.RUN
 
@@ -371,12 +391,15 @@ def test_a_resolved_cross_language_edge_adds_the_other_analyzer() -> None:
 def _test_unit(snapshot: Snapshot) -> Unit:
     checked = _interface(snapshot, TEST).check
     return Unit(
-        check=replace(
+        check=amend(
             checked,
-            reach=Recorded(),
-            tool=replace(checked.tool, name=ToolName("pytest")),
-            invocation=Invocation(
-                arguments=FrozenList(("pytest", f"{TEST}::test_value"))
+            to(
+                Check,
+                reach=Recorded(),
+                tool=amend(checked.tool, to(Tool, name=ToolName("pytest"))),
+                invocation=Invocation(
+                    arguments=FrozenList("pytest", f"{TEST}::test_value")
+                ),
             ),
         ),
         subject=NamedTest(
@@ -386,16 +409,24 @@ def _test_unit(snapshot: Snapshot) -> Unit:
 
 
 def _rust_repinned(snapshot: Snapshot) -> Snapshot:
-    pins = replace(
+    pins = amend(
         snapshot.pins,
-        indexers=FrozenList(
-            replace(pin, version="other") if pin == RUST_ANALYZER else pin
-            for pin in snapshot.pins.indexers
+        to(
+            Pins,
+            indexers=FrozenList.of(
+                amend(pin, to(IndexerPin, version="other"))
+                if pin == RUST_ANALYZER
+                else pin
+                for pin in snapshot.pins.indexers
+            ),
         ),
     )
-    return replace(
+    return amend(
         snapshot,
-        pins=pins,
+        to(
+            Snapshot,
+            pins=pins,
+        ),
     )
 
 
@@ -403,10 +434,9 @@ def test_rust_analyzer_rekeys_only_python_interfaces_with_transitive_rust_suppor
     None
 ):
     snapshot = without_names(_snapshot(rust_edge=Evidence.SCIP))
-    wanted = FrozenList((
-        _interface(snapshot, APP),
-        _interface(snapshot, ISOLATED),
-    ))
+    wanted = FrozenList(
+        _interface(snapshot, APP), _interface(snapshot, ISOLATED)
+    )
     before = unit_keys(wanted, snapshot=snapshot)
     after = unit_keys(wanted, snapshot=_rust_repinned(snapshot))
     app, test = wanted
@@ -417,15 +447,22 @@ def test_rust_analyzer_rekeys_only_python_interfaces_with_transitive_rust_suppor
 
 def _with_cargo_read(snapshot: Snapshot) -> Snapshot:
     manifest = repo_path("Cargo.toml")
-    declarations = replace(
+    declarations = amend(
         NO_DECLARATIONS,
-        reads=FrozenOrderedDict((
-            (symbol(f"{TEST}::test_value"), FrozenOrderedSet((manifest,))),
-        )),
+        to(
+            Declarations,
+            reads=FrozenOrderedDict((
+                symbol(f"{TEST}::test_value"),
+                FrozenOrderedSet(manifest),
+            )),
+        ),
     )
-    return replace(
+    return amend(
         snapshot,
-        declarations=declarations,
+        to(
+            Snapshot,
+            declarations=declarations,
+        ),
     )
 
 
@@ -446,11 +483,11 @@ def test_a_declared_cargo_build_input_rekeys_the_python_test_that_reads_it() -> 
 def _product(artifact: str, *, source: str, consumer: str) -> Product:
     return Product(
         producer=BuildAction(
-            name=ActionName(artifact), command=FrozenList(("build", artifact))
+            name=ActionName(artifact), command=FrozenList("build", artifact)
         ),
         artifact=repo_path(artifact),
-        inputs=FrozenList((repo_path(source),)),
-        consumers=FrozenList((repo_path(consumer),)),
+        inputs=FrozenList(repo_path(source)),
+        consumers=FrozenList(repo_path(consumer)),
         verifies=FrozenList(),
     )
 
@@ -459,29 +496,37 @@ def test_a_python_check_includes_the_analyzer_behind_transitive_build_products()
     None
 ):
     original = without_names(_snapshot())
-    artifacts = FrozenOrderedDict((
+    artifacts = FrozenOrderedDict(
         (repo_path("binding.js"), written("binding")),
         (repo_path("bridge.js"), written("bridge")),
-    ))
+    )
     files = original.files | artifacts
-    items = FrozenList(map(str, files))
+    items = FrozenList.of(map(str, files))
     plan = detected(items, project=PLAN.project)
-    products = FrozenList((
+    products = FrozenList(
         _product("binding.js", source="bridge.js", consumer=APP),
         _product("bridge.js", source=RUST, consumer="binding.js"),
-    ))
-    tree = file_tree(FrozenList(files))
-    pins = replace(
-        original.pins,
-        index=Indexed.by(plan.commands),
-        indexers=indexer_pins(plan.commands),
     )
-    snapshot = replace(
+    tree = file_tree(FrozenList.of(files))
+    pins = amend(
+        original.pins,
+        to(
+            Pins,
+            index=Indexed.by(plan.commands),
+            indexers=indexer_pins(plan.commands),
+        ),
+    )
+    snapshot = amend(
         original,
-        files=files,
-        tree=tree,
-        pins=pins,
-        declarations=replace(NO_DECLARATIONS, products=products),
+        to(
+            Snapshot,
+            files=files,
+            tree=tree,
+            pins=pins,
+            declarations=amend(
+                NO_DECLARATIONS, to(Declarations, products=products)
+            ),
+        ),
     )
     mixed, isolated = _interface(snapshot, APP), _interface(snapshot, ISOLATED)
     before = unit_keys((mixed, isolated), snapshot=snapshot)
@@ -493,14 +538,14 @@ def test_a_python_check_includes_the_analyzer_behind_transitive_build_products()
 def test_a_long_product_chain_with_a_cycle_keeps_its_source_analyzer() -> None:
     original = without_names(_snapshot())
     depth = 1103
-    artifacts = FrozenOrderedDict(
+    artifacts = FrozenOrderedDict.of_pairs(
         (repo_path(f"step-{step}.py"), written("VALUE = 1\n"))
         for step in range(depth)
     )
     last = _product(
         f"step-{depth - 1}.py", source=RUST, consumer=f"step-{depth - 2}.py"
     )
-    products = FrozenList((
+    products = FrozenList(
         *(
             _product(
                 f"step-{step}.py",
@@ -509,18 +554,25 @@ def test_a_long_product_chain_with_a_cycle_keeps_its_source_analyzer() -> None:
             )
             for step in range(depth - 1)
         ),
-        replace(
-            last, inputs=FrozenList((*last.inputs, repo_path("step-0.py")))
+        amend(
+            last,
+            to(
+                Product,
+                inputs=FrozenList(*last.inputs, repo_path("step-0.py")),
+            ),
         ),
-    ))
-    declarations = replace(NO_DECLARATIONS, products=products)
+    )
+    declarations = amend(NO_DECLARATIONS, to(Declarations, products=products))
     files = original.files | artifacts
-    tree = file_tree(FrozenList(files))
-    snapshot = replace(
+    tree = file_tree(FrozenList.of(files))
+    snapshot = amend(
         original,
-        files=files,
-        tree=tree,
-        declarations=declarations,
+        to(
+            Snapshot,
+            files=files,
+            tree=tree,
+            declarations=declarations,
+        ),
     )
     mixed, isolated = _interface(snapshot, APP), _interface(snapshot, ISOLATED)
     before = unit_keys((mixed, isolated), snapshot=snapshot)
@@ -537,15 +589,17 @@ def test_the_key_inputs_use_the_effective_pins_and_resolution_context() -> None:
     before = analysis.key((unit,))
     inputs = entry(before.plan.scopes, unit).inputs
     assert inputs.index == Indexed.by(PLAN.commands)
-    assert FrozenOrderedSet(inputs.indexers) == FrozenOrderedSet((
-        replace(RUST_ANALYZER, version="other"),
-        SCIP_PYTHON,
-    ))
+    assert FrozenOrderedSet.of(inputs.indexers) == FrozenOrderedSet(
+        amend(RUST_ANALYZER, to(IndexerPin, version="other")), SCIP_PYTHON
+    )
     manifest = repo_path("Cargo.toml")
-    edited = replace(
+    edited = amend(
         snapshot,
-        files=snapshot.files
-        | FrozenOrderedDict(((manifest, written("[workspace]\n")),)),
+        to(
+            Snapshot,
+            files=snapshot.files
+            | FrozenOrderedDict((manifest, written("[workspace]\n"))),
+        ),
     )
     assert entry(unit_keys((unit,), snapshot=edited), unit) != entry(
         before.keys, unit
@@ -560,8 +614,12 @@ def test_a_changed_analyzer_input_explains_the_affected_key_in_both_directions()
     isolated = _interface(snapshot, ISOLATED)
     manifest = repo_path("Cargo.toml")
     edit = written("[workspace]\n")
-    after = replace(
-        snapshot, files=snapshot.files | FrozenOrderedDict(((manifest, edit),))
+    after = amend(
+        snapshot,
+        to(
+            Snapshot,
+            files=snapshot.files | FrozenOrderedDict((manifest, edit)),
+        ),
     )
     graph = dependency_graph((mixed, isolated), snapshot=snapshot)
     [change] = _opened(snapshot).analysis.compare(
@@ -585,18 +643,17 @@ def test_explanations_show_the_pins_used_for_each_check() -> None:
     isolated = _interface(snapshot, ISOLATED)
     explained = keys.analysis.explain((mixed, isolated))
     assert entry(explained, isolated).pins.indexers == (SCIP_PYTHON,)
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         entry(explained, mixed).pins.indexers
-    ) == FrozenOrderedSet((
-        replace(RUST_ANALYZER, version="other"),
-        SCIP_PYTHON,
-    ))
+    ) == FrozenOrderedSet(
+        amend(RUST_ANALYZER, to(IndexerPin, version="other")), SCIP_PYTHON
+    )
 
 
 def _covered_mutant(snapshot: Snapshot) -> Unit:
     test = _test_unit(snapshot)
     return Unit(
-        check=replace(test.check, reach=Composed(by=test.check)),
+        check=amend(test.check, to(Check, reach=Composed(by=test.check))),
         subject=Mutant(
             symbol=entry(snapshot.graph.by_id, symbol(f"{LIB}::value")),
             mutation=EveryMutation(),
@@ -616,13 +673,12 @@ def test_mutation_explanations_include_build_analyzers_from_covering_tests() -> 
     [candidate] = explanation.mutation.candidates.values()
     assert candidate.analyzers is not None
     report = language_capability(mutant, snapshot=snapshot, plan=PLAN)
-    assert FrozenOrderedSet(report.analyzers.values()) == FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
+        report.analyzers.values()
+    ) == FrozenOrderedSet.of(candidate.analyzers.indexers)
+    assert FrozenOrderedSet.of(
         candidate.analyzers.indexers
-    )
-    assert FrozenOrderedSet(candidate.analyzers.indexers) == FrozenOrderedSet((
-        RUST_ANALYZER,
-        SCIP_PYTHON,
-    ))
+    ) == FrozenOrderedSet(RUST_ANALYZER, SCIP_PYTHON)
 
 
 def test_review_reports_a_changed_pin_used_only_by_a_mutation_candidate() -> (
@@ -635,7 +691,7 @@ def test_review_reports_a_changed_pin_used_only_by_a_mutation_candidate() -> (
     report = verification_map(
         _opened(snapshot),
         session,
-        run=MapRun(base="original", units=FrozenList((mutant,))),
+        run=MapRun(base="original", units=FrozenList(mutant)),
     )
     [check] = report.checks
     assert check.key != check.previous_key
@@ -652,7 +708,7 @@ def test_review_names_a_changed_analyzer_only_for_units_that_use_it() -> None:
     report = verification_map(
         _opened(snapshot),
         session,
-        run=MapRun(base="original", units=FrozenList((mixed, isolated))),
+        run=MapRun(base="original", units=FrozenList(mixed, isolated)),
     )
     affected, unrelated = report.checks
     assert affected.key != affected.previous_key
@@ -665,12 +721,12 @@ def test_review_names_a_changed_analyzer_only_for_units_that_use_it() -> None:
 
 def test_an_unknown_invocation_retains_analyzer_pins_for_graph_reads() -> None:
     original = without_names(_snapshot())
-    commands = FrozenList(
+    commands = FrozenList.of(
         command.replace(RUST_SCIP, f"{RUST_SCIP} --flag")
         for command in PLAN.commands
     )
-    pins = replace(original.pins, index=Indexed.by(commands))
-    snapshot = replace(original, pins=pins)
+    pins = amend(original.pins, to(Pins, index=Indexed.by(commands)))
+    snapshot = amend(original, to(Snapshot, pins=pins))
     unit = _interface(snapshot, APP)
     analysis = ReadAnalysis(snapshot)
     keyed = analysis.key((unit,))
@@ -696,12 +752,13 @@ def test_an_implementation_edit_preserves_only_the_interface_key() -> None:
     report = language_capability(behavior, snapshot=before, plan=PLAN)
     assert report.discovery == before.collection
     assert isinstance(report.reads, FrozenList)
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         read.aspect for read in report.reads if isinstance(read, Read)
-    ) == FrozenOrderedSet((Aspect.BODY,))
+    ) == FrozenOrderedSet(Aspect.BODY)
     assert Limit.RUNNER_INPUTS in report.limits
-    bounded = replace(
-        behavior, check=replace(behavior.check, execution=PROFILE)
+    bounded = amend(
+        behavior,
+        to(Unit, check=amend(behavior.check, to(Check, execution=PROFILE))),
     )
     allowed = language_capability(
         bounded, snapshot=before, plan=PLAN, enforced=(PROFILE,)
@@ -724,16 +781,14 @@ def test_import_redirection_changes_the_key_with_identical_local_signature() -> 
     assert definition is not None
     assert moved is not None
     assert signature_of(definition) == signature_of(moved)
-    assert FrozenOrderedSet(old.sources) == FrozenOrderedSet(
+    assert FrozenOrderedSet.of(old.sources) == FrozenOrderedSet.of(
         map(repo_path, (APP, LIB))
     )
-    assert FrozenOrderedSet(new.sources) == FrozenOrderedSet(
+    assert FrozenOrderedSet.of(new.sources) == FrozenOrderedSet.of(
         map(repo_path, (APP, relocated))
     )
-    assert _source(old, APP).imports == FrozenOrderedSet((repo_path(LIB),))
-    assert _source(new, APP).imports == FrozenOrderedSet((
-        repo_path(relocated),
-    ))
+    assert _source(old, APP).imports == FrozenOrderedSet(repo_path(LIB))
+    assert _source(new, APP).imports == FrozenOrderedSet(repo_path(relocated))
     assert unit_keys((unit,), snapshot=before).get(unit) != unit_keys(
         (unit,), snapshot=after
     ).get(unit)
@@ -746,7 +801,9 @@ def test_an_enforced_profile_still_requires_the_resolved_language_context() -> (
     keys = Keys.opened(FakeApplication(snapshot=snapshot, plan=PLAN))
     assert isinstance(keys, Keys)
     base = _interface(snapshot, APP)
-    unit = replace(base, check=replace(base.check, execution=PROFILE))
+    unit = amend(
+        base, to(Unit, check=amend(base.check, to(Check, execution=PROFILE)))
+    )
     report = keys.analysis.language_capability(unit, enforced=(PROFILE,))
     assert report.reuse is ReuseScope.RUN
     assert Limit.CARGO_CONFIGURATION in report.limits
@@ -765,23 +822,29 @@ def test_only_the_fully_resolved_check_can_use_its_static_key() -> None:
     keys = Keys.opened(FakeApplication(snapshot=snapshot, plan=PLAN))
     assert isinstance(keys, Keys)
     base = _interface(snapshot, APP)
-    unit = replace(base, check=replace(base.check, execution=PROFILE))
+    unit = amend(
+        base, to(Unit, check=amend(base.check, to(Check, execution=PROFILE)))
+    )
     wanted = (unit,)
     assert keys.unit_keys(
         wanted, enforced=(PROFILE,)
     ) == keys.analysis.static_unit_keys(wanted)
-    session = replace(
-        snapshot, indexed_sources=FrozenOrderedSet((repo_path(APP),))
+    session = amend(
+        snapshot,
+        to(Snapshot, indexed_sources=FrozenOrderedSet(repo_path(APP))),
     )
-    stale = replace(
+    stale = amend(
         keys,
-        session=session,
+        to(
+            Keys,
+            session=session,
+        ),
     )
     report = stale.analysis.language_capability(unit, enforced=(PROFILE,))
-    assert report.unresolved_sources == FrozenOrderedSet((repo_path(LIB),))
+    assert report.unresolved_sources == FrozenOrderedSet(repo_path(LIB))
     blocked = entry(stale.unit_keys(wanted, enforced=(PROFILE,)), unit)
     assert isinstance(blocked, AlwaysRuns)
-    assert blocked.limits == FrozenOrderedSet((Limit.SOURCE_COVERAGE,))
+    assert blocked.limits == FrozenOrderedSet(Limit.SOURCE_COVERAGE)
     assert (
         entry(
             stale.analysis.explain(wanted, enforced=(PROFILE,)), unit
@@ -795,26 +858,37 @@ def test_an_unstated_invocation_cannot_authorize_reuse() -> None:
     keys = Keys.opened(FakeApplication(snapshot=snapshot, plan=PLAN))
     assert isinstance(keys, Keys)
     base = _interface(snapshot, LIB)
-    unit = replace(
+    unit = amend(
         base,
-        check=replace(base.check, execution=PROFILE, invocation=Unstated()),
+        to(
+            Unit,
+            check=amend(
+                base.check, to(Check, execution=PROFILE, invocation=Unstated())
+            ),
+        ),
     )
     blocked = entry(keys.unit_keys((unit,), enforced=(PROFILE,)), unit)
     assert isinstance(blocked, AlwaysRuns)
-    assert blocked.limits == FrozenOrderedSet((Limit.CHECK_INVOCATION,))
+    assert blocked.limits == FrozenOrderedSet(Limit.CHECK_INVOCATION)
 
 
 def _cargo(snapshot: Snapshot) -> Unit:
     unit = _interface(snapshot, RUST)
-    check = replace(
+    check = amend(
         unit.check,
-        tool=replace(unit.check.tool, name=ToolName("cargo")),
-        invocation=CARGO_TEST,
-        reach=Local(),
+        to(
+            Check,
+            tool=amend(unit.check.tool, to(Tool, name=ToolName("cargo"))),
+            invocation=CARGO_TEST,
+            reach=Local(),
+        ),
     )
-    return replace(
+    return amend(
         unit,
-        check=check,
+        to(
+            Unit,
+            check=check,
+        ),
     )
 
 
@@ -837,17 +911,20 @@ def test_rust_scip_links_are_available_as_navigation_without_cargo_evidence() ->
         kind=EdgeKind.CALL,
         path=rust.path,
     )
-    graph = replace(
+    graph = amend(
         snapshot.graph,
-        uses=((rust, edge),) ^ related(),
+        to(
+            Graph,
+            uses=((rust, edge),) ^ related(),
+        ),
     )
     report = language_capability(
         _interface(snapshot, RUST),
-        snapshot=replace(snapshot, graph=graph),
+        snapshot=amend(snapshot, to(Snapshot, graph=graph)),
         plan=PLAN,
     )
     source = _source(report, RUST)
-    assert source.navigation == FrozenOrderedSet((edge,))
+    assert source.navigation == FrozenOrderedSet(edge)
     assert source.resolved is None
 
 
@@ -855,14 +932,14 @@ def _discount_index() -> IndexMeta:
     input_index_meta = index_meta(
         None,
         commands=PLAN.commands,
-        sources=FrozenOrderedDict(
+        sources=FrozenOrderedDict.of_pairs(
             (path, source.encode()) for path, source in SOURCE.items()
         ),
         data=DISCOUNT_INDEX,
     )
-    return replace(
+    return amend(
         input_index_meta,
-        indexers=indexer_pins(PLAN.commands),
+        to(IndexMeta, indexers=indexer_pins(PLAN.commands)),
     )
 
 
@@ -879,19 +956,17 @@ def _discount_build(snapshot: Snapshot) -> CargoBuild:
             target_kind="lib",
         ),
         target=TargetTriple("x86_64-unknown-linux-gnu"),
-        cfg=FrozenOrderedSet(('feature="discount"', "test")),
+        cfg=FrozenOrderedSet('feature="discount"', "test"),
         tools=CargoTools(
             cargo="cargo 1.100.0",
             rustc="rustc 1.100.0",
             analyzer="rust-analyzer 1.100.0",
         ),
         resolution=FrozenOrderedDict((
-            (
-                CargoPackageId("example@0.1.0"),
-                CargoPackage(
-                    features=FrozenOrderedSet(("default", "discount")),
-                    dependencies=FrozenOrderedSet(),
-                ),
+            CargoPackageId("example@0.1.0"),
+            CargoPackage(
+                features=FrozenOrderedSet("default", "discount"),
+                dependencies=FrozenOrderedSet(),
             ),
         )),
         invocation=CARGO_TEST,
@@ -906,14 +981,16 @@ def test_matching_cargo_build_evidence_keeps_build_inputs_unbounded() -> None:
     unit = _cargo(snapshot)
     built = _discount_index()
     cargo = _discount_build(snapshot)
-    profiled = replace(unit, check=replace(unit.check, execution=PROFILE))
+    profiled = amend(
+        unit, to(Unit, check=amend(unit.check, to(Check, execution=PROFILE)))
+    )
     keys = _opened(snapshot)
     report = keys.analysis.language_capability(
         profiled, built=built, cargo=cargo, enforced=(PROFILE,)
     )
     assert report.build.cargo == cargo
     assert report.reuse is ReuseScope.RUN
-    assert report.limits == FrozenOrderedSet((Limit.CARGO_BUILD_INPUTS,))
+    assert report.limits == FrozenOrderedSet(Limit.CARGO_BUILD_INPUTS)
 
 
 def test_cargo_build_evidence_is_specific_to_the_check_and_graph() -> None:
@@ -921,15 +998,21 @@ def test_cargo_build_evidence_is_specific_to_the_check_and_graph() -> None:
     unit = _cargo(snapshot)
     built = _discount_index()
     cargo = _discount_build(snapshot)
-    check = replace(
+    check = amend(
         unit.check,
-        invocation=Invocation(
-            arguments=FrozenList(("cargo", "test", "--no-default-features"))
+        to(
+            Check,
+            invocation=Invocation(
+                arguments=FrozenList("cargo", "test", "--no-default-features")
+            ),
         ),
     )
-    default = replace(
+    default = amend(
         unit,
-        check=check,
+        to(
+            Unit,
+            check=check,
+        ),
     )
     wrong_invocation = language_capability(
         default,
@@ -940,10 +1023,16 @@ def test_cargo_build_evidence_is_specific_to_the_check_and_graph() -> None:
     assert wrong_invocation.build.cargo is None
     assert Limit.CARGO_CONFIGURATION in wrong_invocation.limits
 
-    edited = replace(
+    edited = amend(
         snapshot,
-        files=snapshot.files
-        | FrozenOrderedDict(((repo_path("src/macro-data.txt"), written("2")),)),
+        to(
+            Snapshot,
+            files=snapshot.files
+            | FrozenOrderedDict((
+                repo_path("src/macro-data.txt"),
+                written("2"),
+            )),
+        ),
     )
     stale = language_capability(
         unit,
@@ -960,8 +1049,12 @@ def test_cargo_build_evidence_matches_the_analyzer_and_index() -> None:
     unit = _cargo(snapshot)
     built = _discount_index()
     cargo = _discount_build(snapshot)
-    alternate = replace(
-        cargo, analyzer=Invocation(arguments=FrozenList(("other-indexer",)))
+    alternate = amend(
+        cargo,
+        to(
+            CargoBuild,
+            analyzer=Invocation(arguments=FrozenList("other-indexer")),
+        ),
     )
     wrong_analyzer = language_capability(
         unit,
@@ -972,9 +1065,12 @@ def test_cargo_build_evidence_matches_the_analyzer_and_index() -> None:
     assert wrong_analyzer.build.cargo is None
     assert Limit.RUST_TOOLCHAIN_VERSION in wrong_analyzer.limits
 
-    new_cargo = replace(
+    new_cargo = amend(
         cargo,
-        index_digest=content_digest(b"SCIP index without discount"),
+        to(
+            CargoBuild,
+            index_digest=content_digest(b"SCIP index without discount"),
+        ),
     )
     changed_index = language_capability(
         unit,
@@ -991,8 +1087,8 @@ def test_cargo_build_evidence_matches_the_analyzer_and_index() -> None:
         snapshot=snapshot,
         plan=PLAN,
         evidence=BuildEvidence(
-            index=replace(built, data=None),
-            cargo=replace(cargo, index_digest=None),
+            index=amend(built, to(IndexMeta, data=None)),
+            cargo=amend(cargo, to(CargoBuild, index_digest=None)),
         ),
     )
     assert absent_index.build.cargo is None

@@ -7,7 +7,7 @@ lazy from collections.abc import Callable
 
 from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.command import command, command_lines
+from std.command import Argv, checked, command_lines, executed
 from std.effect import effect
 from std.files import FileKind, read
 from std.record import record
@@ -54,11 +54,11 @@ class ReadView:
     programs: FrozenOrderedSet[Path]
 
     def fingerprint(self) -> Digest:
-        pairs = FrozenList(
+        pairs = FrozenList.of(
             (str(name), str(root)) for name, root in self.roots.items()
         )
         return content_digest(
-            dumps((pairs, FrozenList(map(str, self.programs)))).encode()
+            dumps((pairs, FrozenList.of(map(str, self.programs)))).encode()
         )
 
     def _executable(self, path: Path) -> bool:
@@ -110,7 +110,7 @@ class ReadView:
             directory=directory,
             executable=program,
             request=request,
-            readonly=FrozenOrderedDict(
+            readonly=FrozenOrderedDict.of_pairs(
                 (name, mount / str(index))
                 for index, name in enumerate(self.roots)
             ),
@@ -166,7 +166,11 @@ class ReadView:
             if await anext(stream, None) != Ok(MOUNTED):
                 return Ok(None)
             result = await execute(mount)
-            release = command((UNMOUNT, "-u", str(mount)), env=ENV)
+            release = (
+                Argv.of(UNMOUNT, "-u", str(mount))
+                >> executed(env=ENV)
+                >> checked
+            )
             match await release:
                 case Err():
                     return Ok(None)

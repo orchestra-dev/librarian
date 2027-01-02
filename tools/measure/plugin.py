@@ -17,7 +17,7 @@ from std.result import raised
 from librarian.shell.runtime import run
 from tools.measure.calls import CALL, CALLS, LINES, OPTION, PLUGIN, Call
 
-SOURCES: Final = FrozenList(("src", "tests"))
+SOURCES: Final = FrozenList("src", "tests")
 TOOL: Final = monitoring.PROFILER_ID
 CONTEXT: Final = ContextVar[str]("measure_context", default="")
 
@@ -96,11 +96,11 @@ def _write(call: Call, *, into: Path) -> None:
 
 
 def _record(root: Path, *, into: Path) -> Recorder:
-    roots = FrozenList(f"{root / source}{sep}" for source in SOURCES)
+    roots = FrozenList.of(f"{root / source}{sep}" for source in SOURCES)
     coverage = Coverage(
         data_file=str(into / LINES),
         data_suffix=True,
-        source=FrozenList(roots),
+        source=FrozenList.of(roots),
         config_file=False,
     )
     coverage.set_option("run:core", "ctrace")

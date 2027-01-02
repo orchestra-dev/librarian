@@ -35,7 +35,7 @@ NO_IMPACT: Final = Impact(reach=FrozenOrderedDict())
 def _plain(base: str | None) -> CodeMap:
     return CodeMap(
         base=base,
-        symbols=FrozenList((TOTAL,)),
+        symbols=FrozenList(TOTAL),
         changes=FrozenList(),
         impact=NO_IMPACT,
     )
@@ -44,8 +44,8 @@ def _plain(base: str | None) -> CodeMap:
 def _changed(*changes: Change) -> CodeMap:
     return CodeMap(
         base="main",
-        symbols=FrozenList((TOTAL,)),
-        changes=FrozenList(changes),
+        symbols=FrozenList(TOTAL),
+        changes=FrozenList.of(changes),
         impact=NO_IMPACT,
     )
 
@@ -103,7 +103,7 @@ def test_a_symbol_is_named_by_its_qualname_and_filed_by_its_path(
     path_text: str,
     names: OrderedSequence[str],
 ) -> None:
-    qualname = QualName(parts=FrozenList(Name(name) for name in names))
+    qualname = QualName(parts=FrozenList.of(Name(name) for name in names))
     model = class_named("a.py::Model")
     found = Class(
         id=SymbolId(path=repo_path(path_text), qualname=qualname),
@@ -115,21 +115,21 @@ def test_a_symbol_is_named_by_its_qualname_and_filed_by_its_path(
     )
     codemap = CodeMap(
         base=None,
-        symbols=FrozenList((found,)),
+        symbols=FrozenList(found),
         changes=FrozenList(),
         impact=NO_IMPACT,
     )
     assert map_data(codemap) == MapData(
-        groups=groups(FrozenOrderedSet((found.id.path,))),
-        symbols=FrozenList((
+        groups=groups(FrozenOrderedSet(found.id.path)),
+        symbols=FrozenList(
             MapSymbol(
                 id=MapSymbolId(str(found.id)),
                 name=".".join(names),
                 file=MapFile(path_text),
                 kind="class",
                 role=MapRole.CODE,
-            ),
-        )),
+            )
+        ),
         changes=FrozenList(),
         tests=FrozenList(),
     )

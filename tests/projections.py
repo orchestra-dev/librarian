@@ -26,10 +26,10 @@ def fixture_runtime(folder: Path) -> NodeRuntime:
         program=program,
         root=checkout,
         workdir=folder / "settings",
-        files=FrozenOrderedDict(((PurePosixPath(node), node),)),
-        directories=FrozenList((package,)),
+        files=FrozenOrderedDict((PurePosixPath(node), node)),
+        directories=FrozenList(package),
         marker=marker,
-        environment=FrozenOrderedDict[str, str]((("HOME", "/scratch/home"),)),
+        environment=FrozenOrderedDict[str, str](("HOME", "/scratch/home")),
     )
 
 
@@ -37,18 +37,17 @@ def sources(root: Path) -> BuildSources:
     (root / "pkg").mkdir()
     (root / "empty").mkdir()
     _ = (root / "pkg/provider.json").write_bytes(b"partial")
-    sources = FrozenOrderedDict[str, bytes]((
-        ("pkg/app.py", b"visible"),
-        ("app.ts", b"hidden"),
-    ))
-    settings = FrozenOrderedDict[str, bytes]((("uv.lock", b"lock"),))
+    sources = FrozenOrderedDict[str, bytes](
+        ("pkg/app.py", b"visible"), ("app.ts", b"hidden")
+    )
+    settings = FrozenOrderedDict[str, bytes](("uv.lock", b"lock"))
     for name, data in (sources | settings).items():
         _ = (root / name).write_bytes(data)
     return BuildSources(
         commit="project",
         sources=sources,
         settings=settings,
-        tracked=FrozenOrderedSet((*sources, *settings, "pkg/provider.json")),
+        tracked=FrozenOrderedSet(*sources, *settings, "pkg/provider.json"),
     )
 
 
@@ -58,7 +57,7 @@ def prepared(
     taken: BuildSources,
 ) -> ProjectedIndex | None:
     plan = detected(
-        FrozenList((*taken.sources, *taken.settings)), project="sample"
+        FrozenList(*taken.sources, *taken.settings), project="sample"
     )
     inputs = project_inputs(runtime.root, plan=plan, taken=taken)
     runtimes = ((command, runtime) for command in plan.commands)

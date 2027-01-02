@@ -18,14 +18,14 @@ def test_only_the_libs_and_interpreter_are_exposed() -> None:
     target = PurePosixPath("/lib/ld-linux-aarch64.so.1")
     loader = PurePosixPath("/usr/bin/ld.so")
     trace = LIBRARY + b"libgcc_s.so.1 => /lib/libgcc_s.so.1 (0x333)\n" + LOADER
-    expected = FrozenOrderedDict(((target, loader), (c, c), (gcc, gcc)))
+    expected = FrozenOrderedDict((target, loader), (c, c), (gcc, gcc))
     assert shared_objects(trace) == expected
     assert shared_objects(VIRTUAL + trace) == expected
 
 
 @pytest.mark.parametrize(
     "trace",
-    FrozenList((
+    FrozenList(
         b"",
         b"statically linked\n",
         LIBRARY,
@@ -47,7 +47,7 @@ def test_only_the_libs_and_interpreter_are_exposed() -> None:
         VALID.replace(b"libc.so.6", b"lib\xff.so.6"),
         VALID.replace(b"libc.so.6", b"libc"),
         VALID.replace(b"(0x222)", b"(unknown)"),
-    )),
+    ),
 )
 def test_unrecognized_links_cannot_supply_mounts(trace: bytes) -> None:
     assert shared_objects(trace) is None

@@ -95,7 +95,7 @@ class Results:
         )
 
     def fetch_runs(self) -> Synced | Refused:
-        unscoped = FrozenOrderedDict(
+        unscoped = FrozenOrderedDict.of_pairs(
             (name, value)
             for name, value in self.environment.items()
             if name not in {OUTCOME_SCOPE, OUTCOME_REVISION}
@@ -130,7 +130,7 @@ class Results:
 
     def pull_requests(self) -> OrderedSet[int]:
         remote = self._remote()
-        return FrozenOrderedSet(remote.pull_requests())
+        return FrozenOrderedSet.of(remote.pull_requests())
 
     def snapshot(
         self,

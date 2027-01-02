@@ -60,11 +60,9 @@ def test_caller():
 def test_plain():
     assert plain()
 """
-TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict((
-    ("pkg/__init__.py", ""),
-    (WHERE, WHERE_TEXT),
-    (TESTS, TESTS_TEXT),
-))
+TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict(
+    ("pkg/__init__.py", ""), (WHERE, WHERE_TEXT), (TESTS, TESTS_TEXT)
+)
 TESTED: Final = ("test_here", "test_caller", "test_plain")
 PYTEST: Final = Check(
     tool=Tool(name=ToolName("pytest"), version=Version("1.0.0")),
@@ -90,10 +88,10 @@ EDGES: Final = (
 
 
 def _snapshot(where: str) -> Snapshot:
-    texts = FrozenOrderedDict((*TEXTS.items(), (WHERE, where)))
-    items = FrozenList(map(repo_path, texts))
+    texts = FrozenOrderedDict(*TEXTS.items(), (WHERE, where))
+    items = FrozenList.of(map(repo_path, texts))
     tree = file_tree(items)
-    code = FrozenOrderedDict(
+    code = FrozenOrderedDict.of_pairs(
         (path, text.encode())
         for path, text in texts.items()
         if path.endswith(".py")
@@ -103,18 +101,18 @@ def _snapshot(where: str) -> Snapshot:
         tree=tree,
         graph=Graph.of(
             imports,
-            symbols=FrozenList(
+            symbols=FrozenList.of(
                 each
                 for path, text in code.items()
                 for each in extract(repo_path(path), source=text).values()
             ),
-            edges=FrozenList(EDGES),
+            edges=FrozenList.of(EDGES),
         ),
-        files=FrozenOrderedDict(
+        files=FrozenOrderedDict.of_pairs(
             (repo_path(path), written(text)) for path, text in texts.items()
         ),
         pins=PINS,
-        position_readers=FrozenOrderedSet(
+        position_readers=FrozenOrderedSet.of(
             reader
             for path, text in code.items()
             for reader in name_facts(
@@ -125,7 +123,7 @@ def _snapshot(where: str) -> Snapshot:
 
 
 def _keys(snapshot: Snapshot) -> OrderedMapping[str, UnitKey]:
-    wanted = FrozenOrderedDict(
+    wanted = FrozenOrderedDict.of_pairs(
         (
             name,
             Unit(
@@ -140,9 +138,9 @@ def _keys(snapshot: Snapshot) -> OrderedMapping[str, UnitKey]:
         )
         for name in TESTED
     )
-    items_values = FrozenList(wanted.values())
+    items_values = FrozenList.of(wanted.values())
     found = unit_keys(items_values, snapshot=snapshot)
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (name, entry(found, unit)) for name, unit in wanted.items()
     )
 
@@ -152,7 +150,7 @@ def _rekeyed_by_blank_line_before(declared: str) -> OrderedSequence[str]:
     before = _keys(_snapshot(WHERE_TEXT))
     snapshot = _snapshot(WHERE_TEXT.replace(declared, f"\n{declared}"))
     after = _keys(snapshot)
-    return FrozenList(
+    return FrozenList.of(
         name for name in TESTED if entry(before, name) != entry(after, name)
     )
 
@@ -160,10 +158,9 @@ def _rekeyed_by_blank_line_before(declared: str) -> OrderedSequence[str]:
 def test_symbols_that_name_a_position_source_read_positions() -> None:
     source = source_of(WHERE, source=WHERE_TEXT.encode())
     found = name_facts(source).position_readers
-    assert found == FrozenOrderedSet((
-        symbol(f"{WHERE}::LOG"),
-        symbol(f"{WHERE}::here"),
-    ))
+    assert found == FrozenOrderedSet(
+        symbol(f"{WHERE}::LOG"), symbol(f"{WHERE}::here")
+    )
 
 
 def test_a_blank_line_above_a_line_reader_rekeys_the_tests_reaching_it() -> (

@@ -44,7 +44,7 @@ class Filesystem:
         programs: OrderedSet[Path],
     ) -> None:
         self._runner = runner
-        self._roots = FrozenOrderedDict(
+        self._roots = FrozenOrderedDict.of_pairs(
             (str(index), root) for index, root in enumerate(roots)
         )
         self._programs = programs
@@ -137,7 +137,7 @@ class Filesystem:
         match self._runner.run(view_entries(name)):
             case Ok(entries):
                 answer = _Listing(
-                    names=FrozenList((".", "..", *entries)),
+                    names=FrozenList(".", "..", *entries),
                     digest=listing_digest(entries),
                 )
                 self._directories.update(((name, answer),))
@@ -152,18 +152,18 @@ class Filesystem:
         ):
             return None
         return FileQueries(
-            files=FrozenOrderedDict(
+            files=FrozenOrderedDict.of_pairs(
                 (PurePosixPath(path), content_digest(data))
                 for path, data in self._files.items()
             ),
-            directories=FrozenOrderedDict(
+            directories=FrozenOrderedDict.of_pairs(
                 (
                     PurePosixPath(path),
                     listing.digest if listing is not None else None,
                 )
                 for path, listing in self._directories.items()
             ),
-            missing=FrozenList(map(PurePosixPath, self._missing)),
+            missing=FrozenList.of(map(PurePosixPath, self._missing)),
         )
 
 
@@ -184,9 +184,9 @@ def main() -> int:
     count, required, *paths = arguments
     position = int(count)
     last = position + int(required)
-    programs = FrozenOrderedSet(map(Path, paths[:position]))
-    reads = FrozenOrderedSet(map(Path, paths[position:last]))
-    roots = FrozenList(map(Path, paths[last:]))
+    programs = FrozenOrderedSet.of(map(Path, paths[:position]))
+    reads = FrozenOrderedSet.of(map(Path, paths[position:last]))
+    roots = FrozenList.of(map(Path, paths[last:]))
     raised(Path(folder) >> ensured_directory > run)
     with Runner() as runner:
         filesystem = Filesystem(roots, programs=programs, runner=runner)

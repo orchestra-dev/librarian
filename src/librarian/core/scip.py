@@ -22,7 +22,7 @@ from std.collections import (
     OrderedSet,
 )
 from std.consumers import related
-from std.record import record, replace, stateful
+from std.record import amend, record, stateful, to
 from std.result import Err, Ok, Result, Steps, collected, do
 from std.schema import Malformed
 
@@ -97,7 +97,7 @@ CLASS_SUFFIX: Final = "#"
 MODULE_SUFFIX: Final = "/"
 FIELD_SUFFIX: Final = "."
 METHOD_SUFFIX: Final = "()."
-ITERABLE_FORMS: Final = FrozenOrderedSet((
+ITERABLE_FORMS: Final = FrozenOrderedSet(
     "builtins.list",
     "builtins.tuple",
     "builtins.set",
@@ -119,14 +119,14 @@ ITERABLE_FORMS: Final = FrozenOrderedSet((
     "std.collections.OrderedSequence",
     "std.collections.OrderedSet",
     "std.collections.OrderedMapping",
-))
-MAPPING_FORMS: Final = FrozenOrderedSet((
+)
+MAPPING_FORMS: Final = FrozenOrderedSet(
     "builtins.dict",
     "typing.Mapping",
     "typing.MutableMapping",
     "std.collections.FrozenOrderedDict",
     "std.collections.OrderedMapping",
-))
+)
 
 
 type Decoded[T] = Result[T, Malformed]
@@ -237,8 +237,13 @@ class Document:
             return self
         lines = snapshot.columns
         if lines is None:
-            return replace(
-                self, occurrences=FrozenList(), implementations=FrozenList()
+            return amend(
+                self,
+                to(
+                    Document,
+                    occurrences=FrozenList(),
+                    implementations=FrozenList(),
+                ),
             )
         if not lines:
             return self
@@ -258,17 +263,23 @@ class Document:
             ):
                 return found
             return (
-                replace(found, start=start, end=end, enclosure=enclosure)
+                amend(
+                    found,
+                    to(Occurrence, start=start, end=end, enclosure=enclosure),
+                )
                 if start is not None and end is not None
                 else None
             )
 
         matching = filter(None, map(aligned, self.occurrences))
-        occurrences = FrozenList(matching)
-        return replace(
+        occurrences = FrozenList.of(matching)
+        return amend(
             self,
-            occurrences=occurrences,
-            encoding=PositionEncoding.UTF8,
+            to(
+                Document,
+                occurrences=occurrences,
+                encoding=PositionEncoding.UTF8,
+            ),
         )
 
     @property
@@ -359,7 +370,9 @@ class IndexMeta[T: IndexFile = Snapshot]:
     indexers: FrozenList[IndexerPin] = FrozenList()
 
     def snapshots(self) -> OrderedMapping[str, T]:
-        return FrozenOrderedDict((str(snap.path), snap) for snap in self.files)
+        return FrozenOrderedDict.of_pairs(
+            (str(snap.path), snap) for snap in self.files
+        )
 
     def with_files[V: IndexFile](
         self,
@@ -367,7 +380,7 @@ class IndexMeta[T: IndexFile = Snapshot]:
     ) -> IndexMeta[V]:
         return IndexMeta(
             commit=self.commit,
-            files=FrozenList(files),
+            files=FrozenList.of(files),
             commands=self.commands,
             syntax_errors=self.syntax_errors,
             revision=self.revision,
@@ -446,9 +459,9 @@ class Container:
     def owners(self, at: Position) -> FrozenList[SymbolId]:
         match self.declared.innermost(at):
             case None:
-                return FrozenList((self.toplevel.id,))
+                return FrozenList(self.toplevel.id)
             case owner:
-                return FrozenList(self.sharing.get(owner.span, ()))
+                return FrozenList.of(self.sharing.get(owner.span, ()))
 
 
 def _starts(span: Span) -> Position:
@@ -489,13 +502,13 @@ def _range(found: scip_schema.Occurrence) -> Span:
             start=Position(line=line, column=single.start_character),
             end=Position(line=line, column=single.end_character),
         )
-    return _span(FrozenList(found.range))
+    return _span(FrozenList.of(found.range))
 
 
 def _occurrence(found: scip_schema.Occurrence) -> Occurrence:
     span = _range(found)
     enclosure = (
-        _span(FrozenList(found.enclosing_range))
+        _span(FrozenList.of(found.enclosing_range))
         if found.enclosing_range and found.symbol.startswith(RUST_PREFIX)
         else None
     )
@@ -534,8 +547,8 @@ def document(buf: bytes) -> Decoded[Document]:
                 message=f"Unknown SCIP position encoding {found.position_encoding}"
             )
         )
-    occurrences = FrozenList(map(_occurrence, found.occurrences))
-    implementations = FrozenList(_implementations(found))
+    occurrences = FrozenList.of(map(_occurrence, found.occurrences))
+    implementations = FrozenList.of(_implementations(found))
     return Ok(
         Document(
             relative_path=ScipPath(found.relative_path),
@@ -562,7 +575,7 @@ def _index_fields(data: bytes) -> Decoded[FrozenList[Field]]:
 @do
 def document_blobs(data: bytes) -> Steps[FrozenList[bytes], Malformed]:
     items = yield from _index_fields(data)
-    return FrozenList(
+    return FrozenList.of(
         data[item.payload : item.end]
         for item in items
         if item.number == INDEX_DOCUMENTS
@@ -636,7 +649,7 @@ def decoded_documents(
 @do
 def decode_index(data: bytes) -> Steps[FrozenList[Document], Malformed]:
     decoded = yield from decoded_documents(data)
-    return FrozenList(item.document for item in decoded)
+    return FrozenList.of(item.document for item in decoded)
 
 
 def _snapshot(
@@ -647,20 +660,20 @@ def _snapshot(
 ) -> Snapshot:
     facts = implicit_facts(parsed)
     symbols = (
-        FrozenList(parsed.symbols.values())
+        FrozenList.of(parsed.symbols.values())
         if parsed is not None
-        else FrozenList((whole_file(path, source=source),))
+        else FrozenList(whole_file(path, source=source))
     )
     return Snapshot(
         path=path,
         hash=blob_id(source),
         symbols=symbols,
-        imports=FrozenList(import_lines(parsed)),
+        imports=FrozenList.of(import_lines(parsed)),
         module_names=facts.module_names,
         macro_sites=macro_sites(parsed),
         implicit=facts.calls,
         dispatch=facts.dispatch,
-        bodies=FrozenList(body_spans(parsed)),
+        bodies=FrozenList.of(body_spans(parsed)),
         columns=columns(source),
     )
 
@@ -692,7 +705,7 @@ def source_paths(
 
 
 def indexable(documents: OrderedSequence[Document]) -> OrderedSequence[str]:
-    return FrozenList(
+    return FrozenList.of(
         doc.relative_path
         for doc in documents
         if spec_for(doc.relative_path) is not None
@@ -702,7 +715,7 @@ def indexable(documents: OrderedSequence[Document]) -> OrderedSequence[str]:
 def syntax_errors(
     documents: OrderedSequence[Document],
 ) -> OrderedSequence[RepoPath]:
-    return FrozenList(
+    return FrozenList.of(
         path
         for doc in documents
         if doc.reports_error
@@ -719,11 +732,11 @@ def index_meta(
 ) -> IndexMeta:
     return IndexMeta(
         commit=commit,
-        files=FrozenList(
+        files=FrozenList.of(
             ScannedSource.of(path, data=data).snapshot
             for path, data in source_paths(sources)
         ),
-        commands=FrozenList(commands),
+        commands=FrozenList.of(commands),
         data=content_digest(data) if data is not None else None,
     )
 
@@ -734,9 +747,11 @@ def unchanged(
     commands: OrderedSequence[str],
     sources: OrderedMapping[str, bytes],
 ) -> bool:
-    return meta.commands == FrozenList(commands) and FrozenOrderedDict(
+    return meta.commands == FrozenList.of(
+        commands
+    ) and FrozenOrderedDict.of_pairs(
         (path, snap.hash) for path, snap in meta.snapshots().items()
-    ) == FrozenOrderedDict(
+    ) == FrozenOrderedDict.of_pairs(
         (text, blob_id(source))
         for text, source in sources.items()
         if isinstance(parse_path(text), RepoPath)
@@ -746,7 +761,7 @@ def unchanged(
 def symbol_hashes(
     symbols: OrderedSequence[Symbol],
 ) -> OrderedSequence[SymbolHashes]:
-    return FrozenList(
+    return FrozenList.of(
         SymbolHashes(
             id=symbol.id, signature=signature_of(symbol), body=body_of(symbol)
         )
@@ -755,12 +770,14 @@ def symbol_hashes(
 
 
 def indexed_hashes(meta: IndexMeta) -> OrderedSequence[SymbolHashes]:
-    items = FrozenList(chain.from_iterable(snap.symbols for snap in meta.files))
+    items = FrozenList.of(
+        chain.from_iterable(snap.symbols for snap in meta.files)
+    )
     return symbol_hashes(items)
 
 
 def indexed_grammars(meta: IndexInfo) -> OrderedSet[Grammar]:
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         spec.grammar
         for snap in meta.files
         if (spec := spec_for(str(snap.path))) is not None
@@ -784,7 +801,7 @@ def _container(snap: Snapshot) -> Container | None:
     match _toplevel(snap.symbols):
         case TopLevel() as toplevel:
             symbols = declarations(snap.symbols)
-            named = FrozenOrderedDict(
+            named = FrozenOrderedDict.of_pairs(
                 (symbol.name_at, symbol) for symbol in symbols
             )
             return Container(
@@ -874,15 +891,15 @@ class Bindings:
 
 def bindings(doc: Document, *, container: Container | None) -> Bindings:
     return Bindings(
-        defined=FrozenList(
+        defined=FrozenList.of(
             (found.symbol, _definition_target(container, found=found))
             for found in doc.occurrences
             if container is not None and _is_named_definition(found)
         ),
-        crates=FrozenOrderedSet(
+        crates=FrozenOrderedSet.of(
             found.symbol for found in doc.occurrences if found.declares_crate
         ),
-        aliases=FrozenList(
+        aliases=FrozenList.of(
             ModuleAlias(
                 symbol=found.symbol,
                 target=Target.of(alias, owner=Ownership.EXACT),
@@ -899,7 +916,7 @@ def rust_implementations(
     symbols: OrderedSequence[str],
 ) -> Iterator[Implementation]:
     methods = (
-        FrozenList(
+        FrozenList.of(
             (match.groups(), symbol)
             for symbol in symbols
             if (match := METHOD.search(symbol)) is not None
@@ -919,7 +936,7 @@ def _implementation_edges(
     *,
     defined: OrderedMapping[str, Target],
 ) -> OrderedSequence[Edge]:
-    return FrozenList(
+    return FrozenList.of(
         Edge(
             src=implementer.id,
             dst=implemented.id,
@@ -950,9 +967,9 @@ MISSING_ENCLOSURE: Final = Enclosed(targets=FrozenList())
 
 def _candidates(values: OrderedSet[Target]) -> FrozenList[Target]:
     if len(values) <= 1:
-        return FrozenList(values)
+        return FrozenList.of(values)
     by_id = attrgetter("id")
-    return FrozenList(sorted(values, key=by_id))
+    return FrozenList.of(sorted(values, key=by_id))
 
 
 def _names_self_by_impl_block(symbol: str) -> bool:
@@ -984,11 +1001,11 @@ class Referable:
 
     @classmethod
     def of(cls, documents: OrderedSequence[Bindings]) -> Referable:
-        selected = FrozenOrderedDict(
+        selected = FrozenOrderedDict.of_pairs(
             pair for doc in documents for pair in doc.defined
         )
         ambiguous = (
-            FrozenOrderedSet(
+            FrozenOrderedSet.of(
                 key
                 for doc in documents
                 for key, target in doc.defined
@@ -1005,7 +1022,7 @@ class Referable:
             if key in ambiguous
         ) ^ related()
         defined = (
-            FrozenOrderedDict(
+            FrozenOrderedDict.of_pairs(
                 (key, target)
                 for key, target in selected.items()
                 if key not in ambiguous
@@ -1013,21 +1030,23 @@ class Referable:
             if ambiguous
             else selected
         )
-        competing = FrozenOrderedDict(
+        competing = FrozenOrderedDict.of_pairs(
             (key, _candidates(values)) for key, values in alternatives.items()
         )
-        relationships = FrozenList(
+        relationships = FrozenList.of(
             pair for doc in documents for pair in doc.implementations
         )
         bases = FrozenOrderedDict.of(
             ((pair.implementer, pair.implemented) for pair in relationships)
             ^ related()
         )
-        input_rust_implementations = rust_implementations(FrozenList(defined))
+        input_rust_implementations = rust_implementations(
+            FrozenList.of(defined)
+        )
         combined_relationships = chain(
             relationships, input_rust_implementations
         )
-        implementations = FrozenList(
+        implementations = FrozenList.of(
             _implementation_edges(
                 combined_relationships,
                 defined=defined,
@@ -1035,14 +1054,14 @@ class Referable:
         )
         return cls(
             competing=competing,
-            crates=FrozenOrderedSet(
+            crates=FrozenOrderedSet.of(
                 crate for doc in documents for crate in doc.crates
             ),
             classes=Classes(
                 defined=defined,
                 bases=bases,
             ),
-            aliases=FrozenOrderedDict(
+            aliases=FrozenOrderedDict.of_pairs(
                 ((alias.symbol, alias.target.id.name), alias.target)
                 for doc in documents
                 for alias in doc.aliases
@@ -1051,7 +1070,7 @@ class Referable:
         )
 
     def lookup(self, ref: Reference) -> Search:
-        reads = FrozenOrderedSet((ref.symbol,))
+        reads = FrozenOrderedSet(ref.symbol)
         if ref.alias is not None:
             target = self.aliases.get((ref.symbol, ref.alias))
         elif candidates := self.competing.get(ref.symbol):
@@ -1061,7 +1080,7 @@ class Referable:
         else:
             target = self.classes.defined.get(ref.symbol)
         if target is not None:
-            return Search(reads=reads, targets=FrozenList((target,)))
+            return Search(reads=reads, targets=FrozenList(target))
         crate = _rust_crate(ref.symbol)
         if (
             crate is None
@@ -1070,7 +1089,7 @@ class Referable:
         ):
             return Search(reads=reads, targets=FrozenList())
         return Search(
-            reads=FrozenOrderedSet((ref.symbol, crate)),
+            reads=FrozenOrderedSet(ref.symbol, crate),
             targets=FrozenList(),
             evidence=Evidence.NAME if crate in self.crates else Evidence.SCIP,
         )
@@ -1090,9 +1109,9 @@ def _references(
     *,
     container: Container,
 ) -> OrderedSequence[Occurrence]:
-    imports = FrozenOrderedSet(container.snapshot.imports)
-    macros = FrozenOrderedSet(container.snapshot.macro_sites)
-    return FrozenList(
+    imports = FrozenOrderedSet.of(container.snapshot.imports)
+    macros = FrozenOrderedSet.of(container.snapshot.macro_sites)
+    return FrozenList.of(
         found
         for found in doc.occurrences
         if _is_reference(found, imports=imports)
@@ -1114,7 +1133,7 @@ def _enclosed(
         if _is_named_definition(found)
         and (span := found.definition_body()) is not None
     ) ^ related()
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (key, Enclosed(targets=_candidates(values)))
         for key, values in grouped.items()
     )
@@ -1151,13 +1170,13 @@ def _direct(doc: Document, *, container: Container) -> Iterator[Use]:
 
 
 def _spelled(snap: Snapshot) -> OrderedMapping[Span, str]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (named.name, named.text) for named in snap.module_names
     )
 
 
 def _dotted(names: Iterable[str]) -> str | None:
-    parts = FrozenList(names)
+    parts = FrozenList.of(names)
     if not all(name.isidentifier() for name in parts):
         return None
     return ".".join(parts)
@@ -1198,7 +1217,7 @@ def _reached(
     return reduce(
         partial(_reached, following=following),
         () if current in seen else following(current),
-        seen | FrozenOrderedSet((current,)),
+        seen | FrozenOrderedSet(current),
     )
 
 
@@ -1220,7 +1239,7 @@ class Classes:
 
     def member(self, cls: str, *, descriptors: OrderedSequence[str]) -> Search:
         lineage = self.lineage(cls)
-        keys = FrozenList(
+        keys = FrozenList.of(
             f"{ancestor}{descriptor}"
             for descriptor in descriptors
             for ancestor in lineage
@@ -1234,8 +1253,8 @@ class Classes:
             None,
         )
         return Search(
-            reads=FrozenOrderedSet(chain(lineage, keys)),
-            targets=FrozenList((target,) if target is not None else ()),
+            reads=FrozenOrderedSet.of(chain(lineage, keys)),
+            targets=FrozenList.of((target,) if target is not None else ()),
         )
 
     def names(self) -> Iterator[str]:
@@ -1262,7 +1281,7 @@ class OccurrenceRole(Enum):
 
 
 def _spans(doc: Document, *, role: OccurrenceRole) -> OrderedMapping[Span, str]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (
             Span(start=found.start, end=found.end),
             scoped(found, file_name=doc.relative_path),
@@ -1326,7 +1345,7 @@ class Resolved:
             case Part.VALUE:
                 return self.values
             case Part.DECLARED:
-                return FrozenList((self,))
+                return FrozenList(self)
             case _:
                 assert_never(part)
 
@@ -1338,7 +1357,7 @@ UNDECLARED: Final = Resolved(
 
 def of_refs(*refs: Ref) -> Resolved:
     return Resolved(
-        members=FrozenList(refs), elements=FrozenList(), values=FrozenList()
+        members=FrozenList.of(refs), elements=FrozenList(), values=FrozenList()
     )
 
 
@@ -1352,10 +1371,10 @@ class Walk:
 def _standing(ref: Ref, *, types: Types, seen: OrderedSet[Ref]) -> Walk:
     match ref:
         case str():
-            return Walk(order=FrozenList((types.standing_for(ref),)), seen=seen)
+            return Walk(order=FrozenList(types.standing_for(ref)), seen=seen)
         case Of(part=Part.DECLARED, of=str() as symbol):
             return Walk(
-                order=FrozenList((types.declared.get(symbol, UNDECLARED),)),
+                order=FrozenList(types.declared.get(symbol, UNDECLARED)),
                 seen=seen,
             )
         case Of(part=Part.DECLARED):
@@ -1363,7 +1382,7 @@ def _standing(ref: Ref, *, types: Types, seen: OrderedSet[Ref]) -> Walk:
         case Of(part=part, of=of):
             reached = _reach(of_refs(of), types=types, seen=seen)
             return Walk(
-                order=FrozenList(
+                order=FrozenList.of(
                     found for each in reached.order for found in each.part(part)
                 ),
                 seen=reached.seen,
@@ -1376,7 +1395,7 @@ def _expanded(walk: Walk, member: Ref, *, types: Types) -> Walk:
     if member in walk.seen:
         return walk
     standing = _standing(
-        member, types=types, seen=walk.seen | FrozenOrderedSet((member,))
+        member, types=types, seen=walk.seen | FrozenOrderedSet(member)
     )
     return Walk(order=standing.order + walk.order, seen=standing.seen)
 
@@ -1395,7 +1414,7 @@ def _reach(start: Resolved, *, types: Types, seen: OrderedSet[Ref]) -> Walk:
     return reduce(
         partial(_visited, types=types),
         expanded.order,
-        Walk(order=FrozenList((start,)), seen=expanded.seen),
+        Walk(order=FrozenList(start), seen=expanded.seen),
     )
 
 
@@ -1423,14 +1442,14 @@ class Types:
     def classes(self, start: Resolved, *, classes: Classes) -> Receivers:
         walk = _reach(start, types=self, seen=FrozenOrderedSet())
         return Receivers(
-            names=FrozenOrderedSet(
+            names=FrozenOrderedSet.of(
                 cls
                 for each in walk.order
                 for member in each.members
                 if isinstance(member, str)
                 and (cls := classes.constructed(member)) is not None
             ),
-            reads=FrozenOrderedSet(map(_origin, walk.seen)),
+            reads=FrozenOrderedSet.of(map(_origin, walk.seen)),
         )
 
     def classes_of(self, symbol: str, *, classes: Classes) -> Receivers:
@@ -1462,7 +1481,7 @@ def _type_keys(
     names: Names,
     classes: OrderedSet[str],
 ) -> OrderedSequence[str]:
-    return FrozenList(
+    return FrozenList.of(
         key
         for ref in types
         if (key := type_key(ref, names=names, classes=classes)) is not None
@@ -1478,12 +1497,12 @@ def _holds_its_parameter(alias: TypeAlias, *, names: Names) -> bool:
         case [first, *_]:
             return any(
                 _form(elements.form, names=names) in ITERABLE_FORMS
-                and FrozenList(
+                and FrozenList.of(
                     ref.text
                     for argument in elements.arguments
                     for ref in argument.members
                 )
-                == FrozenList((first,))
+                == FrozenList(first)
                 for elements in alias.aliased.elements
             )
         case _:
@@ -1495,7 +1514,7 @@ def holders(
     *,
     classes: OrderedSet[str],
 ) -> OrderedSet[str]:
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         key
         for each, names in dispatches
         for alias in each.aliases
@@ -1540,7 +1559,7 @@ class Resolver:
     def _element(self, elements: Elements) -> FrozenList[Resolved]:
         match elements.arguments:
             case [first, *_] if self._holds(elements):
-                return FrozenList((self.resolved(first),))
+                return FrozenList(self.resolved(first))
             case _:
                 return FrozenList()
 
@@ -1549,7 +1568,7 @@ class Resolver:
             case [_, second, *_] if (
                 _form(elements.form, names=self.names) in MAPPING_FORMS
             ):
-                return FrozenList((self.resolved(second),))
+                return FrozenList(self.resolved(second))
             case _:
                 return FrozenList()
 
@@ -1558,7 +1577,7 @@ class Resolver:
             declared.members, names=self.names, classes=self.classes
         )
         return Resolved(
-            members=FrozenList(
+            members=FrozenList.of(
                 chain(
                     members,
                     (
@@ -1569,12 +1588,12 @@ class Resolver:
                     ),
                 )
             ),
-            elements=FrozenList(
+            elements=FrozenList.of(
                 found
                 for elements in declared.elements
                 for found in self._element(elements)
             ),
-            values=FrozenList(
+            values=FrozenList.of(
                 found
                 for elements in declared.elements
                 for found in self._value(elements)
@@ -1594,18 +1613,18 @@ class Declarations:
 def declarations_of(each: Dispatch, *, resolver: Resolver) -> Declarations:
     names = resolver.names
     return Declarations(
-        declared=FrozenOrderedDict(
+        declared=FrozenOrderedDict.of_pairs(
             (symbol, resolver.resolved(declared.declared))
             for declared in each.declared
             if (symbol := names.defined.get(declared.name)) is not None
         ),
-        iterated=FrozenOrderedDict(
+        iterated=FrozenOrderedDict.of_pairs(
             (variable, of_refs(ref))
             for iteration in each.iterations
             if (variable := names.defined.get(iteration.variable)) is not None
             and (ref := typed_ref(iteration.element, names=names)) is not None
         ),
-        aliases=FrozenOrderedDict(
+        aliases=FrozenOrderedDict.of_pairs(
             (key, resolver.resolved(alias.aliased))
             for alias in each.aliases
             if not alias.parameters
@@ -1616,7 +1635,7 @@ def declarations_of(each: Dispatch, *, resolver: Resolver) -> Declarations:
             )
             is not None
         ),
-        returns=FrozenOrderedDict(
+        returns=FrozenOrderedDict.of_pairs(
             (symbol, resolver.resolved(returned.declared))
             for returned in each.returns
             if (symbol := names.defined.get(returned.name)) is not None
@@ -1626,16 +1645,16 @@ def declarations_of(each: Dispatch, *, resolver: Resolver) -> Declarations:
 
 def combined_types(documents: OrderedSequence[Declarations]) -> Types:
     return Types(
-        declared=FrozenOrderedDict(
+        declared=FrozenOrderedDict.of_pairs(
             chain(
                 (pair for each in documents for pair in each.declared.items()),
                 (pair for each in documents for pair in each.iterated.items()),
             )
         ),
-        aliases=FrozenOrderedDict(
+        aliases=FrozenOrderedDict.of_pairs(
             pair for each in documents for pair in each.aliases.items()
         ),
-        returns=FrozenOrderedDict(
+        returns=FrozenOrderedDict.of_pairs(
             pair for each in documents for pair in each.returns.items()
         ),
     )
@@ -1646,10 +1665,10 @@ def declared_types(
     *,
     classes: Classes,
 ) -> Types:
-    names_of_classes = FrozenOrderedSet(classes.names())
-    holding = FrozenOrderedSet(holders(dispatches, classes=names_of_classes))
+    names_of_classes = FrozenOrderedSet.of(classes.names())
+    holding = FrozenOrderedSet.of(holders(dispatches, classes=names_of_classes))
     return combined_types(
-        FrozenList(
+        FrozenList.of(
             declarations_of(
                 each,
                 resolver=Resolver(
@@ -1764,13 +1783,13 @@ class Search:
         *,
         searches: Iterable[Search],
     ) -> Search:
-        found = FrozenList(searches)
-        new_reads = FrozenOrderedSet(
+        found = FrozenList.of(searches)
+        new_reads = FrozenOrderedSet.of(
             chain(reads, (key for search in found for key in search.reads))
         )
         return cls(
             reads=new_reads,
-            targets=FrozenList(
+            targets=FrozenList.of(
                 target for search in found for target in search.targets
             ),
         )
@@ -1786,10 +1805,10 @@ def implemented(
         case Construct(callee=callee):
             cls = classes.constructed(callee)
             return Search.combined(
-                FrozenOrderedSet((callee,)),
+                FrozenOrderedSet(callee),
                 searches=(
                     classes.member(
-                        cls, descriptors=FrozenList((dunder.descriptor,))
+                        cls, descriptors=FrozenList(dunder.descriptor)
                     )
                     for dunder in CONSTRUCTION_DUNDERS
                     if cls is not None
@@ -1797,7 +1816,7 @@ def implemented(
             )
         case Render(receiver=receiver, rendering=rendering):
             receivers = types.classes(of_refs(receiver), classes=classes)
-            descriptors = FrozenList(
+            descriptors = FrozenList.of(
                 dunder.descriptor for dunder in rendering.lookup
             )
             return Search.combined(
@@ -1821,11 +1840,9 @@ def dispatched(
     if not owner or not descriptor:
         return Search(reads=FrozenOrderedSet(), targets=FrozenList())
     name = descriptor.removesuffix(METHOD_SUFFIX).removesuffix(FIELD_SUFFIX)
-    spellings = FrozenList((
-        descriptor,
-        f"{name}{FIELD_SUFFIX}",
-        f"{name}{METHOD_SUFFIX}",
-    ))
+    spellings = FrozenList(
+        descriptor, f"{name}{FIELD_SUFFIX}", f"{name}{METHOD_SUFFIX}"
+    )
     return Search.combined(
         receivers.reads,
         searches=(
@@ -1875,8 +1892,8 @@ class Queries:
 
 def queries(doc: Document, *, container: Container, names: Names) -> Queries:
     return Queries(
-        direct=FrozenList(_direct(doc, container=container)),
-        typed=FrozenList(_typed(container, names=names)),
+        direct=FrozenList.of(_direct(doc, container=container)),
+        typed=FrozenList.of(_typed(container, names=names)),
     )
 
 
@@ -1885,12 +1902,12 @@ def _kept(edge: Edge) -> bool:
 
 
 def resolved_edges(edges: Iterable[Edge]) -> Iterator[Edge]:
-    found = FrozenOrderedSet(edge for edge in edges if _kept(edge))
+    found = FrozenOrderedSet.of(edge for edge in edges if _kept(edge))
     return (
         edge
         for edge in found
         if edge.site is Site.SIGNATURE
-        or replace(edge, site=Site.SIGNATURE) not in found
+        or amend(edge, to(Edge, site=Site.SIGNATURE)) not in found
     )
 
 
@@ -1930,7 +1947,7 @@ def scip_edges(
     meta: IndexMeta,
 ) -> FrozenList[Edge]:
     snapshots = meta.snapshots()
-    inputs = FrozenList(
+    inputs = FrozenList.of(
         (
             doc.aligned(snap := snapshots.get(doc.relative_path)),
             container_for(snap),
@@ -1938,11 +1955,11 @@ def scip_edges(
         for doc in documents
     )
     symbols = Referable.of(
-        FrozenList(
+        FrozenList.of(
             bindings(doc, container=container) for doc, container in inputs
         )
     )
-    found = FrozenList(
+    found = FrozenList.of(
         _uses(doc, container=container)
         for doc, container in inputs
         if container is not None
@@ -1950,7 +1967,7 @@ def scip_edges(
     scope = Scope(
         symbols=symbols,
         types=declared_types(
-            FrozenList((each.dispatch, each.names) for each in found),
+            FrozenList.of((each.dispatch, each.names) for each in found),
             classes=symbols.classes,
         ),
     )
@@ -1968,4 +1985,4 @@ def scip_edges(
             ),
         )
     )
-    return FrozenList(input_resolved_edges)
+    return FrozenList.of(input_resolved_edges)

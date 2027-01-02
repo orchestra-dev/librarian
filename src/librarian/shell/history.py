@@ -57,12 +57,12 @@ class HistoricalView:
     def dependencies(self, name: SymbolId) -> OrderedSequence[Edge] | None:
         if name not in self.versions:
             return None
-        return FrozenList(self.session.graph.uses.get(name, ()))
+        return FrozenList.of(self.session.graph.uses.get(name, ()))
 
     def dependents(self, name: SymbolId) -> OrderedSequence[Edge] | None:
         if name not in self.versions:
             return None
-        return FrozenList(self.session.graph.users.get(name, ()))
+        return FrozenList.of(self.session.graph.users.get(name, ()))
 
 
 @final
@@ -80,7 +80,9 @@ class Observation:
         files: Iterable[SourceFile],
     ) -> Projection:
         if (
-            FrozenOrderedDict((file.path, file.digest()) for file in files)
+            FrozenOrderedDict.of_pairs(
+                (file.path, file.digest()) for file in files
+            )
             != self.snapshot.project_files
         ):
             raise HistoryError(
@@ -142,7 +144,7 @@ def _manifest(
         for path in blobs
     ):
         raise HistoryError(reason="Invalid or duplicate source path")
-    entries = FrozenList(
+    entries = FrozenList.of(
         _Entry(path=path, mode=mode, blob=blob.id)
         for path, (mode, blob) in blobs.items()
     )
@@ -158,10 +160,10 @@ class Advance:
 
     def ancestry(self) -> FrozenList[Digest]:
         if not self.parents and self.expected is not None:
-            return FrozenList((self.expected,))
+            return FrozenList(self.expected)
         if self.expected is not None and self.expected not in self.parents:
             raise HistoryError(reason="The current tip must be a parent")
-        if len(FrozenOrderedSet(self.parents)) != len(self.parents):
+        if len(FrozenOrderedSet.of(self.parents)) != len(self.parents):
             raise HistoryError(reason="Duplicate revision parent")
         return self.parents
 
@@ -210,7 +212,7 @@ class History:
 
     def files(self, key: Digest) -> OrderedSequence[SourceFile]:
         source = self._source(self.revision(key).source)
-        return FrozenList(map(self._file, source.entries))
+        return FrozenList.of(map(self._file, source.entries))
 
     def record(
         self,
@@ -224,8 +226,8 @@ class History:
         for parent in ancestry:
             _ = self.revision(parent)
         ordered_files = sorted(files, key=attrgetter("path"))
-        ordered = FrozenList(ordered_files)
-        blobs = FrozenOrderedDict(
+        ordered = FrozenList.of(ordered_files)
+        blobs = FrozenOrderedDict.of_pairs(
             (file.path, (file.mode, Object.of(BLOB + file.data)))
             for file in ordered
         )
@@ -289,7 +291,7 @@ class History:
             raise HistoryError(
                 reason="Wrong analysis for source or build context"
             )
-        items = FrozenList(
+        items = FrozenList.of(
             restored(self._store, digest, codec=DEFINITION)
             for digest in analysis.definitions
         )
@@ -298,22 +300,22 @@ class History:
             session=analysis.restore(items),
             plan=analysis.plan,
             projection=analysis.projection,
-            versions=FrozenOrderedDict(
+            versions=FrozenOrderedDict.of_pairs(
                 (item.name, item.version) for item in items
             ),
         )
 
     def _parents(self, key: Digest) -> FrozenOrderedSet[Digest]:
-        return FrozenOrderedSet(self.revision(key).parents)
+        return FrozenOrderedSet.of(self.revision(key).parents)
 
     def _objects(self, heads: OrderedSet[Digest]) -> FrozenOrderedSet[Digest]:
-        revisions = FrozenOrderedSet(
+        revisions = FrozenOrderedSet.of(
             key for key, _ in reachable(heads, links=self._parents)
         )
-        sources = FrozenOrderedSet(
+        sources = FrozenOrderedSet.of(
             self.revision(key).source for key in revisions
         )
-        blobs = FrozenOrderedSet(
+        blobs = FrozenOrderedSet.of(
             entry.blob for key in sources for entry in self._source(key).entries
         )
         return revisions | sources | blobs
@@ -321,7 +323,7 @@ class History:
     def copy_to(self, destination: History) -> None:
         roots = self._store.roots()
         present = destination._store.roots()
-        updates = FrozenList(
+        updates = FrozenList.of(
             Update(name=name, expected=None, target=key)
             for name, key in roots.items()
             if present.get(name) != key
@@ -329,14 +331,14 @@ class History:
         if not updates:
             return
         sources = self._objects(
-            FrozenOrderedSet(
+            FrozenOrderedSet.of(
                 key for name, key in roots.items() if name.startswith("heads/")
             )
         )
-        analyses = FrozenOrderedSet(
+        analyses = FrozenOrderedSet.of(
             key for name, key in roots.items() if name.startswith("views/")
         )
-        terms = FrozenOrderedSet(
+        terms = FrozenOrderedSet.of(
             term
             for key in analyses
             for term in restored(self._store, key, codec=ANALYSIS).definitions

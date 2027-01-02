@@ -37,12 +37,12 @@ def _is_segment(text: str) -> bool:
     return "/" not in text and text not in {".", ".."}
 
 
-TRACKED: Final = FrozenList((
+TRACKED: Final = FrozenList(
     "checks/src/checks/cli.py",
     "packages/rust/src/lib.rs",
     "packages/rust/Cargo.toml",
     "README.md",
-))
+)
 SEGMENTS: Final = strategies.text(min_size=1).filter(_is_segment)
 
 
@@ -55,7 +55,7 @@ def _path(text: str) -> RepoPath:
 def _children(path: RepoPath) -> OrderedSequence[str]:
     found = _tree().directory(path)
     assert isinstance(found, Directory)
-    return FrozenList(str(child.path) for child in found.children)
+    return FrozenList.of(str(child.path) for child in found.children)
 
 
 def _tree() -> FileTree:
@@ -66,18 +66,20 @@ def _tree() -> FileTree:
 
 @given(strategies.lists(SEGMENTS, min_size=1))
 def test_a_path_prints_and_parses_back(segments: Iterable[str]) -> None:
-    path = RepoPath(parts=FrozenList(Segment(segment) for segment in segments))
+    path = RepoPath(
+        parts=FrozenList.of(Segment(segment) for segment in segments)
+    )
     assert parse_path(str(path)) == path
 
 
 @pytest.mark.parametrize(
     ("text", "fault"),
-    FrozenList((
+    FrozenList(
         ("", Fault.EMPTY),
         (".", Fault.CURRENT),
         ("..", Fault.PARENT),
         ("a/b", Fault.SEPARATOR),
-    )),
+    ),
 )
 def test_a_segment_rejects_what_is_not_one_name(
     text: str,
@@ -98,12 +100,9 @@ def test_an_invalid_path_names_its_text_and_fault() -> None:
 
 @pytest.mark.parametrize(
     ("text", "path_text"),
-    FrozenList((
-        ("a/./b//c", "a/b/c"),
-        ("a/b/../c", "a/c"),
-        ("../a", "a"),
-        ("a/..", ""),
-    )),
+    FrozenList(
+        ("a/./b//c", "a/b/c"), ("a/b/../c", "a/c"), ("../a", "a"), ("a/..", "")
+    ),
 )
 def test_normalizing_drops_current_and_climbs_parent_segments(
     text: str,
@@ -119,7 +118,7 @@ def test_a_path_is_named_by_its_last_segment() -> None:
 
 @pytest.mark.parametrize(
     ("text", "language", "role"),
-    FrozenList((
+    FrozenList(
         ("src/librarian/core/tree.py", Language.PYTHON, Role.SOURCE),
         ("tools/build.py", Language.PYTHON, Role.SOURCE),
         ("tests/test_tree.py", Language.PYTHON, Role.TEST),
@@ -153,7 +152,7 @@ def test_a_path_is_named_by_its_last_segment() -> None:
         ("pyproject.toml", Language.TOML, Role.CONFIG),
         ("crates/core/Cargo.toml", Language.TOML, Role.CONFIG),
         (".gitignore", Language.OTHER, Role.CONFIG),
-    )),
+    ),
 )
 def test_the_classifier_assigns_each_role(
     text: str,

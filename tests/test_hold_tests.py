@@ -3,7 +3,7 @@ from hashlib import sha256
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 lazy from std.collections import OrderedSequence
 
 from librarian.core.affects import RecordedTest, granted_writes, hold_tests
@@ -58,22 +58,22 @@ STATIC: Final = """from calc import triple
 def test_static():
     assert triple(2) == 6
 """
-SOURCES: Final = FrozenOrderedDict[str, str]((
+SOURCES: Final = FrozenOrderedDict[str, str](
     ("calc.py", CALC),
     ("test_double.py", DOUBLE),
     ("test_triple.py", TRIPLE),
     ("test_static.py", STATIC),
     ("tests/data/test_static.py", STATIC),
     ("check_static.py", STATIC.replace("test_static", "check_static")),
-))
-CALLS: Final = FrozenList((
+)
+CALLS: Final = FrozenList(
     ("test_double.py::test_double", "calc.py::double"),
     ("test_double.py::never_run", "calc.py::triple"),
     ("test_triple.py::test_triple", "calc.py::triple"),
     ("test_static.py::test_static", "calc.py::triple"),
     ("tests/data/test_static.py::test_static", "calc.py::triple"),
     ("check_static.py::check_static", "calc.py::triple"),
-))
+)
 
 
 def _digest(text: str) -> Digest:
@@ -81,16 +81,16 @@ def _digest(text: str) -> Digest:
 
 
 def _snapshot(*extra: tuple[str, str]) -> Snapshot:
-    parsed = FrozenOrderedDict(
+    parsed = FrozenOrderedDict.of_pairs(
         (repo_path(text), source) for text, source in SOURCES.items()
     )
-    tree = file_tree(FrozenList(parsed))
-    found = FrozenList(
+    tree = file_tree(FrozenList.of(parsed))
+    found = FrozenList.of(
         each
         for path, source in parsed.items()
         for each in extract(path, source=source.encode()).values()
     )
-    edges = FrozenList(
+    edges = FrozenList.of(
         Edge(
             src=symbol(src),
             dst=symbol(dst),
@@ -103,7 +103,7 @@ def _snapshot(*extra: tuple[str, str]) -> Snapshot:
     return Snapshot(
         tree=tree,
         graph=Graph.of(imports, symbols=found, edges=edges),
-        files=FrozenOrderedDict(
+        files=FrozenOrderedDict.of_pairs(
             (path, regular(_digest(source))) for path, source in parsed.items()
         ),
         pins=PINS,
@@ -114,7 +114,7 @@ def _recorded(test: str, *ran: SymbolId) -> RecordedTest:
     return RecordedTest(
         test=repo_path(test),
         content=_digest(entry(SOURCES, test)),
-        ran=FrozenOrderedSet(ran),
+        ran=FrozenOrderedSet.of(ran),
     )
 
 
@@ -123,7 +123,7 @@ def _callers(
     *,
     graph: Graph,
 ) -> OrderedSequence[SymbolId]:
-    return FrozenList(
+    return FrozenList.of(
         edge.src
         for target in targets
         for edge in graph.users.get(target, ())
@@ -136,17 +136,18 @@ def _named(
     *recorded: RecordedTest,
     collection: CollectionSettings = DEFAULT_COLLECTION,
 ) -> FrozenList[str]:
-    snapshot = replace(
-        _snapshot(), collection=PytestDiscovery.at_root(collection)
+    snapshot = amend(
+        _snapshot(),
+        to(Snapshot, collection=PytestDiscovery.at_root(collection)),
     )
     found = hold_tests(
-        FrozenOrderedSet((written,)),
-        recorded=FrozenList(recorded),
+        FrozenOrderedSet(written),
+        recorded=FrozenList.of(recorded),
         snapshot=snapshot,
         callers=partial(_callers, graph=snapshot.graph),
         collection=snapshot.collection,
     )
-    return FrozenList(map(str, found))
+    return FrozenList.of(map(str, found))
 
 
 def test_a_hold_names_the_static_tests_the_collection_settings_collect() -> (
@@ -160,14 +161,14 @@ def test_a_hold_names_the_static_tests_the_collection_settings_collect() -> (
     assert isinstance(collection, CollectionSettings)
     assert _named(
         symbol("calc.py::triple"), collection=collection
-    ) == FrozenList(("check_static.py",))
+    ) == FrozenList("check_static.py")
 
 
 def test_a_body_hold_writes_its_symbol() -> None:
     snapshot = _snapshot()
     triple = entry(snapshot.graph.by_id, symbol("calc.py::triple"))
     terms = Terms(
-        edits=FrozenOrderedSet((Edit(target=triple, aspect=Aspect.BODY),)),
+        edits=FrozenOrderedSet(Edit(target=triple, aspect=Aspect.BODY)),
         reads=FrozenList(),
         intent=Stated(text=""),
     )
@@ -181,8 +182,8 @@ def test_a_body_hold_writes_its_symbol() -> None:
         expires_at=0.0,
     )
     assert granted_writes(
-        FrozenList((held,)), snapshot=snapshot
-    ) == FrozenOrderedSet((triple.id,))
+        FrozenList(held), snapshot=snapshot
+    ) == FrozenOrderedSet(triple.id)
 
 
 def test_a_hold_names_the_tests_that_ran_it_and_static_ones_that_reach_it() -> (
@@ -191,7 +192,7 @@ def test_a_hold_names_the_tests_that_ran_it_and_static_ones_that_reach_it() -> (
     triple = symbol("calc.py::triple")
     assert _named(
         triple, _recorded("test_double.py"), _recorded("test_triple.py", triple)
-    ) == FrozenList(("test_static.py", "test_triple.py"))
+    ) == FrozenList("test_static.py", "test_triple.py")
 
 
 def test_a_hold_on_a_symbol_no_test_runs_names_no_recorded_test() -> None:
@@ -218,14 +219,14 @@ def test_a_hold_follows_callers_through_cycles_and_skips_missing_links() -> (
     double = symbol("calc.py::double")
     unused = symbol("calc.py::unused")
     assert hold_tests(
-        FrozenOrderedSet((double, unused)),
-        recorded=FrozenList((_recorded("test_double.py"),)),
+        FrozenOrderedSet(double, unused),
+        recorded=FrozenList(_recorded("test_double.py")),
         snapshot=snapshot,
         callers=partial(_callers, graph=snapshot.graph),
         collection=snapshot.collection,
-    ) == FrozenList((repo_path("test_static.py"), repo_path("test_triple.py")))
+    ) == FrozenList(repo_path("test_static.py"), repo_path("test_triple.py"))
     assert not hold_tests(
-        FrozenOrderedSet((unused, symbol("missing.py::removed"))),
+        FrozenOrderedSet(unused, symbol("missing.py::removed")),
         recorded=FrozenList(),
         snapshot=snapshot,
         callers=partial(_callers, graph=snapshot.graph),
@@ -238,13 +239,13 @@ def test_a_write_to_a_test_needs_a_real_path_back_to_that_test() -> None:
     assert not _named(test)
     cycle = _snapshot(("calc.py::triple", str(test)))
     assert hold_tests(
-        FrozenOrderedSet((test,)),
+        FrozenOrderedSet(test),
         recorded=FrozenList(),
         snapshot=cycle,
         callers=partial(_callers, graph=cycle.graph),
         collection=cycle.collection,
-    ) == FrozenList((
+    ) == FrozenList(
         repo_path("test_double.py"),
         repo_path("test_static.py"),
         repo_path("test_triple.py"),
-    ))
+    )

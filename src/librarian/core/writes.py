@@ -71,7 +71,7 @@ class ToolCall:
 WRITE: Final = "Write"
 EDIT: Final = "Edit"
 MULTI_EDIT: Final = "MultiEdit"
-WRITE_TOOLS: Final = FrozenOrderedSet((WRITE, EDIT, MULTI_EDIT))
+WRITE_TOOLS: Final = FrozenOrderedSet(WRITE, EDIT, MULTI_EDIT)
 LIBRARIAN_TOOLS: Final = "mcp__librarian__"
 BASH: Final = "Bash"
 

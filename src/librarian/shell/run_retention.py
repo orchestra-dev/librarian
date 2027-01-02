@@ -65,8 +65,8 @@ def _missing(
     versions: Versions,
 ) -> Iterator[RunName]:
     for path, candidates in (names ^ grouped(by=_path)).items():
-        wanted = FrozenOrderedSet(candidates)
-        matched = FrozenOrderedSet(
+        wanted = FrozenOrderedSet.of(candidates)
+        matched = FrozenOrderedSet.of(
             found
             for data in versions(path)
             for found in _matches(path, data=data, wanted=wanted)
@@ -103,13 +103,13 @@ def _references(
     *,
     content: OrderedMapping[str, str],
 ) -> OrderedSet[Digest]:
-    roots = FrozenOrderedSet(
+    roots = FrozenOrderedSet.of(
         ref
         for row in rows
         if (run := row.run) is not None
         for ref in (run.opened, run.closure)
     )
-    return roots | FrozenOrderedSet(
+    return roots | FrozenOrderedSet.of(
         file
         for digest in roots
         if (text := content.get(digest)) is not None
@@ -134,9 +134,9 @@ def retained(
     before: int,
     versions: Versions,
 ) -> OrderedMapping[str, str]:
-    rows = FrozenList(_rows(notes))
-    old = FrozenList(row for row in rows if _old(row, before=before))
-    missing = FrozenOrderedSet(
+    rows = FrozenList.of(_rows(notes))
+    old = FrozenList.of(row for row in rows if _old(row, before=before))
+    missing = FrozenOrderedSet.of(
         _missing(
             (row.run.name for row in old if row.run is not None),
             versions=versions,
@@ -144,15 +144,15 @@ def retained(
     )
     if not missing:
         return notes
-    removed = FrozenOrderedSet(
+    removed = FrozenOrderedSet.of(
         row for row in old if row.run is not None and row.run.name in missing
     )
-    kept = FrozenList(row for row in rows if row not in removed)
+    kept = FrozenList.of(row for row in rows if row not in removed)
     discarded = _references(removed, content=notes) - _references(
         kept, content=notes
     )
-    subjects = FrozenOrderedSet(row.about for row in rows)
-    return FrozenOrderedDict(
+    subjects = FrozenOrderedSet.of(row.about for row in rows)
+    return FrozenOrderedDict.of_pairs(
         chain(
             (
                 (about, text)
