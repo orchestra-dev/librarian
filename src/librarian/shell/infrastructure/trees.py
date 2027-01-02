@@ -22,10 +22,13 @@ from std.collections import (
     OrderedMapping,
     OrderedSet,
 )
+from std.effect import do, settled
 from std.files import read, unlinked, write
 from std.record import record, replace, stateful
 from std.result import Err, Ok, Result, catching, raised, value
+from std.schema import Malformed
 lazy from std.collections import OrderedSequence
+lazy from std.effect import Effect, Steps
 
 from librarian.core.dependencies import Local, dependencies
 from librarian.core.digests import Mode
@@ -59,7 +62,7 @@ from librarian.shell.file_reads import (
     FILE_LSTAT,
     file_stamp,
     glob_paths,
-    lstat_all,
+    observed_below,
     stat_all,
     tree_modes,
 )
@@ -67,10 +70,13 @@ from librarian.shell.index_progress import check_request, waiting_for_worktree
 from librarian.shell.infrastructure.shared.files import (
     STATE_DIR,
     Removal,
+    directories_below,
     ensure_directory,
+    exclusively,
     interruptible,
     read_optional,
     remove_tree,
+    removed_tree,
     resolved,
     scratch_directory,
     tree_state,
@@ -97,6 +103,7 @@ from librarian.shell.isolation import Namespace, SystemFiles
 from librarian.shell.manifests import LOCKFILE, read_lock
 from librarian.shell.runtime import run
 from librarian.shell.tracked_files import (
+    digests_of,
     mounted_digests,
     tracked_digests,
 )
@@ -104,6 +111,8 @@ lazy from librarian.core.dependencies import Installed
 lazy from librarian.core.keys import Interpreter, Snapshot
 
 TREE: Final = "tree"
+type Unplaced = OSError | Malformed
+NOTHING_PLACED: Final = FrozenOrderedDict[str, str]()
 GITLINK: Final = 0o160000
 EXECUTABLE: Final = 0o755
 REGULAR: Final = 0o644
@@ -451,22 +460,25 @@ class _Projection:
     def _manifest(self) -> Path:
         return self.owner.path / "tree.json"
 
-    def known(self) -> OrderedMapping[str, str]:
-        match self._manifest >> read(MANIFEST) > run:
-            case Ok(placed) if not isinstance(
-                parse_paths(str(each.path) for each in placed), InvalidPath
-            ):
+    @do
+    def _known(self) -> Steps[OrderedMapping[str, str], Never]:
+        placed = yield from ((self._manifest >> read(MANIFEST)) | Ok(None))
+        if placed is None:
+            return NOTHING_PLACED
+        match parse_paths(str(each.path) for each in placed):
+            case InvalidPath():
+                return NOTHING_PLACED
+            case _:
                 return FrozenOrderedDict(
                     (str(each.path), each.stamp) for each in placed
                 )
-            case _:
-                return FrozenOrderedDict()
 
-    def verified(
+    @do
+    def _verified(
         self,
         current: OrderedMapping[str, stat_result],
-    ) -> OrderedMapping[str, str]:
-        known = self.known()
+    ) -> Steps[OrderedMapping[str, str], Never]:
+        known = yield from self._known()
         if not known or not _clean_projection(
             self.owner.root, known=known, current=current
         ):
@@ -481,33 +493,22 @@ class _Projection:
                 return FrozenOrderedDict()
             case _:
                 pass
-        projected = tracked_digests(self.owner.root, paths)
+        projected = yield from digests_of(self.owner.root, paths)
         workdir = Path(self.owner.repository.workdir)
-        if len(projected) != len(paths) or projected != tracked_digests(
-            workdir, paths
-        ):
+        tracked = yield from digests_of(workdir, paths)
+        if len(projected) != len(paths) or projected != tracked:
             return FrozenOrderedDict()
         return known
 
-    def _recorded(self, placed: OrderedMapping[str, str]) -> None:
+    def _recording(
+        self,
+        placed: OrderedMapping[str, str],
+    ) -> Effect[None, Unplaced]:
         entries = FrozenList(
             Placed(path=PurePosixPath(path), stamp=stamp)
             for path, stamp in placed.items()
         )
-        raised(
-            Ok(entries) >> write(MANIFEST, mode="replace") >> self._manifest
-            > run
-        )
-
-    def _current(self) -> OrderedMapping[str, stat_result]:
-        workdir = Path(self.owner.repository.workdir)
-        return FrozenOrderedDict(
-            (path, found)
-            for path, found in lstat_all(
-                workdir, _tracked(self.owner.repository)
-            ).items()
-            if _copyable(found)
-        )
+        return Ok(entries) >> write(MANIFEST, mode="replace") >> self._manifest
 
     @effect.effect
     async def _copied(
@@ -545,45 +546,53 @@ class _Projection:
         current: OrderedMapping[str, stat_result],
         *,
         mode: ProjectionMode,
-    ) -> OrderedMapping[str, str]:
+    ) -> Effect[OrderedMapping[str, str]]:
         match mode:
             case ProjectionMode.REBUILD:
-                known = FrozenOrderedDict[str, str]()
+                return settled(Ok(NOTHING_PLACED))
             case ProjectionMode.VERIFY:
-                known = self.verified(current)
+                return self._verified(current)
             case ProjectionMode.UPDATE:
-                known = self.known()
+                return self._known()
             case _:
                 assert_never(mode)
-        return known
 
-    def _reset(self) -> None:
+    def _reset(self) -> Effect[None, OSError]:
         match found_root := FILE_LSTAT(self.owner.root):
             case Ok(found) if not S_ISDIR(found.st_mode):
-                value(_discard(self.owner.root) > run)
+                return _discard(self.owner.root)
             case Ok():
-                remove_tree(self.owner.root, mode=Removal.REQUIRED)
+                return removed_tree(self.owner.root, mode=Removal.REQUIRED)
             case Err(FileNotFoundError()):
-                pass
+                return settled(Ok(None))
             case Err(error):
-                raise error
+                return settled(Err(error))
             case _:
                 assert_never(found_root)
 
-    def synced(
+    @do
+    def _placed(
         self,
         snapshot: Snapshot | None,
         *,
         mode: ProjectionMode,
-    ) -> TreeSync | EnvironmentFailed:
-        current = self._current()
-        known = self._previous(current, mode=mode)
+    ) -> Steps[tuple[OrderedMapping[str, str], TreeSync], Unplaced]:
+        root = self.owner.root
+        stats = yield from observed_below(
+            Path(self.owner.repository.workdir),
+            _tracked(self.owner.repository),
+            read=FILE_LSTAT,
+        )
+        current = FrozenOrderedDict(
+            (path, found) for path, found in stats.items() if _copyable(found)
+        )
+        known = yield from self._previous(current, mode=mode)
         if not known:
-            self._reset()
-        ensure_directory(self.owner.root)
+            _ = yield from self._reset()
+        _ = yield from directories_below(root.parent, root)
         gone = FrozenList(path for path in known if path not in current)
         if gone:
-            value(_removed(self.owner.root, path_names=gone) > run)
+            _ = yield from _removed(root, path_names=gone)
         kept = FrozenOrderedDict(
             (path, stamp)
             for path, found in current.items()
@@ -592,17 +601,35 @@ class _Projection:
         pending = FrozenOrderedDict(
             (path, found) for path, found in current.items() if path not in kept
         )
-        changed = value(self._copied(pending) > run)
+        changed = yield from self._copied(pending)
         placed = kept | changed
         if snapshot is None and (gone or pending or not known):
-            self._recorded(placed)
+            _ = yield from self._recording(placed)
+        return placed, TreeSync(
+            root=root, copied=len(changed), removed=len(gone)
+        )
+
+    def synced(
+        self,
+        snapshot: Snapshot | None,
+        *,
+        mode: ProjectionMode,
+    ) -> TreeSync | EnvironmentFailed:
+        placed, done = raised(self._placed(snapshot, mode=mode) > run)
         if failed := self._prepare(
             _environment_inputs(placed), snapshot=snapshot
         ):
             return failed
-        return TreeSync(
-            root=self.owner.root, copied=len(changed), removed=len(gone)
+        return done
+
+    @do
+    def updated(self) -> Steps[TreeSync | EnvironmentFailed, Unplaced]:
+        placed, done = yield from self._placed(None, mode=ProjectionMode.UPDATE)
+        preparing = partial(
+            self._prepare, _environment_inputs(placed), snapshot=None
         )
+        failed = yield from blocking.call(preparing)
+        return failed or done
 
     def _lock(self, snapshot: Snapshot | None) -> ProjectLock | None:
         if snapshot is None or LOCKFILE not in snapshot.files:
@@ -787,17 +814,25 @@ class TrackedTree:
         )
 
     def _ensure_state(self) -> None:
-        preparing = tree_state(
+        raised(self._state() > run)
+
+    def _state(self) -> Effect[None, OSError]:
+        return tree_state(
             Path(self.repository.workdir),
             repository=Path(self.repository.path),
             path=self.path,
         )
-        raised(preparing > run)
+
+    @do
+    def _synced(self) -> Steps[TreeSync | EnvironmentFailed, Unplaced]:
+        _ = yield from self._state()
+        done = yield from exclusively(
+            self.path / "tree.lock", self._projection.updated()
+        )
+        return done
 
     def synced(self) -> TreeSync | EnvironmentFailed:
-        self._ensure_state()
-        with waiting(self.path / "tree.lock"):
-            return self._projection.synced(None, mode=ProjectionMode.UPDATE)
+        return raised(self._synced() > run)
 
     @contextmanager
     def indexing(

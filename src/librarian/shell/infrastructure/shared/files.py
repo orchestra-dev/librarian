@@ -135,7 +135,7 @@ class Removal(Enum):
 
 
 @effect.effect
-async def _removed_tree(path: Path, *, mode: Removal) -> Ok[None]:
+async def removed_tree(path: Path, *, mode: Removal) -> Ok[None]:
     _ = await blocking.call(
         partial(rmtree, path, ignore_errors=mode is Removal.BEST_EFFORT)
     )
@@ -143,7 +143,7 @@ async def _removed_tree(path: Path, *, mode: Removal) -> Ok[None]:
 
 
 def remove_tree(path: Path, *, mode: Removal) -> None:
-    value(_removed_tree(path, mode=mode) > run)
+    value(removed_tree(path, mode=mode) > run)
 
 
 @contextmanager
