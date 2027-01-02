@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from std import blocking
 from std.effect import Effect, effect, settled
-from std.files import write
+from std.files import Log
 from std.result import Err, Ok, Result, raised, value
 from std.runtime import NestedRunError
 
@@ -27,7 +27,7 @@ def test_sync_entry_point_inside_running_event_loop_runs_effect_once(
 
     @effect
     async def counted() -> Err[str]:
-        raised(await (b"1" >> write(bytes, mode="append") >> path))
+        _ = raised(await (b"1" >> Log(path)))
         return Err("failed")
 
     on_loop = _on_loop(counted())

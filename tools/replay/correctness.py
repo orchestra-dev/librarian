@@ -1,3 +1,4 @@
+import std.files
 from functools import partial
 from pathlib import Path
 from shutil import copytree, ignore_patterns
@@ -17,7 +18,7 @@ from std.collections import (
     OrderedSequence,
 )
 from std.effect import effect
-from std.files import ensured_directory, read, unlinked, write
+from std.files import File, ensured_directory, read, unlinked
 from std.record import record
 from std.result import Ok, raised, value
 
@@ -134,11 +135,11 @@ async def _edit(tree: Path, edit: Edit) -> None:
             raised(await (target >> unlinked))
         case text:
             raised(await (target.parent >> ensured_directory))
-            raised(await (text >> write(str) >> target))
+            raised(await (text >> File(target)))
 
 
 def _read(tree: Path, relative: Path) -> str:
-    return raised((tree / relative) >> read(str) > run)
+    return raised((tree / relative) >> read >> std.files.text > run)
 
 
 def _revisions(

@@ -8,7 +8,7 @@ from pygit2 import Signature, init_repository
 from std.codec.protobuf import fields
 from std.collections import FrozenList, OrderedMapping
 from std.effect import effect
-from std.files import ensured_directory, write
+from std.files import File, ensured_directory
 from std.result import Ok, raised, value
 
 from librarian.core.scip import LENGTH_DELIMITED, IndexerPin
@@ -82,7 +82,7 @@ async def _copy(root: Path, sources: OrderedMapping[str, bytes]) -> Ok[None]:
     for name, content in sources.items():
         path = root / name
         raised(await (path.parent >> ensured_directory))
-        raised(await (content >> write(bytes) >> path))
+        raised(await (content >> File(path)))
     return Ok(None)
 
 

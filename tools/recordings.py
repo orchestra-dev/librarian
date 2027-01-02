@@ -4,7 +4,7 @@ from typing import Final, final
 lazy from collections.abc import Callable
 
 from pygit2 import Repository, discover_repository
-from std.codec import Json, Tags
+from std.codec import Json, Tags, decode
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 from std.files import read, resolved_path
 from std.record import record
@@ -127,7 +127,7 @@ def recording_plan(
 
 
 def recorded(files: RecordingFiles) -> Recorded:
-    loaded = files.metadata >> read(RECORDING) > run
+    loaded = files.metadata >> read >> decode(RECORDING) > run
     sources = sources_of(files.repo)
     name = files.repo.name
     match loaded:

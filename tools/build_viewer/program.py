@@ -6,7 +6,7 @@ from sys import stderr
 from typing import Final, final
 
 from std.command import Argv, executed
-from std.files import read, write
+from std.files import File, read
 from std.result import raised
 
 from librarian.shell.runtime import run
@@ -22,7 +22,7 @@ class Options:
 
 def bundle() -> bytes:
     compiled = raised(
-        Argv.of("npm", "run", "--silent", "bundle") >> executed(cwd=VIEWER)
+        Argv("npm", "run", "--silent", "bundle") >> executed(cwd=VIEWER)
         > run
     )
     if compiled.stderr:
@@ -44,13 +44,13 @@ def main() -> int:
     _ = parser.parse_args(namespace=options)
     compiled = bundle()
     if options.check:
-        if decompress(raised(ASSET >> read(bytes) > run)) != compiled:
+        if decompress(raised(ASSET >> read > run)) != compiled:
             parser.error(
                 "stale map viewer. Run uv run --frozen python -m tools.build_viewer"
             )
     else:
         raised(
-            compress(compiled, mtime=0) >> write(bytes, mode="replace") >> ASSET
+            compress(compiled, mtime=0) >> File(ASSET)
             > run
         )
     return 0

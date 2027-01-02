@@ -20,7 +20,7 @@ def embedded(data: MapData) -> str:
 
 def _asset(name: str) -> bytes:
     with as_file(files() / name) as path:
-        return raised(path >> read(bytes) > run)
+        return raised(path >> read > run)
 
 
 def page(codemap: CodeMap) -> str:

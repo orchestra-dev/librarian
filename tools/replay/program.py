@@ -9,6 +9,7 @@ from sys import stdout
 from time import monotonic
 from typing import Final, assert_never, final
 
+from std.codec import decode
 import std.record
 from pygit2 import Oid, Repository, init_repository
 from pygit2.enums import ResetMode, SortMode
@@ -22,7 +23,7 @@ from std.collections import (
 )
 from std.command import INHERIT, MERGED, Argv, Stops, ToFile, executed
 from std.effect import TimedOut, effect
-from std.files import read, write
+from std.files import File, read, text
 from std.record import amend, to
 from std.result import Err, Ok, raised, value
 
@@ -253,7 +254,7 @@ async def _run_process(
     started = monotonic()
     program, *arguments = launch.command
     command = FrozenList(_executable(program), *arguments)
-    execution = Argv.of(*command) >> executed(
+    execution = Argv(*command) >> executed(
         cwd=launch.cwd,
         env=launch.environment,
         stdin=INHERIT,
@@ -266,7 +267,7 @@ async def _run_process(
             return Ok(OutOfTime())
         case result:
             finished = raised(result)
-    output = raised(await (launch.log >> read(str)))
+    output = raised(await (launch.log >> read >> text))
     return Ok(
         Finished(
             status=finished.status, output=output, seconds=monotonic() - started
@@ -398,7 +399,7 @@ def _pytest(
         case OutOfTime():
             return result
         case Finished():
-            match target >> read(RESULTS) > run:
+            match target >> read >> decode(RESULTS) > run:
                 case Ok(suite):
                     return PytestRun(process=result, suite=suite)
                 case _:
@@ -708,7 +709,7 @@ def _clone(project: Repository, *, into: Path, at: str) -> Repository:
     clone = init_repository(into)
     alternates = Path(clone.path) / ALTERNATES
     ensure_parents(alternates.parent)
-    raised(f"{_objects(project)}\n" >> write(str) >> alternates > run)
+    raised(f"{_objects(project)}\n" >> File(alternates) > run)
     repository = Repository(into)
     _checkout(repository, commit=at)
     return repository

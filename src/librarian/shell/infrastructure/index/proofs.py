@@ -3,10 +3,10 @@ from re import fullmatch
 from stat import S_ISREG
 from typing import Final, final
 
-from std.codec import Json, Tags, Utf8
+from std.codec import Json, Tags, Utf8, encode
 from std.collections import FrozenList
 from std.effect import do
-from std.files import link_stat, write
+from std.files import File, link_stat
 from std.record import record
 from std.result import Ok, catching
 from std.schema import Malformed
@@ -123,4 +123,4 @@ class CommandStore:
         )
         path = self.directory / f"{generation}{PROOF_SUFFIX}"
         evidence = Object.encoded(saved, codec=_SAVED)
-        _ = evidence >> write(ENVELOPE, mode="replace") >> path > run
+        _ = evidence >> encode(ENVELOPE) >> File(path) > run

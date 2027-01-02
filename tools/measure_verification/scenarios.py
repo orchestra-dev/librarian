@@ -5,7 +5,7 @@ from typing import Final, final
 from pygit2 import Signature, init_repository
 from std.collections import FrozenOrderedDict, FrozenOrderedSet
 from std.effect import effect
-from std.files import ensured_directory, read, write
+from std.files import File, ensured_directory, read
 from std.record import record
 from std.result import Ok, raised, value
 lazy from pygit2 import Repository
@@ -97,7 +97,7 @@ def baseline(
 @effect
 async def _write(path: Path, *, content: bytes) -> Ok[None]:
     raised(await (path.parent >> ensured_directory))
-    raised(await (content >> write(bytes) >> path))
+    raised(await (content >> File(path)))
     return Ok(None)
 
 
@@ -145,7 +145,7 @@ def _replacements(
             if path in reverted
         )
     if edit := EDITS.get(scenario):
-        original = raised((root / edit.path) >> read(bytes) > run)
+        original = raised((root / edit.path) >> read > run)
         return FrozenOrderedDict((_path(edit), _changed(original, edit=edit)))
     return FrozenOrderedDict()
 

@@ -6,9 +6,9 @@ lazy from collections.abc import Callable, Generator
 lazy from pathlib import Path
 
 from std import blocking
-from std.codec import Json, Tags
+from std.codec import Json, Tags, decode, encode
 from std.effect import do
-from std.files import optional, read, unlinked, write
+from std.files import File, optional, read, unlinked
 from std.record import field, stateful
 from std.result import Err, Ok, catching
 from std.schema import Malformed
@@ -51,7 +51,7 @@ class IndexMonitor:
     def current(self) -> Steps[IndexActivity | None, OSError]:
         if not (yield from writer_busy(self._lock)):
             return None
-        found = self.path >> optional(read(ACTIVITY))
+        found = optional(self.path >> read >> decode(ACTIVITY))
         stage = yield from (found.on(Malformed) | Ok(None))
         still = yield from writer_busy(self._lock)
         return stage if still else None
@@ -59,7 +59,7 @@ class IndexMonitor:
     def _update(self, message: str) -> None:
         activity = IndexActivity(stage=message, started_at=self.clock())
         match (
-            Ok(activity) >> write(ACTIVITY, mode="replace") >> self.path > run
+            Ok(activity) >> encode(ACTIVITY) >> File(self.path) > run
         ):
             case Err():
                 _ = self.path >> unlinked > run

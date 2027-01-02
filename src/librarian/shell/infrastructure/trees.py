@@ -14,7 +14,7 @@ lazy from os import stat_result
 
 from pygit2 import IndexEntry, Repository
 from std import blocking, effect
-from std.codec import Json, Tags
+from std.codec import Json, Tags, decode, encode
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -23,7 +23,7 @@ from std.collections import (
     OrderedSet,
 )
 from std.effect import do, settled
-from std.files import read, unlinked, write
+from std.files import File, read, unlinked
 from std.record import amend, record, stateful, to
 from std.result import Err, Ok, Result, catching, raised, value
 from std.schema import Malformed
@@ -467,7 +467,7 @@ class _Projection:
 
     @do
     def _known(self) -> Steps[OrderedMapping[str, str], Never]:
-        placed = yield from ((self._manifest >> read(MANIFEST)) | Ok(None))
+        placed = yield from ((self._manifest >> read >> decode(MANIFEST)) | Ok(None))
         if placed is None:
             return NOTHING_PLACED
         match parse_paths(str(each.path) for each in placed):
@@ -508,12 +508,12 @@ class _Projection:
     def _recording(
         self,
         placed: OrderedMapping[str, str],
-    ) -> Effect[None, Unplaced]:
+    ) -> Effect[str, Unplaced]:
         entries = FrozenList.of(
             Placed(path=PurePosixPath(path), stamp=stamp)
             for path, stamp in placed.items()
         )
-        return Ok(entries) >> write(MANIFEST, mode="replace") >> self._manifest
+        return Ok(entries) >> encode(MANIFEST) >> File(self._manifest)
 
     @effect.effect
     async def _copied(
@@ -702,7 +702,7 @@ class _Projection:
         if snapshot is not None:
             return self._validated(snapshot, lock=lock)
         if inputs is not None:
-            raised(inputs >> write(bytes, mode="replace") >> marker > run)
+            _ = raised(inputs >> File(marker) > run)
         return None
 
     def _validated(

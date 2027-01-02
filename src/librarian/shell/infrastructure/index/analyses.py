@@ -7,7 +7,7 @@ lazy from pathlib import Path
 from std.codec import Utf8
 from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import do
-from std.files import file_stat, read, renamed, write
+from std.files import File, file_stat, read, renamed
 from std.record import amend, record, stateful, to
 from std.result import Err, Ok, raised
 from std.schema import Malformed
@@ -180,7 +180,7 @@ def _matches(path: Path, *, digest: Digest) -> Steps[bool, Never]:
     found = yield from (looked | Ok(None))
     if found is None or not S_ISREG(found.st_mode):
         return False
-    data = yield from ((path >> read(bytes)) | Ok(None))
+    data = yield from ((path >> read) | Ok(None))
     return data is not None and content_digest(data) == digest
 
 
@@ -207,7 +207,7 @@ class AnalysisFiles:
         known = self._remembered
         if known is not None and known.request == request:
             return known.selected
-        payload = yield from ((request.path >> read(bytes)) | Ok(None))
+        payload = yield from ((request.path >> read) | Ok(None))
         selected = _chosen(request, payload)
         self._remembered = _Remembered(request=request, selected=selected)
         return selected
@@ -360,7 +360,7 @@ class AnalysisFiles:
     def publish(self, request: Publication) -> Steps[Placed, Unsaved]:
         meta = request.meta
         if request.data is not None:
-            _ = yield from (request.data >> write(bytes) >> request.staging)
+            _ = yield from (request.data >> File(request.staging))
         matches = meta.data is not None and (
             yield from _matches(request.staging, digest=meta.data)
         )
@@ -383,8 +383,7 @@ class AnalysisFiles:
         yield from renamed(request.staging, to=target.with_suffix(".scip"))
         yield from (
             payload
-            >> write(bytes, mode="replace")
-            >> target.with_suffix(".json")
+            >> File(target.with_suffix(".json"))
         )
         yield from self.catalog.select(entry, commit=meta.commit)
         return Placed(entry=entry, snapshots=encoded.snapshots)

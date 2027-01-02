@@ -9,7 +9,7 @@ lazy from typing import IO
 
 from standards_cli.arguments import build
 from standards_cli.schema import Flag, Help, Positional
-from std.codec import Json, Tags, Toml
+from std.codec import Json, Tags, Toml, decode
 from std.files import read
 from std.record import record, stateful
 from std.result import Err, Ok, catching, raised
@@ -162,7 +162,7 @@ PROFILE: Final = Toml(Profile)
 def _profile(path: Path | None) -> Profile | str:
     if path is None:
         return DEFAULT_PROFILE
-    match loaded := path >> read(PROFILE) > run:
+    match loaded := path >> read >> decode(PROFILE) > run:
         case Ok(value=profile):
             faults = invalid_queries(profile.measures)
             return "; ".join(map(str, faults)) or profile

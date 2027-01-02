@@ -1,3 +1,4 @@
+import std.files
 from pathlib import Path
 from sys import argv, stderr
 from typing import Final
@@ -112,7 +113,7 @@ def passing(arm: Arm) -> None:
         ("test", "test_example.py::test_first"),
         ("test", "test_example.py::test_second"),
     )
-    stderr = raised((arm.folder / "pass.stderr") >> read(str) > run)
+    stderr = raised((arm.folder / "pass.stderr") >> read >> std.files.text > run)
     if (
         execution.status
         or scopes != expected

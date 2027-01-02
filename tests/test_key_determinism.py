@@ -253,7 +253,7 @@ def _audit_shop(
         _function_units(keys), root=root, directory=directory
     )
     found = raised(
-        Argv.of(PYTHON, "-m", "pytest", "-p", PYTEST_READS)
+        Argv(PYTHON, "-m", "pytest", "-p", PYTEST_READS)
         >> executed(
             cwd=root,
             env=FrozenOrderedDict.of(environ)
@@ -968,7 +968,7 @@ def test_reads():
     )
     trail = tmp_path / "trail.json"
     found = raised(
-        Argv.of(PYTHON, "-m", "pytest", "-p", PYTEST_READS)
+        Argv(PYTHON, "-m", "pytest", "-p", PYTEST_READS)
         >> executed(
             cwd=project,
             env=FrozenOrderedDict.of(environ)

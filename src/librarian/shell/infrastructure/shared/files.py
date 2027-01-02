@@ -26,13 +26,7 @@ lazy from collections.abc import Callable, Generator
 from std import blocking, effect
 from std.collections import FrozenList
 from std.effect import do
-from std.files import (
-    allocate_directory,
-    ensured_directory,
-    file_stat,
-    read,
-    resolved_path,
-)
+from std.files import allocate_directory, ensured_directory, file_stat, read, resolved_path
 from std.record import stateful
 from std.result import Err, Ok, catching, raised, value
 lazy from std.collections import OrderedSequence
@@ -48,7 +42,7 @@ LOCK_POLL_SECONDS: Final = 0.25
 
 
 def read_optional(path: Path) -> bytes | None:
-    found = path >> read(bytes) > run
+    found = path >> read > run
     return found.value if isinstance(found, Ok) else None
 
 
@@ -104,7 +98,7 @@ async def _worktree_state(
 
 @do
 def shared_git_dir(git_dir: Path) -> Steps[Path, OSError]:
-    reading = (git_dir / "commondir") >> read(bytes)
+    reading = (git_dir / "commondir") >> read
     common = yield from (reading | Ok(None))
     if not common:
         return git_dir

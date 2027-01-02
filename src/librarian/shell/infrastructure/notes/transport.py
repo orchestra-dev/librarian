@@ -141,7 +141,7 @@ class SnapshotRemote:
         if git is None:
             raise SnapshotTransportError(action="find Git")
         return raised(
-            Argv.of(git, f"--git-dir={self.repository.path}", *arguments)
+            Argv(git, f"--git-dir={self.repository.path}", *arguments)
             >> executed(
                 cwd=Path(self.repository.workdir or self.repository.path),
                 env=_environment(self.environment),

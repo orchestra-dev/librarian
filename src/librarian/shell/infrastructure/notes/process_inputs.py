@@ -1,9 +1,9 @@
 from typing import Final, final
 lazy from pathlib import Path
 
-from std.codec import Json
+from std.codec import Json, decode, encode
 from std.collections import FrozenList, FrozenOrderedDict
-from std.files import read, write
+from std.files import File, read
 from std.record import record
 from std.result import Ok, catching
 lazy from std.collections import OrderedSequence
@@ -82,7 +82,7 @@ class ProcessStore:
     location: CheckoutProof
 
     def _load(self) -> _Stored | None:
-        match self.location.path >> read(_STORED) > run:
+        match self.location.path >> read >> decode(_STORED) > run:
             case Ok(_Stored(group=group, binding=binding) as found) if (
                 group.identity == self.location.identity
                 and binding is not None
@@ -128,7 +128,7 @@ class ProcessStore:
         stored = _Stored(group=group, binding=group.binding())
         path = self.location.path
         ensure_parents(path.parent)
-        match stored >> write(_STORED, mode="replace") >> path > run:
+        match stored >> encode(_STORED) >> File(path) > run:
             case Ok():
                 return stored.binding
             case _:

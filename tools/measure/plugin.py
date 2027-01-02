@@ -11,7 +11,7 @@ from typing import Final, final
 import pytest
 from coverage import Coverage
 from std.collections import FrozenList, OrderedSequence
-from std.files import write
+from std.files import Log
 from std.result import raised
 
 from librarian.shell.runtime import run
@@ -92,7 +92,7 @@ def _parent(frame: FrameType | None) -> FrameType | None:
 def _write(call: Call, *, into: Path) -> None:
     destination = into / f"{CALLS}{getpid()}.jsonl"
     line = raised(CALL.render(call)).encode() + b"\n"
-    _ = raised(line >> write(bytes, mode="append") >> destination > run)
+    _ = raised(line >> Log(destination) > run)
 
 
 def _record(root: Path, *, into: Path) -> Recorder:

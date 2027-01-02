@@ -8,7 +8,7 @@ lazy from os import stat_result
 
 from std import blocking, effect
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.files import FileKind, ensured_directory, unlinked, write
+from std.files import File, FileKind, ensured_directory, unlinked
 from std.record import amend, record, to
 from std.result import Err, FailureError, Ok, catching, raised
 lazy from std.collections import OrderedSequence
@@ -144,8 +144,8 @@ class Controls:
                 partial(link.symlink_to, checkout, target_is_directory=True)
             )
         for name, data in self.files.items():
-            raised(
-                await (data >> write(bytes, mode="replace") >> (folder / name))
+            _ = raised(
+                await (data >> File(folder / name))
             )
 
 

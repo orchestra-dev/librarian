@@ -7,7 +7,7 @@ lazy from pathlib import Path
 
 from std.codec import Json, Tags, Utf8
 from std.collections import FrozenOrderedDict
-from std.files import link_stat, write
+from std.files import File, link_stat
 from std.record import record
 from std.result import Err, FailureError, Ok, catching, raised
 lazy from std.collections import OrderedMapping
@@ -117,4 +117,4 @@ class ObjectArchive:
             _ = stream.write((header + "\n").encode())
             for node in objects.values():
                 _ = stream.write(node.data)
-        _ = buffer.getvalue() >> write(bytes, mode="replace") >> self.path > run
+        _ = buffer.getvalue() >> File(self.path) > run

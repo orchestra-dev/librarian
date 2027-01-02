@@ -1,3 +1,4 @@
+import std.files
 from enum import StrEnum, auto
 from itertools import chain
 from secrets import token_hex
@@ -5,9 +6,10 @@ from typing import final, override
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
+from std.codec import decode, encode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.consumers import related
-from std.files import read, write
+from std.files import File
 from std.record import record
 from std.result import Ok, raised
 lazy from std.collections import OrderedSet
@@ -135,7 +137,7 @@ def prepare(
         files=FrozenList.of(snapshot.project_files.items()),
         absent=FrozenList.of(_absent(keyed, snapshot=snapshot)),
     )
-    raised(inputs >> write(AUDIT_INPUTS) >> trail > run)
+    _ = raised(inputs >> encode(AUDIT_INPUTS) >> File(trail) > run)
     return PytestAudit(
         snapshot=snapshot,
         keyed=keyed,
@@ -155,7 +157,7 @@ class PytestRun:
 
 def _load(execution: PytestRun) -> ReadTrail:
     request = execution.request
-    match request.trail >> read(READ_TRAIL) > run:
+    match request.trail >> std.files.read >> decode(READ_TRAIL) > run:
         case Ok(trail) if (
             trail.root == str(request.tracked)
             and trail.session == request.session

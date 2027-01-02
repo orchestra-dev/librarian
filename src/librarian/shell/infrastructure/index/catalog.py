@@ -2,10 +2,10 @@ from re import fullmatch
 from typing import Final, Never, final
 lazy from pathlib import Path
 
-from std.codec import Json, Tags
+from std.codec import Json, Tags, decode, encode
 from std.collections import FrozenList, FrozenOrderedSet
 from std.effect import do
-from std.files import file_stat, read, unlinked, write
+from std.files import File, file_stat, read, unlinked
 from std.record import amend, record, to
 from std.result import Ok
 from std.schema import Malformed
@@ -87,7 +87,7 @@ class CatalogFiles:
         return self.directory / "failed-inputs.json"
 
     def catalog(self) -> Effect[Catalog]:
-        return (self.catalog_path >> read(CATALOG)) | Ok(Catalog())
+        return (self.catalog_path >> read >> decode(CATALOG)) | Ok(Catalog())
 
     @do
     def failure_stamp(self, catalog: Catalog) -> Steps[str | None, Never]:
@@ -113,10 +113,10 @@ class CatalogFiles:
         if stamp is None:
             return NOTHING_REPORTED
         report = yield from (
-            (self.failure_path >> read(FAILURE_REPORT)) | Ok(None)
+            (self.failure_path >> read >> decode(FAILURE_REPORT)) | Ok(None)
         )
         inputs = yield from (
-            (self.inputs_path >> read(FAILED_INPUTS)) | Ok(None)
+            (self.inputs_path >> read >> decode(FAILED_INPUTS)) | Ok(None)
         )
         return (
             report.problem
@@ -127,8 +127,8 @@ class CatalogFiles:
             else None,
         )
 
-    def save(self, catalog: Catalog) -> Effect[None, Unsaved]:
-        return catalog >> write(CATALOG, mode="replace") >> self.catalog_path
+    def save(self, catalog: Catalog) -> Effect[str, Unsaved]:
+        return catalog >> encode(CATALOG) >> File(self.catalog_path)
 
     @do
     def failure(
@@ -147,14 +147,14 @@ class CatalogFiles:
             return None
         report = _FailureReport(stamp=stamp, problem=problem)
         reporting = (
-            report >> write(FAILURE_REPORT, mode="replace") >> self.failure_path
+            report >> encode(FAILURE_REPORT) >> File(self.failure_path)
         )
         yield from (reporting | Ok(None))
         if inputs is None:
             return None
         recorded = _FailedInputs(stamp=stamp, digest=inputs)
         recording = (
-            recorded >> write(FAILED_INPUTS, mode="replace") >> self.inputs_path
+            recorded >> encode(FAILED_INPUTS) >> File(self.inputs_path)
         )
         yield from (recording | Ok(None))
         return None

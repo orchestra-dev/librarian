@@ -1,8 +1,8 @@
 from pathlib import Path
 from typing import Final, Literal, final
 
-from std.codec import Json, Tags
-from std.files import read, write
+from std.codec import Json, Tags, decode, encode
+from std.files import File, read
 from std.record import record
 from std.result import Err, raised
 
@@ -21,7 +21,7 @@ DOCUMENT: Final = Json(InventoryDocument, tags=Tags.OMITTED)
 
 
 def read_inventory(path: Path) -> RunnerInventory | InventoryStatus:
-    found = path >> read(DOCUMENT) > run
+    found = path >> read >> decode(DOCUMENT) > run
     match found:
         case Err():
             return (
@@ -36,4 +36,4 @@ def read_inventory(path: Path) -> RunnerInventory | InventoryStatus:
 
 def save_inventory(path: Path, *, inventory: RunnerInventory) -> None:
     document = InventoryDocument(version=2, inventory=inventory)
-    raised(document >> write(DOCUMENT, mode="replace") >> path > run)
+    _ = raised(document >> encode(DOCUMENT) >> File(path) > run)

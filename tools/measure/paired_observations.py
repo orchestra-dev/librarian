@@ -1,3 +1,4 @@
+import std.files
 from hashlib import sha256
 from itertools import zip_longest
 from math import isfinite
@@ -136,7 +137,7 @@ def valid_decision(row: Visit | Reuse) -> bool:
 
 
 def observation(path: Path) -> Observation | None:
-    text = raised((path >> read(str)).on(FileNotFoundError) | Ok("") > run)
+    text = raised((path >> read >> std.files.text).on(FileNotFoundError) | Ok("") > run)
     rows = FrozenList.of(TRACE.parse(line) for line in text.splitlines())
     match FrozenList.of(
         row.value if isinstance(row, Ok) else None for row in rows
@@ -210,7 +211,7 @@ def bind(
         return "observer checkout or runner revision"
     for file in begin.inventory:
         contents = (
-            (root / file.path) >> read(bytes) > run
+            (root / file.path) >> read > run
             if file.path in tracked
             else None
         )

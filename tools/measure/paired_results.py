@@ -1,3 +1,4 @@
+import std.files
 from itertools import zip_longest
 from pathlib import Path, PurePosixPath
 from typing import Final, Literal, final
@@ -129,7 +130,7 @@ def normalized_check(row: Check) -> Check:
 
 
 def check_results(path: Path) -> Results:
-    text = raised((path >> read(str)).on(FileNotFoundError) | Ok("") > run)
+    text = raised((path >> read >> std.files.text).on(FileNotFoundError) | Ok("") > run)
     rows = FrozenList.of(STREAM.parse(line) for line in text.splitlines())
     checks = FrozenList.of(
         normalized_check(row.value)

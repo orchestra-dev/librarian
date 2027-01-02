@@ -7,9 +7,9 @@ from typing import Final, Protocol, final
 lazy from collections.abc import Iterator
 
 import pytest
-from std.codec import Json, Tags, validated
+from std.codec import Json, Tags, encode, validated
 from std.collections import FrozenList, FrozenOrderedDict, OrderedSequence
-from std.files import write
+from std.files import File
 from std.record import record
 from std.result import raised
 lazy from std.collections import OrderedMapping
@@ -178,7 +178,7 @@ class Results:
             if exitstatus in FINISHED
             else f"pytest exited {exitstatus}",
         )
-        raised(suite >> write(RESULTS) >> self.target > run)
+        raised(suite >> encode(RESULTS) >> File(self.target) > run)
 
 
 def pytest_configure(config: pytest.Config) -> None:

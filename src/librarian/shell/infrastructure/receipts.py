@@ -3,10 +3,10 @@ from typing import Final, final
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
-from std.codec import Json
+from std.codec import Json, decode, encode
 from std.collections import FrozenList
 from std.effect import collected, do
-from std.files import link_stat, optional, read, write
+from std.files import File, New, link_stat, optional, read, text
 from std.record import record
 from std.result import Ok
 from std.schema import Malformed
@@ -43,17 +43,17 @@ class Journal:
         step: Step,
         *,
         coverage: Coverage,
-    ) -> Effect[None, Unsaved]:
+    ) -> Effect[str, Unsaved]:
         group = Contribution(run=self.run, step=step, coverage=coverage)
         return (
             Ok(group)
-            >> write(CONTRIBUTION, mode="exclusive")
-            >> self._path(step)
+            >> encode(CONTRIBUTION)
+            >> New(self._path(step))
         )
 
     @do
     def _read(self, step: Step) -> Steps[Contribution | None, OSError]:
-        found = self._path(step) >> optional(read(CONTRIBUTION))
+        found = optional(self._path(step) >> read >> decode(CONTRIBUTION))
         group = yield from (found.on(Malformed) | Ok(None))
         if group and self.run and group.run == self.run and group.step == step:
             return group
@@ -85,14 +85,14 @@ class Ledger:
     @do
     def _started(self) -> Steps[str, Unsaved]:
         name = token_hex(16)
-        yield from (Ok(name) >> write(str, mode="replace") >> self.current)
+        yield from (Ok(name) >> File(self.current))
         return name
 
     def start(self) -> Effect[str, Unsaved]:
         return self._guarded(self._started())
 
     def _current(self) -> Effect[str | None, OSError]:
-        return (self.current >> optional(read(str))).on(Malformed) | Ok(None)
+        return (self.current >> optional(read >> text)).on(Malformed) | Ok(None)
 
     def absent(self) -> Effect[bool, OSError]:
         found = self.current >> optional(link_stat)
@@ -100,7 +100,7 @@ class Ledger:
 
     @do
     def latest(self) -> Steps[Receipt | None, OSError]:
-        found = self.receipt >> optional(read(RECEIPT))
+        found = optional(self.receipt >> read >> decode(RECEIPT))
         proof = yield from (found.on(Malformed) | Ok(None))
         if proof is None or not proof.run:
             return None
@@ -131,7 +131,7 @@ class Ledger:
         )
         if previous := (yield from self.latest()):
             return previous if previous == proof else Refused.SUPERSEDED
-        yield from (Ok(proof) >> write(RECEIPT, mode="replace") >> self.receipt)
+        yield from (Ok(proof) >> encode(RECEIPT) >> File(self.receipt))
         return proof
 
     def finish(
