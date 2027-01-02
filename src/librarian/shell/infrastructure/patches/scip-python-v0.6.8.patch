@@ -108,3 +108,36 @@ index 09350c6..de725b2 100644
                  if (doc.occurrences.length === 0) {
                      console.log(`file:${filepath} had no occurrences`);
                      return;
+diff --git a/packages/pyright-scip/src/treeVisitor.ts b/packages/pyright-scip/src/treeVisitor.ts
+index 4ccbe80..68828ba 100644
+--- a/packages/pyright-scip/src/treeVisitor.ts
++++ b/packages/pyright-scip/src/treeVisitor.ts
+@@ -886,4 +886,8 @@ export class TreeVisitor extends ParseTreeWalker {
+ 
+     private rawSetLsifSymbol(node: ParseNode, sym: ScipSymbol, isLocal: boolean): void {
++        // Every name of a wildcard import is declared by the same node.
++        if (node.nodeType === ParseNodeType.ImportFrom) {
++            return;
++        }
+         if (isLocal) {
+             this.documentSymbols.set(node.id, sym);
+@@ -1344,5 +1348,8 @@ export class TreeVisitor extends ParseTreeWalker {
+             return this.getFunctionSymbol(decl);
+         } else if (Types.isClass(typeObj)) {
+-            const pythonPackage = this.getPackageInfo(node, typeObj.details.moduleName)!;
++            const pythonPackage = this.guessPackage(typeObj.details.moduleName, typeObj.details.filePath);
++            if (!pythonPackage) {
++                return ScipSymbol.local(this.counter.next());
++            }
+             return Symbols.makeClass(pythonPackage, typeObj.details.moduleName, node.value);
+         } else if (Types.isClassInstance(typeObj)) {
+@@ -1353,5 +1360,8 @@ export class TreeVisitor extends ParseTreeWalker {
+             throw 'typevar';
+         } else if (Types.isModule(typeObj)) {
+-            const pythonPackage = this.getPackageInfo(node, typeObj.moduleName)!;
++            const pythonPackage = this.guessPackage(typeObj.moduleName, typeObj.filePath);
++            if (!pythonPackage) {
++                return ScipSymbol.local(this.counter.next());
++            }
+             return Symbols.makeModuleInit(pythonPackage, typeObj.moduleName);
+         } else if (Types.isOverloadedFunction(typeObj)) {
