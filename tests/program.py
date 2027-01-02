@@ -1,5 +1,5 @@
 from enum import Enum
-from typing import Final, final
+from typing import Final
 lazy from pathlib import Path
 
 from std.collections import (
@@ -29,7 +29,6 @@ lazy from librarian.shell.process_environment import EnvironmentVariables
 NO_COMMANDS: Final = FrozenList[str]()
 
 
-@final
 @stateful
 class InProcessLaunch:
     indexer: Indexer

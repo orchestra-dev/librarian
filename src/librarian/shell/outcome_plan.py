@@ -1,6 +1,6 @@
 from hashlib import sha256
 from pathlib import Path
-from typing import Annotated, Final, Literal, final
+from typing import Final, Literal, final
 
 from pygit2 import Commit, Repository
 from std.codec import Json, Tags, decode
@@ -9,16 +9,20 @@ from std.consumers import duplicated
 from std.files import read
 from std.record import record
 from std.result import Err, Ok, raised
-from std.schema import Pattern
+from std.schema import Text
 
 from librarian.shell.infrastructure.notes import plans
 from librarian.shell.runtime import run
 
-type Revision = Annotated[str, Pattern(regex=r"^[a-f0-9]{40}$")]
-type UnitAddress = Annotated[str, Pattern(regex=r"^[a-f0-9]{64}$")]
+
+@final
+class Revision(Text, pattern="[a-f0-9]{40}"): ...
 
 
 @final
+class UnitAddress(Text, pattern="[a-f0-9]{64}"): ...
+
+
 @record
 class OutcomePlan:
     commit: Revision

@@ -1,4 +1,4 @@
-from typing import Final, final
+from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.consumers import related
@@ -85,7 +85,6 @@ def _literal(node: Node) -> str | None:
     return found if found.split() == [found] else None
 
 
-@final
 @record
 class NameFacts:
     references: Owned

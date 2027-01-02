@@ -1,7 +1,7 @@
 from itertools import islice, starmap
 from math import ceil
 from statistics import median
-from typing import Final, final, override
+from typing import Final, override
 lazy from collections.abc import Iterator
 
 from std.codec import Json, Tags
@@ -23,7 +23,6 @@ TAIL_SAMPLES: Final = 20
 P95: Final = 0.95
 
 
-@final
 @record
 class UnitRun:
     unit: str
@@ -32,7 +31,6 @@ class UnitRun:
     key: Key | Unkeyable
 
 
-@final
 @record
 class Timings:
     wall: float = 0.0
@@ -65,7 +63,6 @@ class Timings:
         return self.wall - sum(self.phases.values())
 
 
-@final
 @record
 class Sample:
     round: int
@@ -80,7 +77,6 @@ class Sample:
     comparison: Comparison
 
 
-@final
 @record
 class Report:
     revision: str
@@ -99,7 +95,6 @@ class Report:
 REPORT: Final = Json(Report, tags=Tags.OMITTED)
 
 
-@final
 @record
 class Distribution:
     count: int
@@ -122,7 +117,6 @@ def distribution(samples: OrderedSequence[float]) -> Distribution:
     return Distribution(count=count, median=median(samples), p95=p95)
 
 
-@final
 @record
 class Summary:
     incremental: Distribution

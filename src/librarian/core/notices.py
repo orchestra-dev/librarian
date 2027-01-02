@@ -1,4 +1,3 @@
-from typing import final
 lazy from collections.abc import Iterable
 
 from std.collections import FrozenList
@@ -18,7 +17,6 @@ lazy from librarian.core.holds import (
 lazy from librarian.core.keys import Key, Snapshot
 
 
-@final
 @record
 class Message:
     hold: HoldId
@@ -26,7 +24,6 @@ class Message:
     text: str
 
 
-@final
 @record
 class Notice:
     id: int
@@ -35,7 +32,6 @@ class Notice:
     message: str
 
 
-@final
 @record
 class Rebased:
     hold: HoldId
@@ -43,7 +39,6 @@ class Rebased:
     base: Commit | None
 
 
-@final
 @record
 class Drift:
     messages: FrozenList[Message]
@@ -80,7 +75,6 @@ def _rebased(held: Held, *, snapshot: Snapshot, base: Commit | None) -> Rebased:
     )
 
 
-@final
 @record
 class AgentAt:
     agent: AgentName
@@ -109,7 +103,6 @@ class AgentAt:
         )
 
 
-@final
 @record
 class Author:
     agent: AgentName

@@ -1,6 +1,6 @@
 from os import environ, utime
 from shutil import copytree, rmtree
-from typing import Final, assert_never, final
+from typing import Final, assert_never
 lazy from collections.abc import Iterable, Iterator
 lazy from pathlib import Path
 
@@ -60,6 +60,8 @@ from librarian.shell.infrastructure.trees import TrackedTree
 from librarian.shell.interfaces.library import Keys, MapRun, verification_map
 from librarian.shell.outcome_plan import (
     OutcomePlan,
+    Revision,
+    UnitAddress,
     attest_plan,
     plan_json,
 )
@@ -151,7 +153,6 @@ PYTEST: Final = _check("pytest", Recorded())
 MUTMUT: Final = _check("mutmut", Composed(by=PYTEST))
 
 
-@final
 @record
 class Checkouts:
     origin: Path
@@ -314,7 +315,6 @@ def _matching_functions(keys: Keys) -> OrderedSet[str]:
     )
 
 
-@final
 @record
 class _AuditShops:
     baseline: Path
@@ -352,9 +352,9 @@ def _share_checks(
     static: OrderedMapping[Unit, UnitKey],
 ) -> None:
     plan = OutcomePlan(
-        commit=str(shops.revision),
+        commit=Revision(shops.revision),
         keys=FrozenList.of(
-            key for key in static.values() if isinstance(key, str)
+            UnitAddress(key) for key in static.values() if isinstance(key, str)
         ),
     )
     attest_plan(Repository(shops.baseline), plan)
@@ -1436,7 +1436,6 @@ def _outcomes(clone: Path, environment: OrderedMapping[str, str]) -> Outcomes:
     )
 
 
-@final
 @record
 class Rerun:
     keyed: Keyed

@@ -1,4 +1,3 @@
-from typing import final
 lazy from collections.abc import Iterator
 
 from std.collections import (
@@ -29,14 +28,12 @@ lazy from librarian.core.verification import (
 )
 
 
-@final
 @stateful
 class Definition[T]:
     check: T
     request: verification.Request
 
 
-@final
 @stateful
 class Program[T]:
     plan: Plan
@@ -62,7 +59,6 @@ def problem(reason: str) -> FrozenList[Refusal]:
     )
 
 
-@final
 @stateful
 class Selection[T]:
     name: str
@@ -104,7 +100,6 @@ def selected[T](
         )
 
 
-@final
 @record
 class Completion:
     scope: ScopeName
@@ -112,7 +107,6 @@ class Completion:
     local: LocalBinding | None = None
 
 
-@final
 @record
 class Report:
     check: str
@@ -186,7 +180,6 @@ class Report:
                 yield item.key, Observed(outcome=result, commit=commit)
 
 
-@final
 @record
 class Evidence:
     auditable: FrozenOrderedSet[Key] = FrozenOrderedSet()
@@ -299,14 +292,12 @@ def _local_problem(
     return None
 
 
-@final
 @stateful
 class Inspection[T]:
     selections: FrozenList[Selection[T]] = FrozenList()
     refusals: FrozenList[Refusal] = FrozenList()
 
 
-@final
 @stateful
 class Rechecked[S]:
     state: S
@@ -315,7 +306,6 @@ class Rechecked[S]:
     local: OrderedMapping[str, LocalBinding] = verification.NO_LOCAL_BINDINGS
 
 
-@final
 @stateful
 class Run[S]:
     state: S

@@ -1,6 +1,6 @@
 from pathlib import Path
 from sys import argv, stderr
-from typing import Final, Literal, final
+from typing import Final, Literal
 
 from std.codec import Json, Tags
 from std.collections import (
@@ -53,7 +53,6 @@ OMITTED_COSTS: Final = FrozenList(
 )
 
 
-@final
 @record
 class Report:
     edit: str
@@ -131,7 +130,6 @@ def result_gaps(
     return inventory + missing + verdict
 
 
-@final
 @record
 class Paired:
     baseline: Sample | None

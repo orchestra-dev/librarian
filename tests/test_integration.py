@@ -386,7 +386,6 @@ def test_an_agents_own_commit_does_not_notify_its_holds(
     assert LINE in dependents(b, PRICE)
 
 
-@final
 @record
 class Outcome:
     code: int
@@ -702,7 +701,7 @@ def test_gate_names_the_subagent_the_hook_saw_in_the_worktree(
     application = FakeApplication()
     assert (
         main(
-            FrozenList("--repo", str(repo), "gate"),
+            FrozenList("gate", "--repo", str(repo)),
             environment=environment,
             open_application=FakeOpener(application=application),
         )

@@ -327,7 +327,6 @@ class Application(Coordination, Protocol):
     def diff(self, path_text: str) -> FrozenList[Change]: ...
 
 
-@final
 @record
 class AspectItem:
     symbol: str
@@ -396,7 +395,6 @@ def _symbol_ids(symbols: Iterable[str]) -> FrozenList[SymbolId]:
     return FrozenList.of(map(read_symbol_id, symbols))
 
 
-@final
 @stateful
 class Acting:
     agent: Identity
@@ -407,7 +405,6 @@ class Acting:
         return name_of(self.agent)
 
 
-@final
 @record
 class OutsideRepository:
     cwd: str
@@ -428,7 +425,6 @@ def _path(librarian: Application, *, requested: PurePath) -> str:
 _NO_ITEMS: Final = FrozenList[Never]()
 
 
-@final
 @stateful
 class _RequestContext:
     owner: Tools
@@ -500,7 +496,6 @@ class _RequestContext:
                 )
 
 
-@final
 @stateful
 class IndexTools:
     request: _RequestContext
@@ -531,7 +526,6 @@ class IndexTools:
         return self.request.answer(context, answer=status)
 
 
-@final
 @stateful
 class Tools:
     callers: Callers

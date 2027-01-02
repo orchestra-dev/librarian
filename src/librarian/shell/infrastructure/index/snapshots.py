@@ -31,7 +31,6 @@ lazy from librarian.core.scip import IndexManifest, IndexUpdate
 type Unsaved = OSError | Malformed
 
 
-@final
 @record
 class _Verified:
     stamp: str

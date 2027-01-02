@@ -1,5 +1,5 @@
 from enum import StrEnum, auto
-from typing import Final, assert_never, final
+from typing import Final, assert_never
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -81,7 +81,6 @@ class ReuseScope(StrEnum):
 type Analysis = Indexed | NoIndex | IndexBehind | IndexerMissing
 
 
-@final
 @record
 class SourceEvidence:
     file: File
@@ -92,7 +91,6 @@ class SourceEvidence:
     navigation: FrozenOrderedSet[Edge]
 
 
-@final
 @record
 class BuildContext:
     pins: Pins
@@ -103,7 +101,6 @@ class BuildContext:
     cargo: CargoBuild | None = None
 
 
-@final
 @record
 class LanguageCapability:
     unit: Unit
@@ -118,7 +115,6 @@ class LanguageCapability:
     reuse: ReuseScope
 
 
-@final
 @record
 class NoTestDiscovery:
     pass
@@ -323,7 +319,6 @@ def _discovery_check(unit: Unit) -> Check | None:
             return None
 
 
-@final
 @record
 class _Coverage:
     analysis: Analysis
@@ -422,7 +417,6 @@ def _cargo_limits(
     )
 
 
-@final
 @record
 class BuildEvidence:
     index: Build | None = None

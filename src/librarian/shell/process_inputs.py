@@ -5,7 +5,7 @@ from io import DEFAULT_BUFFER_SIZE
 from operator import attrgetter
 from pathlib import Path, PurePosixPath
 from stat import S_ISDIR, S_ISREG
-from typing import Never, assert_never, final
+from typing import Never, assert_never
 lazy from collections.abc import Callable, Iterator
 lazy from io import BufferedWriter
 
@@ -62,7 +62,6 @@ def prior_evaluations(
     return store.evaluations() if store is not None else FrozenList()
 
 
-@final
 @record
 class InputTree:
     root: Path
@@ -92,7 +91,6 @@ class ExecutablePath(Enum):
     DECLARED = auto()
 
 
-@final
 @record
 class ProcessInputs:
     directory: PurePosixPath
@@ -120,7 +118,6 @@ class ProcessInputs:
         )
 
 
-@final
 @record
 class PreparedInputs:
     inputs: ProcessInputs
@@ -159,7 +156,6 @@ class PreparedInputs:
         return valid
 
 
-@final
 @record
 class ProcessGroup:
     members: FrozenOrderedDict[str, PreparedInputs]
@@ -185,7 +181,6 @@ class ProcessGroup:
                 return False
 
 
-@final
 @record
 class _Entry:
     path: PurePosixPath
@@ -372,7 +367,6 @@ def _directories(
     )
 
 
-@final
 @record
 class InputSnapshot:
     source: PurePosixPath

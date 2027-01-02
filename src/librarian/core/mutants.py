@@ -1,4 +1,4 @@
-from typing import Final, assert_never, final
+from typing import Final, assert_never
 lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -19,7 +19,6 @@ lazy from librarian.core.units import Change, Unit
 NO_REJECTIONS: Final[FrozenOrderedSet[Key]] = FrozenOrderedSet()
 
 
-@final
 @record
 class MutantKeys:
     full: UnitKey
@@ -35,19 +34,16 @@ class MutantKeys:
         )
 
 
-@final
 @record
 class Killed:
     by: Unit
 
 
-@final
 @record
 class Survived:
     finding: Finding
 
 
-@final
 @record
 class TimedOut:
     pass

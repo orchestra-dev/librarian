@@ -1,4 +1,4 @@
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Iterator
 
 from std.codec import Json, Tags, Utf8
@@ -46,7 +46,6 @@ from librarian.shell.wire import (
 lazy from librarian.core.symbols import Symbol
 
 
-@final
 @record
 class WireElements:
     form: TypeRef
@@ -62,7 +61,6 @@ class WireElements:
         )
 
 
-@final
 @record
 class WireDeclaredType:
     members: FrozenList[TypeRef]
@@ -94,7 +92,6 @@ def _wire_declared_type(declared: DeclaredType) -> WireDeclaredType:
     )
 
 
-@final
 @record
 class WireDeclared:
     name: Span
@@ -111,7 +108,6 @@ def _wire_declared(declared: Declared) -> WireDeclared:
     )
 
 
-@final
 @record
 class WireTypeAlias:
     alias: TypeRef
@@ -127,7 +123,6 @@ class WireTypeAlias:
         )
 
 
-@final
 @record
 class WireDispatch:
     declared: FrozenList[WireDeclared]
@@ -164,7 +159,6 @@ def wire_dispatch(dispatch: Dispatch) -> WireDispatch:
     )
 
 
-@final
 @record
 class _Sites:
     imports: FrozenList[int]
@@ -179,7 +173,6 @@ class _Sites:
 SITES: Final = Json(_Sites, tags=Tags.OMITTED)
 
 
-@final
 @record
 class WireSnapshot:
     path: WirePath
@@ -244,14 +237,12 @@ def _wire_snapshot(snapshot: Snapshot) -> WireSnapshot:
     )
 
 
-@final
 @record
 class DependencyIndex:
     dependency: Dependency
     digest: Digest
 
 
-@final
 @record
 class WireDependencyIndex:
     name: str
@@ -295,14 +286,12 @@ META: Final = Json(IndexManifest, tags=Tags.OMITTED)
 ENVELOPE: Final = Json(Object, tags=Tags.OMITTED)
 
 
-@final
 @record
 class _WrittenSnapshot:
     node: Object
     source: Snapshot
 
 
-@final
 @record
 class EncodedMeta:
     manifest: IndexManifest
@@ -337,7 +326,6 @@ def _encoded(snapshot: Snapshot) -> tuple[SnapshotRef, _WrittenSnapshot]:
     ), _WrittenSnapshot(node=node, source=snapshot)
 
 
-@final
 @record
 class StoredMeta:
     meta: IndexManifest
@@ -383,7 +371,6 @@ def _validate_meta(
     return meta
 
 
-@final
 @record
 class WireAnalysis:
     identity: Digest

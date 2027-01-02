@@ -1,7 +1,7 @@
 from enum import Enum, auto
 from itertools import chain
 from json import dumps
-from typing import Final, NewType, assert_never, final
+from typing import Final, NewType, assert_never
 lazy from collections.abc import Iterator
 
 from std.collections import (
@@ -46,7 +46,6 @@ LocalBinding = NewType("LocalBinding", str)
 NO_LOCAL_BINDINGS: Final = FrozenOrderedDict[str, LocalBinding]()
 
 
-@final
 @record
 class Target:
     scope: ScopeName
@@ -54,7 +53,6 @@ class Target:
     tests: FrozenOrderedSet[Unit] = FrozenOrderedSet[Unit]()
 
 
-@final
 @record
 class RuleSelection:
     definition: RuleEntry
@@ -66,7 +64,6 @@ class ScanUnits(Enum):
     FILE = auto()
 
 
-@final
 @record
 class FileScan:
     check: Check
@@ -187,7 +184,6 @@ class Requirement(Enum):
     FRESH_SCAN = auto()
 
 
-@final
 @record
 class Planned:
     scope: ScopeName
@@ -200,7 +196,6 @@ class Planned:
         return None if self.required is not None else self.fingerprint
 
 
-@final
 @record
 class Refusal:
     check: str
@@ -208,7 +203,6 @@ class Refusal:
     reason: str
 
 
-@final
 @record
 class Plan:
     part: Part
@@ -368,7 +362,6 @@ def _invalid(target: Target) -> str | None:
     return None
 
 
-@final
 @record
 class Resolution:
     part: Part
@@ -506,12 +499,10 @@ class Resolution:
         )
 
 
-@final
 @record
 class Execute: ...
 
 
-@final
 @record
 class Verify:
     executions: FrozenOrderedSet[str] = FrozenOrderedSet[str]()
@@ -521,12 +512,10 @@ class Verify:
 type Purpose = Execute | Verify
 
 
-@final
 @record
 class Unproven: ...
 
 
-@final
 @record
 class Decision:
     item: Planned

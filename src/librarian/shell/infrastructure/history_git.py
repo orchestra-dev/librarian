@@ -1,4 +1,4 @@
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
@@ -48,7 +48,6 @@ def _roots(tree: Tree | None) -> Roots:
     return raised(parse)
 
 
-@final
 @stateful
 class GitHistory:
     repo: Repository

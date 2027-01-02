@@ -8,7 +8,6 @@ from typing import (
     Literal,
     NamedTuple,
     NewType,
-    final,
     override,
 )
 lazy from collections.abc import Callable, Generator, Iterable, Iterator
@@ -129,7 +128,6 @@ type Target = tuple[Digest] | None
 type Payload = tuple[bytes] | None
 
 
-@final
 @stateful
 class SQLiteHistory:
     db: Connection
@@ -409,7 +407,6 @@ type StoredIds = json.Text[FrozenList[WireId]]
 type StoredPaths = json.Text[FrozenList[WirePath]]
 
 
-@final
 @record
 class RecordingRow:
     test: WirePath
@@ -429,7 +426,6 @@ class RecordingRow:
         )
 
 
-@final
 @record
 class CaseRow:
     symbol: WireId
@@ -449,20 +445,17 @@ class CaseRow:
         )
 
 
-@final
 @record
 class Exactness:
     exact: Literal[0, 1]
 
 
-@final
 @record
 class NamePair:
     src: WireId
     target: WireId
 
 
-@final
 @record
 class EdgeRow:
     src: WireId
@@ -484,7 +477,6 @@ class EdgeRow:
         )
 
 
-@final
 @record
 class NameUseRow:
     src: WireId
@@ -495,20 +487,17 @@ class NameUseRow:
         return NameUse(src=self.src, path=self.path)
 
 
-@final
 @record
 class LiteralRow:
     src: WireId
     literal: str
 
 
-@final
 @record
 class PositionReaderRow:
     src: WireId
 
 
-@final
 @record
 class SymbolImportRow:
     path: WirePath
@@ -530,7 +519,6 @@ def _import_users(users: Iterable[SymbolId] | None) -> ImportUsers:
 type WireImportUsers = StoredIds | None
 
 
-@final
 @record
 class ImportedPathRow:
     owner: WireId
@@ -552,7 +540,6 @@ class ImportedPathRow:
         )
 
 
-@final
 @record
 class FileImportRow:
     owner: WireId
@@ -561,7 +548,6 @@ class FileImportRow:
     member: str
 
 
-@final
 @record
 class ThirdPartyRow:
     path: ImportFilePath
@@ -580,14 +566,12 @@ class ThirdPartyRow:
 ImportedModuleName = NewType("ImportedModuleName", str)
 
 
-@final
 @record
 class ModuleRow:
     module: ImportedModuleName
     package: PackageName
 
 
-@final
 @record
 class FixtureRow:
     id: WireId
@@ -598,7 +582,6 @@ class FixtureRow:
         return Fixture(id=self.id, name=self.name)
 
 
-@final
 @record
 class FixtureRequestRow:
     requester: WireId
@@ -612,7 +595,6 @@ class FixtureRequestRow:
         )
 
 
-@final
 @record
 class RecordedTestRow:
     test: WirePath
@@ -1340,7 +1322,6 @@ def _recorded(db: Connection, *, row: RecordingRow) -> Recording:
     )
 
 
-@final
 @record
 class _Resolution:
     path: SyncedFilePath
@@ -1451,7 +1432,6 @@ def _synced(db: Connection) -> Synced:
     )
 
 
-@final
 @stateful
 class PinnedGraph:
     db: Connection
@@ -1728,7 +1708,6 @@ class _GraphQueries(ABC):
     def pinned(self) -> AbstractContextManager[PinnedGraph]: ...
 
 
-@final
 @stateful
 class GraphUpdate:
     db: Connection
@@ -1903,7 +1882,6 @@ def updating(store: GraphStore) -> Generator[GraphUpdate]:
                 raise parser_changed()
 
 
-@final
 @record
 class GraphStore(_GraphQueries):
     path: Path

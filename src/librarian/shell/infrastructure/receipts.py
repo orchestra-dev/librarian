@@ -1,5 +1,5 @@
 from secrets import token_hex
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
@@ -29,7 +29,6 @@ CONTRIBUTION: Final = Json(Contribution)
 type Unsaved = OSError | Malformed
 
 
-@final
 @record
 class Journal:
     folder: Path
@@ -68,7 +67,6 @@ class Journal:
         return Refused.INCOMPLETE
 
 
-@final
 @record
 class Ledger:
     current: Path

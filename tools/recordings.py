@@ -21,7 +21,6 @@ ROOT: Final = raised(Path(__file__) >> resolved_path > run).parent.parent
 RERECORD: Final = "uv run python -m tools.record_indexes"
 
 
-@final
 @record
 class RecordingFiles:
     repo: Path
@@ -42,7 +41,6 @@ def recording_files(repo: Path) -> RecordingFiles:
     )
 
 
-@final
 @record
 class Recording:
     repo: str
@@ -61,7 +59,6 @@ class StaleRecordingError(AssertionError):
         )
 
 
-@final
 @record
 class Recorded:
     index: bytes

@@ -1,5 +1,4 @@
 from itertools import chain
-from typing import final
 lazy from collections.abc import Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -115,7 +114,6 @@ def _fixtures(
     return ((edge.src, edge.dst) for edge in edges)
 
 
-@final
 @record
 class SuiteReach:
     suite: RepoPath

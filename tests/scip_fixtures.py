@@ -1,5 +1,5 @@
 from enum import Enum
-from typing import Final, final
+from typing import Final
 
 from std.record import record
 
@@ -25,7 +25,6 @@ def field_int(number: int, value: int) -> bytes:
     return tag(number, 0) + varint(value)
 
 
-@final
 @record
 class Range:
     line: int

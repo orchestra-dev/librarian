@@ -1,4 +1,4 @@
-from typing import Final, final
+from typing import Final
 
 from std.codec import Json, Tags
 from std.record import record
@@ -9,7 +9,6 @@ LINES: Final = "lines"
 CALLS: Final = "calls-"
 
 
-@final
 @record
 class Call:
     context: str

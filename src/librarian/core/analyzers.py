@@ -1,6 +1,6 @@
 from functools import cache
 from pathlib import PurePosixPath
-from typing import Final, assert_never, final
+from typing import Final, assert_never
 lazy from collections.abc import Callable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -59,7 +59,6 @@ PYTHON_PROJECT_TOOLS: Final = FrozenOrderedSet(
 )
 
 
-@final
 @record
 class AnalyzerSelection:
     graph_paths: FrozenOrderedSet[RepoPath]

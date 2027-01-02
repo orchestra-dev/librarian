@@ -57,7 +57,6 @@ def usage(ref: str) -> Usage:
     return Usage.UNKNOWN
 
 
-@final
 @record
 class Counts:
     usage: Usage
@@ -66,14 +65,12 @@ class Counts:
     raw_bytes: int
 
 
-@final
 @record
 class Churn:
     objects: int
     raw_bytes: int
 
 
-@final
 @record
 class Report:
     repository: str

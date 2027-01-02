@@ -4,7 +4,7 @@ from pathlib import Path
 from shlex import quote, split
 from sys import argv, stdout
 from time import monotonic
-from typing import Final, final
+from typing import Final
 
 import pytest
 from coverage import CoverageData
@@ -54,14 +54,12 @@ USAGE: Final = (
 DEFAULT_REPORT: Final = Path(".librarian/measure.json")
 
 
-@final
 @record
 class Miss:
     function: str
     called_from: FrozenList[str]
 
 
-@final
 @record
 class Row:
     name: str
@@ -71,7 +69,6 @@ class Row:
     misses: FrozenList[Miss]
 
 
-@final
 @record
 class Report:
     tests: FrozenList[Row]
@@ -83,7 +80,6 @@ REPORT: Final = Json(Report, tags=Tags.OMITTED)
 type Callers = OrderedMapping[SymbolId, FrozenOrderedSet[str]]
 
 
-@final
 @record
 class Run:
     test: SymbolId
@@ -189,7 +185,6 @@ def _levels(report: Report) -> Iterator[tuple[str, Row]]:
     )
 
 
-@final
 @record
 class Missed:
     level: str
