@@ -7,6 +7,7 @@ from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import do
 from std.record import amend, to
 from std.result import raised
+from std.runtime import run
 lazy from std.collections import OrderedMapping
 lazy from std.effect import Environment, Steps
 
@@ -46,8 +47,8 @@ from librarian.shell.run_notes import (
     about_run,
 )
 from tests import note_repositories
-from tests.note_exchanges import fetched, prune_runs, sync
 from tests.fakes import FakeOpener
+from tests.note_exchanges import fetched, sync
 from tests.note_repositories import (
     CENTS,
     FAILED,
@@ -232,7 +233,7 @@ def _prune(repository: Repository) -> Synced | Refused:
     remote = SnapshotRemote(
         repository=repository, remote="origin", environment=LOCAL_ENVIRONMENT
     )
-    return prune_runs(remote, before=CUTOFF)
+    return raised(store.prune_runs(remote, before=CUTOFF) > run)
 
 
 def _case_id(recording: Recording) -> Digest:
@@ -351,7 +352,8 @@ def test_pruning_rechecks_age_after_another_writer_publishes(
         environment=LOCAL_ENVIRONMENT,
         replacing=concurrent,
     )
-    assert prune_runs(remote, before=CUTOFF) == Synced(kinds=RUN_NOTES)
+    pruning = store.prune_runs(remote, before=CUTOFF)
+    assert raised(pruning > run) == Synced(kinds=RUN_NOTES)
     cases = Log(repository=clones.remote, ref=RUNS_REF, wire=CASE)
     assert not cases.get(_case_id(expired))
     assert cases.get(_case_id(young))
@@ -420,13 +422,14 @@ def test_runs_snapshot_retries_after_a_concurrent_publication(
         applied = yield from remote.apply_ref_updates(at=at, updates=updates)
         return applied
 
-    assert sync(
+    syncing = store.sync(
         clones.ours,
         kinds=RUN_NOTES,
         remote="origin",
         environment=LOCAL_ENVIRONMENT,
         replacing=publish_concurrent_runs,
-    ) == Synced(kinds=RUN_NOTES)
+    )
+    assert raised(syncing > run) == Synced(kinds=RUN_NOTES)
     assert note_repositories.runs(clones.remote).get(shared) == (1, TWO)
     assert note_repositories.history(clones.remote) == 1
 

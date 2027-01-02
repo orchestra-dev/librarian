@@ -207,7 +207,9 @@ def test_remote_snapshots_isolate_prs_and_filter_promotion(
         )
     assert (
         noted(
-            transport.repository, keys=(ONLY_PR,), sources=_sources(transport, 2)
+            transport.repository,
+            keys=(ONLY_PR,),
+            sources=_sources(transport, 2),
         ).get(ONLY_PR)
         is None
     )
@@ -221,25 +223,28 @@ def test_remote_snapshots_isolate_prs_and_filter_promotion(
     )
     assert (
         noted(
-            transport.repository, keys=(ONLY_PR,), sources=_sources(transport, 1)
+            transport.repository,
+            keys=(ONLY_PR,),
+            sources=_sources(transport, 1),
         ).get(ONLY_PR)
         is None
     )
     plan = SnapshotPlan(
         revision=repos.merged, keys=(DROPPED, MERGED), observations=()
     )
+    still_open, closed = blocking.call(_open), blocking.call(_closed)
     assert not _main_published(
         transport,
         plan=plan,
         current=repos.current_merged,
-        promotion=Promotion(number=1, keys=(MERGED,), merged=blocking.call(_open)),
+        promotion=Promotion(number=1, keys=(MERGED,), merged=still_open),
     )
     assert repos.server.references.get(pr_ref(1)) is not None
     assert _main_published(
         transport,
         plan=plan,
         current=repos.current_merged,
-        promotion=Promotion(number=1, keys=(MERGED,), merged=blocking.call(_closed)),
+        promotion=Promotion(number=1, keys=(MERGED,), merged=closed),
     )
     assert repos.server.references.get(pr_ref(1)) is None
     assert repos.server.references.get(pr_ref(2)) is not None
@@ -499,7 +504,8 @@ def test_main_advance_inside_the_push_window_restores_evidence(
         return live.id
 
     stale = blocking.call(advance_then_report_stale_head)
-    replies = chain((stale,), repeat(blocking.call(live_head)))
+    live = blocking.call(live_head)
+    replies = chain((stale,), repeat(live))
     publishing = publish_main(
         repos.transport,
         current=_reply(replies),
@@ -542,9 +548,10 @@ def test_successor_keeps_evidence_while_stale_main_is_reconciling(
         return repos.merged
 
     current = blocking.call(repos.current_main)
+    replies = iter((current, publish_successor()))
     publishing = publish_main(
         repos.transport,
-        current=_reply(iter((current, publish_successor()))),
+        current=_reply(replies),
         plan=SnapshotPlan(
             revision=repos.main,
             keys=(ONLY_PR,),
@@ -634,12 +641,13 @@ def test_protected_pr_ref_leaves_prior_main_snapshot_intact(
     _initial_main(repos)
     previous = _initial_pr(repos)
     repos.server.config.set_multivar("receive.hideRefs", "^$", pr_ref(1))
+    merged = blocking.call(_closed)
     with pytest.raises(SnapshotTransportError, match="publish notes"):
         _ = _main_published(
             repos.transport,
             plan=SnapshotPlan(revision=repos.merged, keys=(), observations=()),
             current=repos.current_merged,
-            promotion=Promotion(number=1, keys=(OLD,), merged=blocking.call(_closed)),
+            promotion=Promotion(number=1, keys=(OLD,), merged=merged),
         )
     evidence = noted(
         repos.transport.repository,

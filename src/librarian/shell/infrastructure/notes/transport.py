@@ -150,8 +150,13 @@ class SnapshotRemote:
         )
 
     @do
-    def refs(self, *refs: str) -> Steps[OrderedMapping[str, Oid], OSError, Environment]:
-        listed = yield from self._git("ls-remote", "--refs", "--", self.remote, *refs)
+    def refs(
+        self,
+        *refs: str,
+    ) -> Steps[OrderedMapping[str, Oid], OSError, Environment]:
+        listed = yield from self._git(
+            "ls-remote", "--refs", "--", self.remote, *refs
+        )
         _require(listed, "read note refs")
         advertised = _parsed_refs(listed.stdout.decode())
         match advertised:
@@ -164,7 +169,9 @@ class SnapshotRemote:
         return advertised.value
 
     @do
-    def publication_state(self) -> Steps[tuple[bool, Oid | None], OSError, Environment]:
+    def publication_state(
+        self,
+    ) -> Steps[tuple[bool, Oid | None], OSError, Environment]:
         refs = yield from self.refs(
             MAIN_BRANCH, MAIN_REF, MAIN_BACKUP, f"{PULLS}*", f"{LEASES}*"
         )
@@ -498,9 +505,7 @@ def _finalize_main(
     accepted: Effect[bool, Exception, Environment],
     updates: OrderedMapping[str, Oid | None],
 ) -> Steps[bool | None, Exception, Environment]:
-    if not (yield from accepted):
-        return False
-    replaced = yield from remote.replace_refs(
+    replacing = remote.replace_refs(
         at=attempt.published(),
         updates=FrozenOrderedDict.of(updates)
         | FrozenOrderedDict(
@@ -508,7 +513,7 @@ def _finalize_main(
             (MAIN_BACKUP, None),
         ),
     )
-    return replaced or None
+    return (yield from accepted) and ((yield from replacing) or None)
 
 
 @do
@@ -554,12 +559,10 @@ def _publish_main_once(
         if promotion is not None
         else FrozenOrderedDict[str, Oid | None]()
     )
-    if not (yield from accepted):
-        return False
-    finished = yield from _finish_main(
+    finishing = _finish_main(
         remote, attempt=attempt, accepted=accepted, updates=updates
     )
-    return finished
+    return (yield from accepted) and (yield from finishing)
 
 
 @do
@@ -571,9 +574,7 @@ def publish_main(
     promotion: Promotion | None = None,
 ) -> Steps[bool, Exception, Environment]:
     stable_plan = _stable_plan(plan)
-    accepted = _still_current(
-        stable_plan, current=current, promotion=promotion
-    )
+    accepted = _still_current(stable_plan, current=current, promotion=promotion)
     for _ in range(ATTEMPTS):
         finished = yield from _publish_main_once(
             remote,
@@ -746,6 +747,13 @@ def _restore_retired_pr(
     )
 
 
+@effect.catching(Exception)
+def _answered(
+    asked: Effect[bool, Exception, Environment],
+) -> Effect[bool, Exception, Environment]:
+    return asked
+
+
 @do
 def _confirm_retirement(
     remote: SnapshotRemote,
@@ -755,8 +763,7 @@ def _confirm_retirement(
     marker: Oid,
     closed: Effect[bool, Exception, Environment],
 ) -> Steps[bool, Exception, Environment]:
-    checking = effect.catching(Exception)(lambda: closed)()
-    checked = yield from checking.merged()
+    checked = yield from _answered(closed).merged()
     if checked is not True:
         yield from _restore_retired_pr(
             remote, number=number, prior=prior, marker=marker
@@ -787,18 +794,18 @@ def retire_pr(
             continue
         marker = _marker(remote, status="closed")
         updates = _retirement_updates(number=number, marker=marker, at=at)
-        if not (yield from closed):
-            return False
-        if not (yield from remote.replace_refs(at=at, updates=updates)):
+        closed_before = yield from closed
+        replacing = remote.replace_refs(at=at, updates=updates)
+        if closed_before and not (yield from replacing):
             continue
-        retired = yield from _confirm_retirement(
+        confirming = _confirm_retirement(
             remote,
             number=number,
             prior=prior,
             marker=marker,
             closed=closed,
         )
-        return retired
+        return closed_before and (yield from confirming)
     raise SnapshotTransportError(
         action=f"retire pull request {number} outcomes while refs keep changing"
     )

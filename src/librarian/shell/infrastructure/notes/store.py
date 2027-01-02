@@ -668,26 +668,32 @@ def _publish_pruned(
     ref = note_ref(RUNS)
     repository = remote.repository
     current = yield from remote.refs(ref, BRANCHES)
-    if current != at or local != _local_heads(repository):
-        return False
-    if not (yield from _publish_tip(remote, ref=ref, at=at, tip=pruned)):
-        return False
-    if pruned != tip:
+    unchanged = current == at and local == _local_heads(repository)
+    publishing = _publish_tip(remote, ref=ref, at=at, tip=pruned)
+    published = unchanged and (yield from publishing)
+    if published and pruned != tip:
         _advanced(repository, ref=ref, at=tip, to=pruned)
-    return True
+    return published
+
+
+@do
+def _retried(
+    attempt: Effect[bool, OSError, Environment],
+    *,
+    left: int = ATTEMPTS,
+) -> Steps[bool, OSError, Environment]:
+    return (yield from attempt) or (
+        left > 1 and (yield from _retried(attempt, left=left - 1))
+    )
 
 
 @effect.catching(GitError, OSError, KeyError, ValueError)
-@do
 def _prune(
     remote: SnapshotRemote,
     *,
     before: int,
-) -> Steps[bool, OSError, Environment]:
-    for _ in range(ATTEMPTS):
-        if (yield from _prune_once(remote, before=before)):
-            return True
-    return False
+) -> Effect[bool, OSError, Environment]:
+    return _retried(_prune_once(remote, before=before))
 
 
 @do
@@ -715,12 +721,12 @@ def _publish_tip(
     at: OrderedMapping[str, Oid],
     tip: Oid | None,
 ) -> Steps[bool, OSError, Environment]:
-    if tip is None or tip == at.get(ref):
-        return True
-    replaced = yield from remote.replace_refs(
-        at=at, updates=FrozenOrderedDict[str, Oid | None]((ref, tip))
+    updates = FrozenOrderedDict[str, Oid | None]((ref, tip))
+    return (
+        tip is None
+        or tip == at.get(ref)
+        or (yield from remote.replace_refs(at=at, updates=updates))
     )
-    return replaced
 
 
 @do
@@ -763,12 +769,10 @@ def _exchange_once(
         case FrozenList() as tips:
             for incoming in tips:
                 _merge(remote.repository, kind=kind, incoming=incoming)
-            if exchange is _Exchange.FETCH:
-                return True
-            published = yield from _publish_tip(
+            publishing = _publish_tip(
                 remote, ref=ref, at=at, tip=_tip(remote.repository, ref=ref)
             )
-            return published
+            return exchange is _Exchange.FETCH or (yield from publishing)
         case _:
             return False
 
@@ -784,10 +788,9 @@ def _exchange(
     if kind == OUTCOMES:
         yield from _snapshot_sources(remote)
         return True
-    for _ in range(ATTEMPTS):
-        if (yield from _exchange_once(remote, kind=kind, exchange=exchange)):
-            return True
-    return False
+    once = _exchange_once(remote, kind=kind, exchange=exchange)
+    exchanged = yield from _retried(once)
+    return exchanged
 
 
 @do

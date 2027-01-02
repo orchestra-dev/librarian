@@ -266,9 +266,7 @@ def _publish(
                 number=request.number,
                 plan=plan,
                 current=_open_head(remote, number=request.number),
-                merged=_closed(
-                    remote, number=request.number, state=MergedPull
-                ),
+                merged=_closed(remote, number=request.number, state=MergedPull),
             )
         case _:
             pass
@@ -291,9 +289,7 @@ def _promotion(
             merged = _verified_plan(remote.repository, path)
             return Promotion(
                 number=number,
-                merged=_merged(
-                    remote, number=number, revision=merged.commit
-                ),
+                merged=_merged(remote, number=number, revision=merged.commit),
                 keys=FrozenList.of(Key(key) for key in merged.keys),
             )
         case _:

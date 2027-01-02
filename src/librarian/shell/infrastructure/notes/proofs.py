@@ -6,7 +6,7 @@ from std.collections import FrozenOrderedDict, FrozenOrderedSet
 from std.effect import do
 from std.record import stateful
 lazy from std.collections import OrderedMapping
-lazy from std.effect import Environment, Steps
+lazy from std.effect import Effect, Environment, Steps
 
 from librarian.shell.infrastructure.notes.data import note_commit
 from librarian.shell.infrastructure.notes.store import (
@@ -90,15 +90,15 @@ class Snapshot:
 
     @do
     def publish(self, message: str) -> Steps[bool, OSError, Environment]:
-        if not self._exact_sources():
-            return False
+        return self._exact_sources() and (yield from self._replaced(message))
+
+    def _replaced(self, message: str) -> Effect[bool, OSError, Environment]:
         repo = self.remote.repository
         tree = repo.TreeBuilder().write()
         commit = note_commit(repo, message=message, tree=tree)
-        replaced = yield from self.remote.replace_refs(
+        return self.remote.replace_refs(
             at=self.refs, updates=FrozenOrderedDict.of({self.ref: commit})
         )
-        return replaced
 
 
 @do
