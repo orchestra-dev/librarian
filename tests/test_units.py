@@ -1001,7 +1001,8 @@ def test_an_enforced_scan_can_key_each_file_once_for_all_its_rules() -> None:
     ) == ("a.py", "b.py")
     unenforced = keys.plan(requests, part=CHECK_PART)
     assert not FrozenList(unenforced.keys())
-    assert len(FrozenList(unenforced.expected())) == 1
+    items_expected = FrozenList(unenforced.expected())
+    assert len(items_expected) == 1
 
 
 def test_a_declared_profile_cannot_authorize_its_own_results() -> None:
