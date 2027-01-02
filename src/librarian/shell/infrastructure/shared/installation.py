@@ -157,6 +157,12 @@ def _source(cached: Path, *, prefix: Path, library: Path) -> Path | None:
 
 
 @do
+def _unlinked(source: Path) -> Steps[str | None, Never]:
+    place = yield from ((source >> resolved_path) | Ok(None))
+    return str(source) if place == source else None
+
+
+@do
 def _sources(
     library: Path,
     *,
@@ -170,14 +176,8 @@ def _sources(
         if (source := _source(cached, prefix=prefix, library=library))
         is not None
     )
-    places = yield from collected(
-        (source >> resolved_path) | Ok(None) for source in sources
-    )
-    return FrozenList.of(
-        str(source)
-        for source, place in zip(sources, places, strict=True)
-        if place == source
-    )
+    places = yield from collected(_unlinked(source) for source in sources)
+    return FrozenList.of(place for place in places if place is not None)
 
 
 @record

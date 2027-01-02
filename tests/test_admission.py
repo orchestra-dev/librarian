@@ -30,9 +30,9 @@ BARGING: Final = Waiting(blocked=_cancel, check=_continue)
 
 def _taken(lock: Path) -> bool:
     with lock.open("ab") as other:
-        return catching(BlockingIOError)(flock)(
-            other, LOCK_EX | LOCK_NB
-        ) != Ok(None)
+        return catching(BlockingIOError)(flock)(other, LOCK_EX | LOCK_NB) != Ok(
+            None
+        )
 
 
 @effect.effect
@@ -98,9 +98,7 @@ def test_a_redirected_queue_cannot_remove_another_queues_tickets(
     other.mkdir()
     (other / "1").touch()
     (tmp_path / "analyzer.lock.queue").symlink_to(other)
-    entering = in_turn(
-        tmp_path / "analyzer.lock", NOTHING, notices=BARGING
-    )
+    entering = in_turn(tmp_path / "analyzer.lock", NOTHING, notices=BARGING)
     match entering > run:
         case Err(NotADirectoryError()):
             pass

@@ -696,8 +696,8 @@ class _Projection:
             if interpreter != expected:
                 return _unprepared(PreparationFailure.INTERPRETER_CHANGED)
         if lock is not None:
-            matches = yield from self._dependencies_match(snapshot, lock=lock)
-            if not matches:
+            locked = yield from self._dependencies_match(snapshot, lock=lock)
+            if not locked:
                 return _unprepared(PreparationFailure.DEPENDENCIES_CHANGED)
         return None
 
