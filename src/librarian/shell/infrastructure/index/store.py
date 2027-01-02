@@ -110,7 +110,7 @@ from librarian.shell.index_inputs import (
     IndexInput,
     ParsedInputs,
 )
-from librarian.shell.index_progress import followed, record_stage, report
+from librarian.shell.index_progress import record_stage, report
 from librarian.shell.index_wire import (
     SNAPSHOT,
     DependencyIndex,
@@ -1605,17 +1605,13 @@ class IndexFiles:
         )
         return started(self, spawn=operation)
 
-    def build(
+    def building[E](
         self,
-        root: Path,
+        request: BuildRequest,
         *,
-        plan: IndexPlan,
-        indexer: Indexer,
-        snapshot: Callable[[], BuildSources],
-    ) -> IndexView | None:
-        request = BuildRequest(root=root, plan=plan, indexer=indexer)
-        work = building(self, request, sourcing=blocking.call(snapshot))
-        return raised(followed(work) > run)
+        sourcing: Effect[BuildSources, E],
+    ) -> Effect[IndexView | None, E | Unsaved]:
+        return _building(self, request, sourcing=sourcing)
 
 
 def _viewing(
@@ -1671,7 +1667,7 @@ def _attempted[E](
 
 
 @do
-def building[E](
+def _building[E](
     index: IndexFiles,
     request: BuildRequest,
     *,

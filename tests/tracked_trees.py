@@ -4,8 +4,11 @@ lazy from collections.abc import Callable
 
 from pygit2 import Repository
 from std.collections import FrozenList, FrozenOrderedDict
+from std.result import raised
+from std.runtime import run
 
-from librarian.core.hermetic import TreeSync
+from librarian.core.hermetic import EnvironmentFailed, TreeSync
+from librarian.core.resync import IndexPolicy
 from librarian.shell.infrastructure.trees import TrackedTree
 from tests.calls import CallLog
 from tests.commands import Command, Invocation
@@ -77,6 +80,13 @@ def synced(tree: TrackedTree) -> TreeSync:
     synced = tree.synced()
     assert isinstance(synced, TreeSync)
     return synced
+
+
+def indexed(
+    tree: TrackedTree,
+    policy: IndexPolicy = IndexPolicy.BUILD_IF_NEEDED,
+) -> TreeSync | EnvironmentFailed:
+    return raised(tree.admitted(tree.preparing(policy), policy=policy) > run)
 
 
 def dirty(working: Path) -> None:
