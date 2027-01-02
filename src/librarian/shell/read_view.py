@@ -147,7 +147,7 @@ class ReadView:
             return Ok(None)
         mount = folder / "view"
         report = folder / "queries.json"
-        reader = Argv(
+        arguments = (
             executable,
             "-I",
             "-B",
@@ -161,7 +161,7 @@ class ReadView:
             *map(str, required),
             *map(str, self.roots.values()),
         )
-        lines = reader >> command_lines(env=ENV, cwd=folder)
+        lines = Argv(*arguments) >> command_lines(env=ENV, cwd=folder)
         async with lines.subscribed() as stream:
             if await anext(stream, None) != Ok(MOUNTED):
                 return Ok(None)
