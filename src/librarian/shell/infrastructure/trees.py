@@ -71,7 +71,6 @@ from librarian.shell.infrastructure.shared.files import (
     STATE_DIR,
     Removal,
     directories_below,
-    ensure_directory,
     exclusively,
     interruptible,
     read_optional,
@@ -262,12 +261,18 @@ async def _removed(root: Path, *, path_names: Iterable[str]) -> Ok[None]:
     return Ok(None)
 
 
-def _scratch(folder: Path) -> Scratch:
-    ensure_directory(folder)
+@do
+def _scratched(folder: Path) -> Steps[Scratch, Never]:
+    _ = yield from directories_below(folder.parent, folder)
     scratch = Scratch.within(PurePosixPath(folder))
     for path in scratch.folders():
-        ensure_directory(Path(path))
+        each = Path(path)
+        _ = yield from directories_below(each.parent, each)
     return scratch
+
+
+def _scratch(folder: Path) -> Scratch:
+    return value(_scratched(folder) > run)
 
 
 @effect.effect
