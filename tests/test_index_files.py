@@ -378,7 +378,8 @@ class ReportingIndex:
     reporting: str
     dependencies: bytes = b""
 
-    def prepare(self, root: Path, /, *, plan: IndexPlan) -> PythonEnvironment:
+    @staticmethod
+    def prepare(root: Path, /, *, plan: IndexPlan) -> PythonEnvironment:
         return fixture_environment(root, plan=plan)
 
     def index(

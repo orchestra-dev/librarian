@@ -41,8 +41,9 @@ def checkout(tmp_path: Path) -> Repository:
 
 
 def _plan(repository: Repository) -> OutcomePlan:
+    head = repository.head.peel(Commit)
     return OutcomePlan(
-        commit=Revision(str(repository.head.peel(Commit).id)),
+        commit=Revision(str(head.id)),
         keys=FrozenList(LIVE, REMOVED),
     )
 
