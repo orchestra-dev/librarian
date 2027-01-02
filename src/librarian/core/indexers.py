@@ -69,7 +69,7 @@ EVERY_FILE: Final = "**/*"
 UV_RUN: Final = "uv run --frozen --all-packages "
 SCIP_PYTHON_TAG: Final = "v0.6.8"
 SCIP_PYTHON_PATCH: Final = (
-    "eb81492990f8dd60132dbeecd974244dda300265be5073e7ae5f7d005c1dcadf"
+    "2e099723b4ebfa261ff7e3256109fe35a82af2dc8992ebb34f0d2fe4e1af12e2"
 )
 SCIP_PYTHON: Final = IndexerPin(
     name="scip-python", version=f"{SCIP_PYTHON_TAG}-{SCIP_PYTHON_PATCH}"
