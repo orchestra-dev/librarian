@@ -187,9 +187,7 @@ class _Bytecode:
     scratch: Path
 
     def populate(self) -> Effect[Path, OSError]:
-        return _copied(
-            self.directory, dst=self.scratch, dirs_exist_ok=True
-        )
+        return _copied(self.directory, dst=self.scratch, dirs_exist_ok=True)
 
     @do
     def _compiled(

@@ -615,7 +615,10 @@ class _Projection:
         return failed or done
 
     @do
-    def _lock(self, snapshot: Snapshot | None) -> Steps[ProjectLock | None, Never]:
+    def _lock(
+        self,
+        snapshot: Snapshot | None,
+    ) -> Steps[ProjectLock | None, Never]:
         if snapshot is None or LOCKFILE not in snapshot.files:
             return None
         text = yield from (((self.owner.root / UV_LOCK) >> read) | Ok(None))
