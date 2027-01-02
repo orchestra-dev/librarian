@@ -281,9 +281,11 @@ class Plan:
 
 
 def _demoted(item: Planned, rejected: OrderedSet[Key]) -> Planned:
-    if item.key not in rejected or not isinstance(item.unit.subject, TestCase):
-        return item
-    return amend(item, to(Planned, required=Requirement.TEST_AUDIT))
+    match item.unit.subject:
+        case TestCase() if item.key in rejected:
+            return amend(item, to(Planned, required=Requirement.TEST_AUDIT))
+        case _:
+            return item
 
 
 def _binding(part: Part, *, name: str, work: OrderedSequence[Planned]) -> str:

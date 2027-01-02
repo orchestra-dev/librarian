@@ -260,7 +260,10 @@ class _Publication:
         )
 
     def _unreusable(
-        self, plan: verification.Plan, *, ran: OrderedSet[Key]
+        self,
+        plan: verification.Plan,
+        *,
+        ran: OrderedSet[Key],
     ) -> OrderedSet[Key]:
         audited = FrozenOrderedSet.of(plan.audited_keys()) & ran
         if not audited:
