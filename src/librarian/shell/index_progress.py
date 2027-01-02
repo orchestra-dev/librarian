@@ -4,7 +4,9 @@ from contextvars import ContextVar
 from typing import Final, Literal, final
 lazy from collections.abc import Generator
 
+from std.effect import Steps, do
 from std.record import record, stateful
+lazy from std.effect import Effect
 
 from librarian.core.index_view import IndexPending
 
@@ -45,6 +47,34 @@ def observer() -> IndexProgress | None:
 def observing(progress: IndexProgress | None) -> Generator[None]:
     with _OBSERVER.set(progress):
         yield
+
+
+@final
+@stateful
+class _Followers:
+    progress: IndexProgress | None
+    activity: Callable[[str], None] | None
+
+
+@do
+def _observed[T, E](work: Effect[T, E], *, by: _Followers) -> Steps[T, E]:
+    _ = _OBSERVER.set(by.progress)
+    track(by.activity)
+    done = yield from work
+    return done
+
+
+def followed[T, E](work: Effect[T, E]) -> Effect[T, E]:
+    by = _Followers(progress=observer(), activity=tracked())
+    return _observed(work, by=by)
+
+
+def tracked() -> Callable[[str], None] | None:
+    return _ACTIVITY.get()
+
+
+def track(update: Callable[[str], None] | None) -> None:
+    _ = _ACTIVITY.set(update)
 
 
 @contextmanager
