@@ -5,6 +5,8 @@ from shutil import rmtree
 import pytest
 from pygit2 import Repository
 from std.collections import FrozenList
+from std.result import raised
+from std.runtime import run
 
 from librarian.core.hermetic import Scratch, tree_run
 from librarian.shell.infrastructure.checkout import Checkout
@@ -25,7 +27,7 @@ def _remove_worktree(
     checkout: Checkout,
     removal: Removal,
 ) -> None:
-    state = checkout.places(None).graph.parent
+    state = raised(checkout.places(None) > run).graph.parent
     rmtree(checkout.root)
     if removal is Removal.PRUNED:
         Repository(repo).lookup_worktree("linked").prune()
@@ -44,13 +46,15 @@ def test_delayed_writers_cannot_restore_a_removed_worktree(
     add_worktree(repo, "linked", linked)
     checkout = checkout_fixture.checkout(linked)
     tree = TrackedTree.of(checkout.repository)
-    database = checkout.places(None).graph
-    index = IndexFiles.beside(database, override=None, cache=repo / "cache")
+    database = raised(checkout.places(None) > run).graph
+    index = raised(
+        IndexFiles.beside(database, override=None, cache=repo / "cache") > run
+    )
     _ = tree.synced()
     assert not busy(index)
     _remove_worktree(repo, checkout=checkout, removal=removal)
     with pytest.raises(FileNotFoundError):
-        _ = checkout.places(None).graph
+        _ = raised(checkout.places(None) > run).graph
     with pytest.raises(FileNotFoundError):
         _ = tree.synced()
     with pytest.raises(FileNotFoundError):
@@ -63,11 +67,12 @@ def test_delayed_writers_cannot_restore_a_removed_worktree(
 def test_explicit_state_paths_can_create_their_parents(repo: Path) -> None:
     custom = repo / "elsewhere" / "db" / "graph.db"
     override = repo / "other" / "nested" / "index.scip"
-    places = checkout_fixture.checkout(repo).places(str(custom))
+    places = raised(checkout_fixture.checkout(repo).places(str(custom)) > run)
     assert places.graph == custom
     assert custom.parent.is_dir()
-    index = IndexFiles.beside(
-        custom, override=str(override), cache=repo / "cache"
+    index = raised(
+        IndexFiles.beside(custom, override=str(override), cache=repo / "cache")
+        > run
     )
     assert not busy(index)
     assert override.parent.is_dir()
