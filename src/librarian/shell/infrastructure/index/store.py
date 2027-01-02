@@ -110,7 +110,7 @@ from librarian.shell.index_inputs import (
     IndexInput,
     ParsedInputs,
 )
-from librarian.shell.index_progress import record_stage, report
+from librarian.shell.index_progress import record_stage, report, staged
 from librarian.shell.index_wire import (
     SNAPSHOT,
     DependencyIndex,
@@ -1387,7 +1387,7 @@ class _IndexBuild:
         parser = yield from parser_digested()
         if job.identity.context.parser != parser:
             return IndexFailure(stage=IndexStage.PARSER)
-        record_stage("Publishing the validated compiler index")
+        yield from staged("Publishing the validated compiler index")
         revision = product.meta.revision
         request = Publication(
             staging=staging,
