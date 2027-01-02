@@ -345,14 +345,9 @@ def index_documents(
 SNAPSHOTS: Final = "snapshots"
 
 
-@final
-class _Snapshots:
-    def __init__(self, directory: Path) -> None:
-        self.files: Final = SnapshotFiles(directory / SNAPSHOTS)
-
-    def install(self, items: OrderedSequence[Object]) -> None:
-        if items:
-            raised(self.files.install(items) > run)
+def _installed(items: OrderedSequence[Object], *, files: SnapshotFiles) -> None:
+    if items:
+        raised(files.install(items) > run)
 
 
 @record
@@ -389,9 +384,9 @@ class AnalysisStore:
         self.monitor: Final = IndexMonitor(
             path=path.with_name(f"{path.name}.claim.json")
         )
-        self.snapshots: Final = _Snapshots(self.directory)
+        self.snapshots: Final = SnapshotFiles(self.directory / SNAPSHOTS)
         self.analyses: Final = AnalysisFiles(
-            self.directory, catalog=self.files, snapshots=self.snapshots.files
+            self.directory, catalog=self.files, snapshots=self.snapshots
         )
 
     def catalog(self) -> Catalog:
@@ -1186,9 +1181,8 @@ class _IndexBuild:
             cache = self.owner.claim_sources
             if cache is None or cache.commit != taken.commit:
                 return None
-            match cache.restore(
-                current, install=self.owner.store.snapshots.install
-            ):
+            install = partial(_installed, files=self.owner.store.snapshots)
+            match cache.restore(current, install=install):
                 case Ok(meta):
                     return meta
                 case _:
@@ -1201,7 +1195,7 @@ class _IndexBuild:
         environment: PythonEnvironment,
         *,
         drafting: _Drafting,
-        mounted: FrozenList[DependencyIndex],
+        mounted: OrderedSequence[DependencyIndex],
     ) -> _Job | IndexFailure:
         root, plan, taken = drafting.root, drafting.plan, drafting.taken
         parser = drafting.parser
@@ -1251,7 +1245,7 @@ class _IndexBuild:
             plan=plan,
             taken=captured,
             indexer=prepared,
-            mounted=mounted,
+            mounted=FrozenList.of(mounted),
             identity=identity,
             previous=None,
             proofs=proofs,
