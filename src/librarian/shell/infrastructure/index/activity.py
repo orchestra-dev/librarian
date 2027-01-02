@@ -23,7 +23,6 @@ lazy from std.result import Result
 from librarian.core.index_view import IndexActivity
 from librarian.shell.index_progress import track, tracked
 from librarian.shell.infrastructure.shared.files import writer_busy
-lazy from librarian.shell.index_progress import StageUpdate
 
 ACTIVITY: Final = Json(IndexActivity, tags=Tags.OMITTED)
 
