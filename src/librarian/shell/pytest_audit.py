@@ -18,6 +18,7 @@ from librarian.core.outcomes import Evidence, Observed, Passed
 from librarian.core.probes import Presence, lookup_presences
 from librarian.core.reaches import ReadAnalysis
 from librarian.core.read_audit import uncovered
+from librarian.core.settings import LOCKFILES
 from librarian.core.tree import DEPENDENCIES
 from librarian.core.units import Check, Recorded, TestCase, Tool, Unit
 from librarian.shell.pytest_audit_trail import (
@@ -174,12 +175,24 @@ def _load(execution: PytestRun) -> ReadTrail:
     )
 
 
-def _status(cases: OrderedSet[Case], *, trail: ReadTrail) -> AuditStatus:
+def _locked(unit: Unit) -> bool:
+    return any(
+        LOCKFILES.get(path.name or "") is not None
+        for path in unit.check.profile_files()
+    )
+
+
+def _status(
+    cases: OrderedSet[Case],
+    *,
+    trail: ReadTrail,
+    gaps: OrderedSet[AuditGap],
+) -> AuditStatus:
     if any(case.result is CaseResult.FAILED for case in cases):
         return AuditStatus.FAILED
     if (
         trail.status in TEST_RESULTS
-        and not trail.gaps
+        and not gaps
         and cases
         and all(case.result is CaseResult.PASSED for case in cases)
     ):
@@ -219,7 +232,12 @@ class _Evidence:
             )
         found_identity = self.cases.get(identity, FrozenOrderedSet())
         own = chain.from_iterable(case.gaps for case in found_identity)
-        seen = FrozenOrderedSet.of(chain(self.trail.gaps, own))
+        covered = (
+            FrozenOrderedSet(AuditGap.INSTALLED_READS)
+            if _locked(unit)
+            else FrozenOrderedSet[AuditGap]()
+        )
+        seen = FrozenOrderedSet.of(chain(self.trail.gaps, own)) - covered
         if any(
             gap in seen
             for gap in (
@@ -228,12 +246,17 @@ class _Evidence:
                 AuditGap.NETWORK,
                 AuditGap.UNRESOLVED_PATH,
                 AuditGap.CONCURRENT_IO,
+                AuditGap.INSTALLED_READS,
             )
         ):
             return AuditedUnit(key=key, status=AuditStatus.UNRESOLVED_READS)
         if blocked := self.blocked.get(unit):
             return AuditedUnit(key=blocked, status=AuditStatus.UNKEYABLE)
-        status = _status(found_identity, trail=self.trail)
+        status = _status(
+            found_identity,
+            trail=self.trail,
+            gaps=FrozenOrderedSet.of(self.trail.gaps) - covered,
+        )
         return AuditedUnit(key=key, status=status)
 
 
