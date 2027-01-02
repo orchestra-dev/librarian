@@ -84,6 +84,7 @@ from tests import locked_checkout
 from tests.calls import CallLog, call
 from tests.claiming import claim
 from tests.fakes import TREE_ROOT, FakeTree
+from tests.indexer import compiled
 from tests.locked_checkout import COMMIT
 from tests.program import InProcessLaunch
 from tests.scip_fixtures import OccurrenceRole, Range, doc, index, occ
@@ -251,7 +252,7 @@ class DependencyIndexer:
         **_options: object,
     ) -> Effect[FrozenList[bytes]]:
         self.log.add("index")
-        return settled(Ok(FrozenList(self.data)))
+        return compiled(self.data)
 
     def index_runs(self) -> int:
         return sum(1 for each in self.log.calls if each.method == "index")

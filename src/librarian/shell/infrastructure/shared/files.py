@@ -1,5 +1,5 @@
-import asyncio
 import os
+from asyncio import sleep
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from enum import Enum, auto
 from fcntl import LOCK_EX, LOCK_NB, LOCK_UN, flock
@@ -76,10 +76,6 @@ def common_git_dir(git_dir: Path) -> Path:
 
 def cache_home(environment: EnvironmentVariables) -> Path:
     return Path(environment.get(CACHE_ENV) or str(Path.home() / HOME_CACHE))
-
-
-def ensure_directory(path: Path) -> None:
-    value(directories_below(path.parent, path) > run)
 
 
 def ensure_parents(path: Path) -> None:
@@ -307,7 +303,7 @@ async def reserve(
             case _:
                 blocked()
         while True:
-            await asyncio.sleep(LOCK_POLL_SECONDS)
+            await sleep(LOCK_POLL_SECONDS)
             match await turn.attempt:
                 case Ok():
                     return
@@ -333,7 +329,7 @@ async def _admitted(lock: Path, *, owner: ExitStack, notices: Waiting) -> None:
                 notices.blocked()
                 notices.check()
         while isinstance(await turn.attempt, Err):
-            await asyncio.sleep(LOCK_POLL_SECONDS)
+            await sleep(LOCK_POLL_SECONDS)
             notices.check()
     if notices.resumed is not None:
         _ = await blocking.call(notices.resumed)

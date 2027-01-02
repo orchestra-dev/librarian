@@ -55,7 +55,7 @@ from tests.index_builds import (
     USE,
     ShopIndex,
 )
-from tests.indexer import DISCOUNTED, PRICE, fixture_environment
+from tests.indexer import DISCOUNTED, PRICE, compiled, fixture_environment
 from tests.scip_fixtures import (
     billing_index,
     doc,
@@ -358,7 +358,7 @@ class CountingIndex:
         **_options: object,
     ) -> Effect[FrozenList[bytes]]:
         self.log.add("index")
-        return settled(Ok(FrozenList(billing_index())))
+        return compiled(billing_index())
 
     def index_dependency(
         self,
@@ -393,7 +393,7 @@ class ReportingIndex:
     ) -> Effect[FrozenList[bytes]]:
         error = field_bytes(6, field_int(1, 1))
         encoded_index = index(doc(self.reporting, error), doc("unindexed.py"))
-        return settled(Ok(FrozenList(encoded_index)))
+        return compiled(encoded_index)
 
     def index_dependency(
         self,

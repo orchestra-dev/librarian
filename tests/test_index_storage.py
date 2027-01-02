@@ -125,7 +125,7 @@ from tests.index_builds import (
     Reply,
     ShopIndex,
 )
-from tests.indexer import fixture_environment
+from tests.indexer import compiled, fixture_environment
 from tests.recorded import present, stored
 from tests.scip_fixtures import (
     RUST_RUN,
@@ -288,7 +288,7 @@ class EditingIndex:
         **_options: object,
     ) -> Effect[FrozenList[bytes]]:
         _ = self.source.write_text(f"{BILLING}\nLATE = 1\n", encoding="utf-8")
-        return settled(Ok(FrozenList(billing_index())))
+        return compiled(billing_index())
 
     def index_dependency(
         self,

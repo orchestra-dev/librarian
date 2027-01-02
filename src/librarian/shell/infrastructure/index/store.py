@@ -991,7 +991,7 @@ class _Job:
                 update = proposed(
                     self.plan, taken=taken, recorded=recorded, data=data
                 )
-                return None if update is None else (update, recorded)
+                return (update, recorded) if update is not None else None
             case _:
                 return None
 
