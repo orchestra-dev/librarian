@@ -1,6 +1,6 @@
 from enum import StrEnum, auto
 from pathlib import PurePosixPath
-from typing import Final, final
+from typing import Final
 
 from std.collections import FrozenList
 from std.record import record
@@ -15,7 +15,6 @@ class Order(StrEnum):
     CANDIDATE_FIRST = auto()
 
 
-@final
 @record
 class Edit:
     name: str

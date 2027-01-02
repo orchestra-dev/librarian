@@ -1,5 +1,5 @@
 from operator import attrgetter
-from typing import assert_never, final
+from typing import assert_never
 lazy from pathlib import PurePosixPath
 
 from std.collections import (
@@ -21,7 +21,6 @@ lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.tree import RepoPath
 
 
-@final
 @record
 class StagedFile:
     path: PurePosixPath
@@ -29,28 +28,24 @@ class StagedFile:
     new: bytes | None
 
 
-@final
 @record
 class SymbolAdded:
     symbol_id: SymbolId
     parent: SymbolId
 
 
-@final
 @record
 class SymbolRemoved:
     symbol_id: SymbolId
     parent: SymbolId
 
 
-@final
 @record
 class SignatureChanged:
     symbol_id: SymbolId
     parent: SymbolId
 
 
-@final
 @record
 class BodyChanged:
     symbol_id: SymbolId

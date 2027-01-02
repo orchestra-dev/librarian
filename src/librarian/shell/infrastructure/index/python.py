@@ -2,7 +2,7 @@ from os import pathsep
 from pathlib import Path, PurePosixPath
 from shutil import which
 from subprocess import SubprocessError
-from typing import Final, final
+from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record, stateful
@@ -27,7 +27,6 @@ CHECK_PATHS: Final = (
 )
 
 
-@final
 @record
 class PythonLibraries:
     library: Path
@@ -74,7 +73,6 @@ def _absent(path: Path) -> bool:
             return False
 
 
-@final
 @stateful
 class PythonTools:
     venv: Path

@@ -4,7 +4,6 @@ from std.collections import FrozenList
 from std.record import stateful
 
 
-@final
 @stateful
 class Call:
     method: str

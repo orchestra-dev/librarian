@@ -1,5 +1,5 @@
 from pathlib import PurePosixPath
-from typing import Final, NewType, final
+from typing import Final, NewType
 lazy from collections.abc import Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict
@@ -23,7 +23,6 @@ def matches(path: PurePosixPath, *, globs: OrderedSequence[Glob]) -> bool:
     return any(path.full_match(glob) for glob in globs)
 
 
-@final
 @record
 class Share:
     measure: str
@@ -37,7 +36,6 @@ class Share:
         return whole > self.over and part >= self.at_least * whole
 
 
-@final
 @record
 class Subject:
     path: PurePosixPath
@@ -46,7 +44,6 @@ class Subject:
     counts: Counts
 
 
-@final
 @record
 class Category:
     name: str
@@ -64,7 +61,6 @@ class Category:
         )
 
 
-@final
 @record
 class Scale:
     measures: FrozenOrderedDict[str, float]
@@ -98,7 +94,6 @@ DEFAULT_SCALES: Final[FrozenOrderedDict[str, Scale]] = FrozenOrderedDict.of({
 })
 
 
-@final
 @record
 class Profile:
     measures: FrozenOrderedDict[str, Syntax] = NO_SYNTAX

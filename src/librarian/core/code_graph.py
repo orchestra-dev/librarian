@@ -2,7 +2,7 @@ from enum import StrEnum, auto
 from functools import reduce
 from itertools import accumulate, repeat
 from pathlib import PurePosixPath
-from typing import Final, NewType, assert_never, final
+from typing import Final, NewType, assert_never
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import (
@@ -39,7 +39,6 @@ class Level(StrEnum):
     PACKAGE = auto()
 
 
-@final
 @record
 class GraphNode:
     id: GraphNodeId
@@ -53,7 +52,6 @@ class GraphNode:
     cycle: int | None = None
 
 
-@final
 @record
 class GraphLink:
     source: int
@@ -61,7 +59,6 @@ class GraphLink:
     kinds: FrozenOrderedDict[str, int]
 
 
-@final
 @record
 class CodeGraph:
     level: Level
@@ -74,7 +71,6 @@ class CodeGraph:
     limitations: FrozenList[str] = FrozenList()
 
 
-@final
 @record
 class _Placed:
     node: GraphNodeId
@@ -273,7 +269,6 @@ def _trimmed(links: Links, _: None = None) -> Links:
     )
 
 
-@final
 @record
 class _Found:
     seen: FrozenOrderedSet[int] = NO_LINKS

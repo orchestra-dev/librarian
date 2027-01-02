@@ -1,6 +1,6 @@
 from enum import StrEnum, auto
 from itertools import chain
-from typing import Final, assert_never, final
+from typing import Final, assert_never
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -77,7 +77,6 @@ VALUES: Final = "values"
 KEYS: Final = "keys"
 
 
-@final
 @record
 class Construction:
     callee: Span
@@ -87,7 +86,6 @@ class Construction:
         return self.callee.start
 
 
-@final
 @record
 class Named:
     name: Span
@@ -97,7 +95,6 @@ class Named:
         return self.name.start
 
 
-@final
 @record
 class Element:
     iterable: Typed
@@ -107,7 +104,6 @@ class Element:
         return self.iterable.at
 
 
-@final
 @record
 class Lookup:
     mapping: Typed
@@ -120,7 +116,6 @@ class Lookup:
 type Typed = Named | Construction | Element | Lookup
 
 
-@final
 @record
 class Conversion:
     rendering: Rendering
@@ -134,21 +129,18 @@ class Conversion:
 type ImplicitCall = Construction | Conversion
 
 
-@final
 @record
 class TypeRef:
     name: Span
     text: str
 
 
-@final
 @record
 class Elements:
     form: TypeRef
     arguments: FrozenList[DeclaredType]
 
 
-@final
 @record
 class DeclaredType:
     members: FrozenList[TypeRef]
@@ -156,14 +148,12 @@ class DeclaredType:
     sources: FrozenList[Typed]
 
 
-@final
 @record
 class Declared:
     name: Span
     declared: DeclaredType
 
 
-@final
 @record
 class TypeAlias:
     alias: TypeRef
@@ -171,21 +161,18 @@ class TypeAlias:
     parameters: FrozenList[str]
 
 
-@final
 @record
 class Iteration:
     variable: Span
     element: Typed
 
 
-@final
 @record
 class Access:
     receiver: Span
     member: Span
 
 
-@final
 @record
 class Dispatch:
     declared: FrozenList[Declared]
@@ -756,7 +743,6 @@ NO_DISPATCH: Final = Dispatch(
 )
 
 
-@final
 @record
 class ImplicitFacts:
     calls: FrozenList[ImplicitCall]

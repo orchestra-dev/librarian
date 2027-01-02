@@ -1,4 +1,4 @@
-from typing import Annotated, Literal, assert_never, final
+from typing import Literal, assert_never, final
 
 from std.collections import FrozenList
 from std.record import record
@@ -47,7 +47,6 @@ type WireKeyPath = TextForm[KeyPath]
 type WirePath = TextForm[RepoPath]
 
 
-@final
 @record
 class WireFunction:
     kind: Literal["function"]
@@ -70,7 +69,6 @@ class WireFunction:
         )
 
 
-@final
 @record
 class WireClass:
     kind: Literal["class"]
@@ -93,7 +91,6 @@ class WireClass:
         )
 
 
-@final
 @record
 class WireContract:
     kind: Literal["contract"]
@@ -114,7 +111,6 @@ class WireContract:
         )
 
 
-@final
 @record
 class WireConstant:
     kind: Literal["constant"]
@@ -135,7 +131,6 @@ class WireConstant:
         )
 
 
-@final
 @record
 class WireAlias:
     kind: Literal["alias"]
@@ -154,7 +149,6 @@ class WireAlias:
         )
 
 
-@final
 @record
 class WireTopLevel:
     kind: Literal["toplevel"]
@@ -173,7 +167,6 @@ class WireTopLevel:
         )
 
 
-@final
 @record
 class WireFile:
     kind: Literal["file"]
@@ -266,7 +259,6 @@ def wire_symbol(symbol: Symbol) -> WireSymbol:
             return _wire_declaration(symbol)
 
 
-@final
 @record
 class WireAuto:
     kind: Literal["auto"]
@@ -276,7 +268,6 @@ class WireAuto:
         return Auto()
 
 
-@final
 @record
 class WireStated:
     kind: Literal["stated"]
@@ -300,7 +291,6 @@ def wire_intent(intent: Intent) -> WireAuto | WireStated:
             assert_never(intent)
 
 
-@final
 @record
 class WireFinding:
     path: WirePath
@@ -315,7 +305,6 @@ class WireFinding:
         )
 
 
-@final
 @record
 class WirePassed:
     kind: Literal["passed"]
@@ -325,11 +314,10 @@ class WirePassed:
         return Passed()
 
 
-@final
 @record
 class WireFailed:
     kind: Literal["failed"]
-    findings: Annotated[FrozenList[WireFinding], Length(least=1)]
+    findings: Length[FrozenList[WireFinding]] = Length(least=1)
 
     @property
     def outcome(self) -> Failed:
@@ -340,7 +328,6 @@ class WireFailed:
 type WireOutcome = WirePassed | WireFailed
 
 
-@final
 @record
 class WireObserved:
     outcome: WireOutcome

@@ -1,5 +1,5 @@
 from enum import Enum, auto
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -30,7 +30,6 @@ class CoverageEvidence(Enum):
     RECORDED = auto()
 
 
-@final
 @record
 class TestCoverage:
     subject: NamedTest | TestCase
@@ -54,7 +53,6 @@ def _inside(path: RepoPath, *, part: Part) -> bool:
     return path.parts[: len(part.path.parts)] == part.path.parts
 
 
-@final
 @record
 class Codebase:
     snapshot: Snapshot

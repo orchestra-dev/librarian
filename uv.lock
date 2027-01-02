@@ -7,7 +7,7 @@ resolution-markers = [
 ]
 
 [manifest]
-overrides = [{ name = "std", extras = ["protobuf", "shell"], git = "https://github.com/orchestra-dev/std.git?rev=abb92851c08eea78dc940b671ed714427c02c068" }]
+overrides = [{ name = "std", extras = ["protobuf", "shell"], git = "https://github.com/orchestra-dev/std.git?rev=a0f1dc0812b3ae10de1383d51ab7e90a0cfa4d62" }]
 
 [[package]]
 name = "annotated-types"
@@ -415,7 +415,6 @@ dependencies = [
     { name = "mfusepy", marker = "sys_platform == 'linux'" },
     { name = "packaging" },
     { name = "pygit2" },
-    { name = "standards-cli" },
     { name = "std", extra = ["protobuf", "shell"] },
     { name = "tree-sitter" },
     { name = "tree-sitter-python" },
@@ -454,8 +453,7 @@ requires-dist = [
     { name = "mfusepy", marker = "sys_platform == 'linux'", specifier = ">=3.2,<4" },
     { name = "packaging", specifier = ">=26" },
     { name = "pygit2", specifier = ">=1.21" },
-    { name = "standards-cli", git = "https://github.com/orchestra-dev/standards.git?subdirectory=packages%2Fcli&rev=cb2741d2842a776ac415cbe24f62c96afab152ad" },
-    { name = "std", extras = ["protobuf", "shell"], git = "https://github.com/orchestra-dev/std.git?rev=abb92851c08eea78dc940b671ed714427c02c068" },
+    { name = "std", extras = ["protobuf", "shell"], git = "https://github.com/orchestra-dev/std.git?rev=a0f1dc0812b3ae10de1383d51ab7e90a0cfa4d62" },
     { name = "tree-sitter", specifier = ">=0.23" },
     { name = "tree-sitter-python", specifier = ">=0.23" },
     { name = "tree-sitter-rust", specifier = ">=0.23" },
@@ -993,14 +991,6 @@ wheels = [
 ]
 
 [[package]]
-name = "standards-cli"
-version = "0.1.0"
-source = { git = "https://github.com/orchestra-dev/standards.git?subdirectory=packages%2Fcli&rev=cb2741d2842a776ac415cbe24f62c96afab152ad#cb2741d2842a776ac415cbe24f62c96afab152ad" }
-dependencies = [
-    { name = "std", extra = ["protobuf", "shell"] },
-]
-
-[[package]]
 name = "starlette"
 version = "1.10.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1015,7 +1005,7 @@ wheels = [
 [[package]]
 name = "std"
 version = "0.1.0"
-source = { git = "https://github.com/orchestra-dev/std.git?rev=abb92851c08eea78dc940b671ed714427c02c068#abb92851c08eea78dc940b671ed714427c02c068" }
+source = { git = "https://github.com/orchestra-dev/std.git?rev=a0f1dc0812b3ae10de1383d51ab7e90a0cfa4d62#a0f1dc0812b3ae10de1383d51ab7e90a0cfa4d62" }
 dependencies = [
     { name = "anyio" },
 ]

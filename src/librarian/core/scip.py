@@ -4,7 +4,7 @@ from enum import Enum, StrEnum, auto
 from functools import partial, reduce
 from itertools import chain
 from operator import attrgetter
-from typing import Final, NewType, assert_never, final, override
+from typing import Final, NewType, assert_never, override
 lazy from collections.abc import (
     Callable,
     Iterable,
@@ -137,7 +137,6 @@ class Diagnostic(Enum):
     ERROR = auto()
 
 
-@final
 @record
 class Occurrence:
     symbol: str
@@ -203,7 +202,6 @@ def _aligned_enclosure(
             return Span(start=span.start, end=span.start)
 
 
-@final
 @record
 class Implementation:
     implementer: str
@@ -213,7 +211,6 @@ class Implementation:
 ScipPath = NewType("ScipPath", str)
 
 
-@final
 @record
 class Document:
     relative_path: ScipPath
@@ -287,7 +284,6 @@ class Document:
         return any(found.reports_error for found in self.occurrences)
 
 
-@final
 @record
 class Snapshot:
     path: RepoPath
@@ -302,7 +298,6 @@ class Snapshot:
     columns: Columns | None
 
 
-@final
 @record
 class IndexContext:
     digest: Digest
@@ -311,21 +306,18 @@ class IndexContext:
     isolated: FrozenOrderedSet[str]
 
 
-@final
 @record
 class IndexOutput:
     size: int
     complete: Digest | None
 
 
-@final
 @record
 class PythonIndexInput:
     interface: Digest
     bindings: Digest | None
 
 
-@final
 @record
 class IndexRevision:
     context: IndexContext
@@ -335,7 +327,6 @@ class IndexRevision:
     outputs: FrozenList[IndexOutput]
 
 
-@final
 @record
 class IndexerPin:
     name: str
@@ -346,7 +337,6 @@ class IndexerPin:
         return f"{self.name}@{self.version}"
 
 
-@final
 @record
 class SnapshotRef:
     path: RepoPath
@@ -358,7 +348,6 @@ class SnapshotRef:
 type IndexFile = Snapshot | SnapshotRef
 
 
-@final
 @record
 class IndexMeta[T: IndexFile = Snapshot]:
     commit: str | None
@@ -394,7 +383,6 @@ type IndexInfo = IndexMeta | IndexManifest
 type IndexUpdate = IndexMeta | IndexMeta[IndexFile]
 
 
-@final
 @record
 class SymbolHashes:
     id: SymbolId
@@ -407,7 +395,6 @@ class Ownership(Enum):
     ENCLOSING = auto()
 
 
-@final
 @record
 class Target:
     id: SymbolId
@@ -437,7 +424,6 @@ class Target:
         )
 
 
-@final
 @record
 class Container:
     path: RepoPath
@@ -582,7 +568,6 @@ def document_blobs(data: bytes) -> Steps[FrozenList[bytes], Malformed]:
     )
 
 
-@final
 @record
 class EncodedDocument:
     encoded: bytes
@@ -624,7 +609,6 @@ def index_fields(data: bytes) -> Steps[FrozenList[IndexField], Malformed]:
     return fields
 
 
-@final
 @record
 class DecodedDocument:
     digest: Digest
@@ -678,7 +662,6 @@ def _snapshot(
     )
 
 
-@final
 @stateful
 class ScannedSource:
     snapshot: Snapshot
@@ -860,14 +843,12 @@ def _alias_at(container: Container, *, found: Occurrence) -> Alias | None:
             return None
 
 
-@final
 @record
 class ModuleAlias:
     symbol: str
     target: Target
 
 
-@final
 @record
 class Bindings:
     defined: FrozenList[tuple[str, Target]] = FrozenList()
@@ -949,14 +930,12 @@ def _implementation_edges(
     )
 
 
-@final
 @record
 class Reference:
     symbol: str
     alias: str | None
 
 
-@final
 @record
 class Enclosed:
     targets: FrozenList[Target]
@@ -990,7 +969,6 @@ def _rust_crate(symbol: str) -> str | None:
             return None
 
 
-@final
 @record
 class Referable:
     classes: Classes
@@ -1221,7 +1199,6 @@ def _reached(
     )
 
 
-@final
 @record
 class Classes:
     defined: FrozenOrderedDict[str, Target]
@@ -1291,7 +1268,6 @@ def _spans(doc: Document, *, role: OccurrenceRole) -> OrderedMapping[Span, str]:
     )
 
 
-@final
 @record
 class Names:
     defined: FrozenOrderedDict[Span, str]
@@ -1321,7 +1297,6 @@ class Part(StrEnum):
     VALUE = auto()
 
 
-@final
 @record
 class Of:
     part: Part
@@ -1331,7 +1306,6 @@ class Of:
 type Ref = str | Of
 
 
-@final
 @record
 class Resolved:
     members: FrozenList[Ref]
@@ -1361,7 +1335,6 @@ def of_refs(*refs: Ref) -> Resolved:
     )
 
 
-@final
 @stateful
 class Walk:
     order: FrozenList[Resolved]
@@ -1422,14 +1395,12 @@ def _origin(ref: Ref) -> str:
     return ref if isinstance(ref, str) else _origin(ref.of)
 
 
-@final
 @record
 class Receivers:
     names: FrozenOrderedSet[str]
     reads: FrozenOrderedSet[str]
 
 
-@final
 @record
 class Types:
     declared: FrozenOrderedDict[str, Resolved]
@@ -1543,7 +1514,6 @@ def typed_ref(typed: Typed, *, names: Names) -> Ref | None:
             assert_never(typed)
 
 
-@final
 @record
 class Resolver:
     names: Names
@@ -1601,7 +1571,6 @@ class Resolver:
         )
 
 
-@final
 @record
 class Declarations:
     declared: FrozenOrderedDict[str, Resolved] = FrozenOrderedDict()
@@ -1680,20 +1649,17 @@ def declared_types(
     )
 
 
-@final
 @record
 class Construct:
     callee: str
 
 
-@final
 @record
 class Render:
     receiver: Ref
     rendering: Rendering
 
 
-@final
 @record
 class Attribute:
     member: str
@@ -1703,7 +1669,6 @@ class Attribute:
 type Query = Reference | Enclosed | Construct | Render | Attribute
 
 
-@final
 @record
 class Use:
     owners: FrozenList[SymbolId]
@@ -1769,7 +1734,6 @@ def _typed(container: Container, *, names: Names) -> Iterator[Use]:
         )
 
 
-@final
 @record
 class Search:
     reads: FrozenOrderedSet[str]
@@ -1852,7 +1816,6 @@ def dispatched(
     )
 
 
-@final
 @record
 class Scope:
     symbols: Referable
@@ -1883,7 +1846,6 @@ class Scope:
                 assert_never(query)
 
 
-@final
 @record
 class Queries:
     direct: FrozenList[Use]
@@ -1911,7 +1873,6 @@ def resolved_edges(edges: Iterable[Edge]) -> Iterator[Edge]:
     )
 
 
-@final
 @record
 class IndexContents:
     edges: FrozenList[Edge]
@@ -1924,7 +1885,6 @@ NO_CONTENTS: Final = IndexContents(
 )
 
 
-@final
 @record
 class _DocumentUses:
     dispatch: Dispatch

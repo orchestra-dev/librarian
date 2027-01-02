@@ -1,7 +1,7 @@
 import re
 from itertools import chain
 from operator import attrgetter
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import (
@@ -45,28 +45,24 @@ TEST_PREFIXES: Final = ("test_", "Test")
 TEST_MODULES: Final = FrozenOrderedSet("tests", "test")
 
 
-@final
 @record
 class NameUse:
     src: SymbolId
     path: RepoPath
 
 
-@final
 @record
 class NameLink:
     src: SymbolId
     target: Symbol
 
 
-@final
 @record
 class SymbolImport:
     path: RepoPath
     target: SymbolId
 
 
-@final
 @record
 class Walk:
     reached: FrozenOrderedDict[SymbolId, int]
@@ -75,7 +71,6 @@ class Walk:
     distance: int
 
 
-@final
 @record
 class Impact:
     reach: FrozenOrderedDict[SymbolId, int]

@@ -1,5 +1,5 @@
 from enum import Enum
-from typing import final, override
+from typing import override
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -34,7 +34,6 @@ class IndexStage(Enum):
     WORKER = "compiler graph preparation"
 
 
-@final
 @record
 class IndexFailure:
     stage: IndexStage
@@ -52,13 +51,11 @@ class IndexFailure:
         return f"{message} (exit status {self.status})"
 
 
-@final
 @record
 class PreparedGraph:
     stamp: str
 
 
-@final
 @record
 class IndexPending:
     activity: str
@@ -72,14 +69,12 @@ class IndexPending:
         )
 
 
-@final
 @record
 class IndexActivity:
     stage: str
     started_at: float
 
 
-@final
 @record
 class IndexStatus:
     activity: IndexActivity | None = None
@@ -87,7 +82,6 @@ class IndexStatus:
     last_error: str | None = None
 
 
-@final
 @record
 class IndexState:
     stamp: str

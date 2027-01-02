@@ -1,6 +1,6 @@
 from itertools import chain
 from operator import attrgetter
-from typing import Final, final
+from typing import Final
 
 from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -40,7 +40,6 @@ lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.tree import RepoPath
 
 
-@final
 @record
 class _Rules:
     data: FrozenOrderedSet[RepoPath]
@@ -85,7 +84,6 @@ class _Rules:
         )
 
 
-@final
 @record
 class _Configuration:
     settings: FrozenList[tuple[RepoPath, FrozenList[tuple[KeyPath, Digest]]]]
@@ -122,7 +120,6 @@ class _Configuration:
         )
 
 
-@final
 @record
 class Analysis:
     source: Digest
@@ -201,7 +198,6 @@ ANALYSIS: Final = Json(Analysis)
 DEFINITION: Final = Json(Definition)
 
 
-@final
 @record
 class Projection:
     analysis: Object
