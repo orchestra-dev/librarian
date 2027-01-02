@@ -53,12 +53,11 @@ def _publish(
 ) -> int:
     return cli.main(
         (
-            "--repo",
-            str(repository.workdir),
-            "notes",
-            "publish",
+            "notes-publish",
             str(path),
             *options,
+            "--repo",
+            str(repository.workdir),
         ),
         environment=environment,
     )
@@ -123,8 +122,8 @@ def test_lifecycle_flags_refuse_incompatible_requests(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     plan = Path("unused.json")
-    assert _publish(checkout, plan, "--promote", "42") == cli.REFUSED
-    assert "actual merge commit" in capsys.readouterr().err
+    assert _publish(checkout, plan, "--promote", "42") == 2
+    assert "missing --merge-plan" in capsys.readouterr().err
 
 
 @pytest.fixture

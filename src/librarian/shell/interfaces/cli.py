@@ -3,16 +3,26 @@ import sys
 from enum import Enum
 from pathlib import Path
 from time import time
-from typing import Annotated, Final, Literal, Protocol, assert_never, final
-lazy from collections.abc import Callable, Iterable
+from typing import Final, Protocol, assert_never, final
+lazy from collections.abc import Iterable
 lazy from typing import IO
 
-from standards_cli.arguments import build
-from standards_cli.schema import Flag, Help, Positional
 from std.codec import Json, Tags, Toml, decode
+from std.command import Argv
+from std.effect import settled
 from std.files import read
+from std.program import (
+    Flag,
+    OneOf,
+    Option,
+    Positional,
+    about,
+    parsed,
+    program,
+)
 from std.record import record, stateful
 from std.result import Err, Ok, catching, raised
+from std.schema import Whole
 
 from librarian.core.agents import AGENT_ENV, SESSION_ENV, Session, committer
 from librarian.core.code_graph import CodeGraph, Level, code_graph
@@ -104,31 +114,39 @@ class Invocation:
     fallback: Identity | None
 
 
-@final
-@record
-class HookCommand:
-    repo: str
+HERE: Final = Path()
+INSIDE: Final = "path inside the repository"
 
 
 @final
+class Days(Whole, least=1): ...
+
+
+@final
+@about("Claude Code PreToolUse hook (reads JSON on stdin)")
 @record
-class FallbackAgent:
+class Hook:
     pass
 
 
 @final
+@about("pre-commit check of staged changes")
 @record
-class GateCommand:
-    repo: str
-    agent: str | FallbackAgent = FallbackAgent()
-    notify: Notification
+class Gate:
+    agent: Option[str | None] = Option(
+        default=None, text="the agent that wrote the staged changes"
+    )
+    notify: Flag[Notification] = Flag(
+        on=Notification.SKIP,
+        default=Notification.SEND,
+        spelling="--no-notify",
+        text="leave the agents whose reads changed without a message",
+    )
+    repo: Option[Path] = Option(default=HERE, text=INSIDE)
 
     def run(self, invocation: Invocation) -> int:
         decision = invocation.librarian.gate(
-            _committer(
-                self.agent if isinstance(self.agent, str) else None,
-                fallback=invocation.fallback,
-            ),
+            _committer(self.agent, fallback=invocation.fallback),
             notify=self.notify,
         )
         _ = sys.stderr.write(report(decision))
@@ -136,12 +154,13 @@ class GateCommand:
 
 
 @final
+@about("run the MCP server over stdio")
 @record
-class McpCommand:
-    repo: str
+class Mcp:
+    repo: Option[Path] = Option(default=HERE, text=INSIDE)
 
     def run(self, *, environment: ProcessEnvironment) -> int:
-        return connect(Path(self.repo), environment=environment)
+        return connect(self.repo, environment=environment)
 
 
 class MapIndex(Enum):
@@ -152,7 +171,6 @@ class MapIndex(Enum):
 class MapOutput(Enum):
     HTML = "html"
     MARKDOWN = "markdown"
-    GRAPH = "graph"
 
 
 GRAPH: Final = Json(CodeGraph, tags=Tags.OMITTED)
@@ -174,23 +192,45 @@ def _profile(path: Path | None) -> Profile | str:
 
 @final
 @record
-class DefaultBase:
-    pass
+class MeasuredGraph:
+    graph: Option[Level] = Option(
+        metavar="symbol|file|package",
+        text="write the measured graph as JSON, folded to symbol, file or package",
+    )
+    profile: Option[Path | None] = Option(
+        default=None,
+        text="TOML profile of measures, categories and scales for --graph",
+    )
 
 
 @final
+@about("write an HTML map of symbol dependencies to stdout")
 @record
-class MapCommand:
-    repo: str
-    base: str | DefaultBase = DefaultBase()
-    output: MapOutput
-    inventory: str = DEFAULT_INVENTORY
-    index: MapIndex = MapIndex.SAVED
-    level: Level = Level.FILE
-    profile: Path | None = None
+class Map:
+    base: Option[str | None] = Option(
+        default=None,
+        text="show committed changes since the merge base with this revision",
+    )
+    output: Flag[MapOutput] = Flag(
+        on=MapOutput.MARKDOWN,
+        default=MapOutput.HTML,
+        spelling="--summary",
+        text="write a Markdown summary instead of the HTML",
+    )
+    measured: OneOf[MeasuredGraph | None] = OneOf(default=None)
+    index: Flag[MapIndex] = Flag(
+        on=MapIndex.BUILD,
+        default=MapIndex.SAVED,
+        spelling="--build-index",
+        text="refresh the index before mapping a trusted checkout (may run project code)",
+    )
+    inventory: Option[str] = Option(
+        default=DEFAULT_INVENTORY, text="saved pytest collection to show"
+    )
+    repo: Option[Path] = Option(default=HERE, text=INSIDE)
 
-    def _graph(self, librarian: Application) -> int:
-        match _profile(self.profile):
+    def _graph(self, measured: MeasuredGraph, *, librarian: Application) -> int:
+        match _profile(measured.profile):
             case str() as fault:
                 _ = sys.stderr.write(f"librarian: {fault}\n")
                 return REFUSED
@@ -207,7 +247,7 @@ class MapCommand:
                     map_data(codemap),
                     measured=codemap.counts,
                     profile=profile,
-                    level=self.level,
+                    level=measured.graph,
                 )
                 rendered = GRAPH.render(graph)
                 _ = sys.stdout.write(raised(rendered))
@@ -221,12 +261,9 @@ class MapCommand:
                 case failure:
                     _ = sys.stderr.write(f"librarian: {failure}\n")
                     return REFUSED
-        if self.output is MapOutput.GRAPH:
-            return self._graph(invocation.librarian)
-        match invocation.librarian.codemap(
-            self.base if isinstance(self.base, str) else None,
-            inventory=self.inventory,
-        ):
+        if self.measured is not None:
+            return self._graph(self.measured, librarian=invocation.librarian)
+        match invocation.librarian.codemap(self.base, inventory=self.inventory):
             case NoMergeBase() as unrelated:
                 _ = sys.stderr.write(f"librarian: {unrelated}\n")
                 return REFUSED
@@ -242,43 +279,29 @@ class MapCommand:
 NOT_A_REPOSITORY: Final = "librarian: not inside a git repository"
 
 
-@final
-@record
-class NotesSyncCommand:
-    repo: str
-    remote: str
-    keep_days: int | None = None
-
-    def run(
-        self,
-        *,
-        environment: ProcessEnvironment,
-        now: Callable[[], float],
-    ) -> int:
-        if self.keep_days is not None and self.keep_days < 1:
-            _ = sys.stderr.write("librarian: --keep-days must be positive\n")
+def _synced(
+    repo: Path,
+    *,
+    remote: str,
+    environment: ProcessEnvironment,
+    before: int | None = None,
+) -> int:
+    match sync_notes(
+        repo,
+        remote=remote,
+        environment=environment,
+        prune_before=before,
+    ):
+        case None:
+            raise SystemExit(NOT_A_REPOSITORY)
+        case Refused(kind=kind, reason=reason):
+            failed = f"{kind.name} notes did not sync with {remote}"
+            _ = sys.stderr.write(f"librarian: {failed}: {reason}\n")
             return REFUSED
-        before = (
-            int(now()) - self.keep_days * DAY_SECONDS
-            if self.keep_days is not None
-            else None
-        )
-        match sync_notes(
-            Path(self.repo),
-            remote=self.remote,
-            environment=environment,
-            prune_before=before,
-        ):
-            case None:
-                raise SystemExit(NOT_A_REPOSITORY)
-            case Refused(kind=kind, reason=reason):
-                failed = f"{kind.name} notes did not sync with {self.remote}"
-                _ = sys.stderr.write(f"librarian: {failed}: {reason}\n")
-                return REFUSED
-            case synced:
-                names = ", ".join(kind.name for kind in synced.kinds)
-                _ = sys.stdout.write(f"librarian: synced {names} notes\n")
-                return OK
+        case synced:
+            names = ", ".join(kind.name for kind in synced.kinds)
+            _ = sys.stdout.write(f"librarian: synced {names} notes\n")
+            return OK
 
 
 @catching(OSError, ValueError, KeyError)
@@ -291,258 +314,125 @@ def _publish(
     return publish_notes(start, operation=operation, environment=environment)
 
 
+def _reported(
+    repo: Path,
+    *,
+    operation: Publication | int,
+    environment: ProcessEnvironment,
+) -> int:
+    match _publish(repo, operation=operation, environment=environment):
+        case Err(error):
+            _ = sys.stderr.write(f"librarian: {error}\n")
+            return REFUSED
+        case Ok(value=True):
+            return OK
+        case _:
+            _ = sys.stderr.write(
+                "librarian: outcome publication refused; check the current revision and PR state\n"
+            )
+            return REFUSED
+
+
 @final
+@about("share runs and read rejections and fetch published outcomes")
 @record
-class OutcomeCommand:
-    repo: str
-    operation: Publication | int
+class NotesSync:
+    remote: Positional[str] = Positional(
+        default="origin", text="the Git remote"
+    )
+    repo: Option[Path] = Option(default=HERE, text=INSIDE)
 
     def run(self, *, environment: ProcessEnvironment) -> int:
-        published = _publish(
-            Path(self.repo), operation=self.operation, environment=environment
+        return _synced(self.repo, remote=self.remote, environment=environment)
+
+
+@final
+@about(
+    "sync runs and drop old records absent from all live branches and recent commits"
+)
+@record
+class NotesPruneRuns:
+    keep_days: Option[Days] = Option(text="keep records of this many days")
+    remote: Positional[str] = Positional(
+        default="origin", text="the Git remote"
+    )
+    repo: Option[Path] = Option(default=HERE, text=INSIDE)
+
+    def run(self, *, environment: ProcessEnvironment) -> int:
+        return _synced(
+            self.repo,
+            remote=self.remote,
+            environment=environment,
+            before=int(time()) - self.keep_days * DAY_SECONDS,
         )
-        match published:
-            case Err():
-                _ = sys.stderr.write(f"librarian: {published.error}\n")
-                return REFUSED
-            case _:
-                pass
-        if published.value:
-            return OK
-        _ = sys.stderr.write(
-            "librarian: outcome publication refused; check the current revision and PR state\n"
+
+
+@final
+@about("retire a closed unmerged PR's outcomes")
+@record
+class NotesRetire:
+    number: Positional[int] = Positional(text="the pull request")
+    repo: Option[Path] = Option(default=HERE, text=INSIDE)
+
+    def run(self, *, environment: ProcessEnvironment) -> int:
+        return _reported(
+            self.repo, operation=self.number, environment=environment
         )
-        return REFUSED
 
 
 @final
 @record
-class InvalidPublicationCommand:
-    reason: str
+class Pull:
+    pr: Option[int] = Option(text="publish for this open pull request")
+
+
+@final
+@record
+class Promoted:
+    promote: Option[int] = Option(
+        text="publish the outcomes of this merged pull request for main"
+    )
+    merge_plan: Option[Path] = Option(
+        text="the complete plan for the actual merge commit"
+    )
+
+
+@final
+@about("publish outcomes for a complete revision plan")
+@record
+class NotesPublish:
+    plan: Positional[Path] = Positional(text="output of checks outcome-plan")
+    scope: OneOf[Pull | Promoted | None] = OneOf(default=None)
+    repo: Option[Path] = Option(default=HERE, text=INSIDE)
+
+    @property
+    def publication(self) -> Publication:
+        match self.scope:
+            case Pull(pr=number):
+                return PullPublication(path=self.plan, number=number)
+            case Promoted(promote=number, merge_plan=merged):
+                return PromotedPublication(
+                    path=self.plan, number=number, merge_plan=merged
+                )
+            case _:
+                return MainPublication(path=self.plan)
+
+    def run(self, *, environment: ProcessEnvironment) -> int:
+        return _reported(
+            self.repo, operation=self.publication, environment=environment
+        )
 
 
 type Command = (
-    HookCommand
-    | GateCommand
-    | McpCommand
-    | MapCommand
-    | NotesSyncCommand
-    | OutcomeCommand
-    | InvalidPublicationCommand
+    Hook
+    | Gate
+    | Mcp
+    | Map
+    | NotesSync
+    | NotesPruneRuns
+    | NotesPublish
+    | NotesRetire
 )
-
-
-@final
-@record
-class Mcp:
-    command: Annotated[
-        Literal["mcp"], Help(text="run the MCP server over stdio")
-    ]
-
-
-@final
-@record
-class Hook:
-    command: Annotated[
-        Literal["hook"],
-        Help(text="Claude Code PreToolUse hook (reads JSON on stdin)"),
-    ]
-
-
-@final
-@record
-class Gate:
-    command: Annotated[
-        Literal["gate"], Help(text="pre-commit check of staged changes")
-    ]
-    agent: str | None = None
-    notify: Annotated[
-        Notification, Flag(spelling="--no-notify", value=Notification.SKIP)
-    ] = Notification.SEND
-
-
-@final
-@record
-class Map:
-    command: Annotated[
-        Literal["map"],
-        Help(text="write an HTML map of symbol dependencies to stdout"),
-    ]
-    base: Annotated[
-        str | None,
-        Help(
-            text="show committed changes since the merge base with this revision"
-        ),
-    ] = None
-    output: Annotated[
-        MapOutput,
-        Flag(
-            spelling="--summary",
-            value=MapOutput.MARKDOWN,
-            text="write a Markdown summary instead of the HTML",
-        ),
-    ] = MapOutput.HTML
-    graph: Annotated[
-        Literal["symbol", "file", "package"] | None,
-        Help(
-            text="write the measured graph as JSON, folded to symbol, file or package"
-        ),
-    ] = None
-    profile: Annotated[
-        Path | None,
-        Help(
-            text="TOML profile of measures, categories and scales for --graph"
-        ),
-    ] = None
-    index: Annotated[
-        MapIndex,
-        Flag(
-            spelling="--build-index",
-            value=MapIndex.BUILD,
-            text="refresh the index before mapping a trusted checkout (may run project code)",
-        ),
-    ] = MapIndex.SAVED
-    inventory: Annotated[
-        str, Help(text="saved pytest collection to show (default: default)")
-    ] = DEFAULT_INVENTORY
-
-
-@final
-@record
-class Sync:
-    command: Annotated[
-        Literal["sync"],
-        Help(
-            text="share runs and read rejections and fetch published outcomes"
-        ),
-    ]
-    remote: Annotated[str, Positional(text="default: origin")] = "origin"
-
-
-@final
-@record
-class Prune:
-    command: Annotated[
-        Literal["prune-runs"],
-        Help(
-            text="sync runs and drop old records absent from all live branches and recent commits"
-        ),
-    ]
-    remote: Annotated[str, Positional()] = "origin"
-    keep_days: int
-
-
-@final
-@record
-class Retire:
-    command: Annotated[
-        Literal["retire"], Help(text="retire a closed unmerged PR's outcomes")
-    ]
-    number: Annotated[int, Positional()]
-
-
-@final
-@record
-class Publish:
-    command: Annotated[
-        Literal["publish"],
-        Help(text="publish outcomes for a complete revision plan"),
-    ]
-    plan: Annotated[Path, Positional()]
-    pr: Annotated[int | None, Help(exclusive="scope")] = None
-    promote: Annotated[int | None, Help(exclusive="scope")] = None
-    merge_plan: Path | None = None
-
-    def publication(
-        self,
-        repo: str,
-    ) -> OutcomeCommand | InvalidPublicationCommand:
-        if (self.promote is None) != (self.merge_plan is None):
-            return InvalidPublicationCommand(
-                reason="--promote requires the complete plan for the actual merge commit"
-            )
-        return OutcomeCommand(repo=repo, operation=self.target())
-
-    def target(self) -> Publication:
-        if self.pr is not None:
-            return PullPublication(path=self.plan, number=self.pr)
-        if self.promote is not None and self.merge_plan is not None:
-            return PromotedPublication(
-                path=self.plan, number=self.promote, merge_plan=self.merge_plan
-            )
-        return MainPublication(path=self.plan)
-
-
-@final
-@record
-class Notes:
-    command: Annotated[
-        Literal["notes"], Help(text="share observed metadata in git notes")
-    ]
-    action: Sync | Prune | Publish | Retire
-
-    def parsed(
-        self,
-        repo: str,
-    ) -> OutcomeCommand | NotesSyncCommand | InvalidPublicationCommand:
-        match self.action:
-            case Publish() as operation:
-                return operation.publication(repo)
-            case Retire(number=number):
-                return OutcomeCommand(repo=repo, operation=number)
-            case Prune(remote=remote, keep_days=days):
-                return NotesSyncCommand(
-                    repo=repo, remote=remote, keep_days=days
-                )
-            case sync:
-                return NotesSyncCommand(repo=repo, remote=sync.remote)
-
-
-@final
-@record
-class Arguments:
-    repo: Annotated[
-        str, Help(text="path inside the repository (default: cwd)")
-    ] = "."
-    operation: Hook | Gate | Mcp | Map | Notes
-
-    def parsed(self) -> Command:
-        match self.operation:
-            case Hook():
-                return HookCommand(repo=self.repo)
-            case Gate(agent=agent, notify=notify):
-                return GateCommand(
-                    repo=self.repo,
-                    agent=agent if agent is not None else FallbackAgent(),
-                    notify=notify,
-                )
-            case Mcp():
-                return McpCommand(repo=self.repo)
-            case Notes() as notes:
-                return notes.parsed(self.repo)
-            case drawn:
-                return MapCommand(
-                    repo=self.repo,
-                    inventory=drawn.inventory,
-                    index=drawn.index,
-                    base=drawn.base
-                    if drawn.base is not None
-                    else DefaultBase(),
-                    output=MapOutput.GRAPH
-                    if drawn.graph is not None
-                    else drawn.output,
-                    level=Level(drawn.graph or Level.FILE),
-                    profile=drawn.profile,
-                )
-
-
-def parse(argv: Iterable[str] | None) -> Command:
-    parser = build(
-        Arguments,
-        program="librarian",
-        description="Explore the codebase graph behind check reuse and agent holds.",
-    )
-    return parser.parse(argv if argv is not None else sys.argv[1:]).parsed()
 
 
 def _open(
@@ -560,33 +450,46 @@ def main(
     open_application: Opener = _open,
     stdin: IO[str] = sys.stdin,
 ) -> int:
-    match parse(argv):
-        case InvalidPublicationCommand(reason=reason):
-            _ = sys.stderr.write(f"librarian: {reason}\n")
-            return REFUSED
-        case HookCommand():
+    given = argv if argv is not None else sys.argv[1:]
+    match Argv("librarian", *given) >> parsed(Command):
+        case Ok(command):
+            return _performed(
+                command,
+                environment=environment,
+                open_application=open_application,
+                stdin=stdin,
+            )
+        case refused:
+            return settled(refused) > program
+
+
+def _performed(
+    command: Command,
+    *,
+    environment: ProcessEnvironment,
+    open_application: Opener,
+    stdin: IO[str],
+) -> int:
+    match command:
+        case Hook():
             return hook.run(stdin=stdin, env=environment)
-        case NotesSyncCommand() as sync:
-            return sync.run(environment=environment, now=time)
-        case OutcomeCommand() as notes:
-            return notes.run(environment=environment)
-        case McpCommand() as served:
-            return served.run(environment=environment)
-        case command:
+        case Gate() | Map():
             return _in_repository(
                 command,
                 environment=environment,
                 open_application=open_application,
             )
+        case _:
+            return command.run(environment=environment)
 
 
 def _in_repository(
-    command: GateCommand | MapCommand,
+    command: Gate | Map,
     *,
     environment: EnvironmentVariables,
     open_application: Opener,
 ) -> int:
-    match open_application(Path(command.repo), environment=environment):
+    match open_application(command.repo, environment=environment):
         case None:
             raise SystemExit(NOT_A_REPOSITORY)
         case librarian:
@@ -599,16 +502,16 @@ def _in_repository(
 
 
 def _committing(
-    command: GateCommand | MapCommand,
+    command: Gate | Map,
     *,
     environment: EnvironmentVariables,
 ) -> Identity | None:
     match command, _fallback(environment):
-        case GateCommand(repo=repo), Session() as session:
+        case Gate(repo=repo), Session() as session:
             return committed_by(
                 session,
                 callers=callers_at(environment),
-                start=Path(repo),
+                start=repo,
                 environment=environment,
             )
         case _, found:
