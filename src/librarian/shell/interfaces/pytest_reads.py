@@ -1,3 +1,4 @@
+import sys
 from contextvars import ContextVar
 from os import (
     O_CREAT,
@@ -11,7 +12,8 @@ from os import (
     sep,
 )
 from pathlib import Path
-from sys import addaudithook, audit
+from sys import addaudithook, audit, base_prefix, prefix
+from sysconfig import get_path
 from traceback import walk_stack
 from typing import Final, Literal, final
 lazy from collections.abc import Generator, Iterable
@@ -70,6 +72,7 @@ PROCESS_EVENTS: Final = FrozenOrderedSet(
 NATIVE_EVENTS: Final = FrozenOrderedSet(
     "ctypes.dlopen", "ctypes.dlsym", "mmap.__new__", "sqlite3.connect"
 )
+INSTALLED: Final = "librarian.pytest_reads.installed"
 NETWORK_EVENTS: Final = FrozenOrderedSet(
     "socket.connect",
     "socket.bind",
@@ -82,6 +85,7 @@ EFFECTS: Final = FrozenOrderedDict[str, AuditGap](
     *((event, AuditGap.SUBPROCESS) for event in PROCESS_EVENTS),
     *((event, AuditGap.NATIVE_IO) for event in NATIVE_EVENTS),
     *((event, AuditGap.NETWORK) for event in NETWORK_EVENTS),
+    (INSTALLED, AuditGap.INSTALLED_READS),
 )
 MAKE_DIRECTORY: Final = "os.mkdir"
 ACCESS_EVENTS: Final = FrozenOrderedSet(*EFFECTS, "open", MAKE_DIRECTORY)
@@ -147,6 +151,29 @@ def _framework(frame: FrameType) -> bool:
         if infrastructure or not forwards:
             return infrastructure
     return False
+
+
+def _environment() -> FrozenOrderedSet[Path]:
+    library = FrozenOrderedSet(
+        Path(get_path("stdlib")),
+        Path(get_path("platstdlib")),
+    )
+    archives = FrozenOrderedSet.of(
+        Path(entry)
+        for entry in sys.path
+        if entry.endswith(".zip") and Path(entry).is_relative_to(base_prefix)
+    )
+    if prefix == base_prefix:
+        return library | archives
+    return library | archives | FrozenOrderedSet(Path(prefix))
+
+
+ENVIRONMENT: Final = _environment()
+
+
+def _installed(target: str) -> bool:
+    path = normal(target)
+    return any(path.is_relative_to(each) for each in ENVIRONMENT)
 
 
 @catching(OSError, ValueError, RuntimeError)
@@ -287,6 +314,9 @@ class _Audit:
 
     def _record(self, target: str, *, frame: FrameType) -> None:
         if self._own(target):
+            return
+        if _installed(target):
+            self._touched(INSTALLED, frame=frame)
             return
         match _path(target, root=self.root):
             case Ok(value=RepoPath() as path):
