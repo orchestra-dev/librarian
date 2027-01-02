@@ -47,6 +47,31 @@ def test_a_closure_follows_links_through_a_cycle_in_the_given_order() -> None:
     assert _reached("b.py::h") == ORDER
 
 
+def _walked(seen: FrozenOrderedSet[SymbolId]) -> FrozenOrderedSet[SymbolId]:
+    linked = FrozenOrderedSet.of(
+        target for each in seen for target in _links(each) if target in ORDER
+    )
+    return seen if linked <= seen else _walked(seen | linked)
+
+
+def _in_order(found: FrozenOrderedSet[SymbolId]) -> FrozenList[SymbolId]:
+    return FrozenList.of(each for each in ORDER if each in found)
+
+
+def test_every_pair_of_seeds_reaches_what_a_plain_walk_reaches() -> None:
+    every = FrozenList.of(
+        FrozenList(first, second) for first in ORDER for second in ORDER
+    )
+    traced = FrozenList.of(
+        members(closure(seeds, closures=CLOSURES), closures=CLOSURES)
+        for seeds in every
+    )
+    walked = FrozenList.of(
+        _in_order(_walked(FrozenOrderedSet.of(seeds))) for seeds in every
+    )
+    assert traced == walked
+
+
 def test_routes_keep_the_first_shortest_path_through_a_cycle() -> None:
     edges = FrozenOrderedDict[str, FrozenOrderedSet[str]](
         ("a", FrozenOrderedSet("b", "c")),
