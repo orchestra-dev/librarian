@@ -174,12 +174,14 @@ class Workers:
             result
             for group in (
                 FrozenOrderedDict(
-                    (key, task)
-                    for key, task in every.items()
-                    if key[0] not in last
+                    ((name, number), task)
+                    for (name, number), task in every.items()
+                    if name not in last
                 ),
                 FrozenOrderedDict(
-                    (key, task) for key, task in every.items() if key[0] in last
+                    ((name, number), task)
+                    for (name, number), task in every.items()
+                    if name in last
                 ),
             )
             for result in self._group(group, stage=None, output=output)
