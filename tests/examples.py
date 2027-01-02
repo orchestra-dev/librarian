@@ -49,6 +49,14 @@ def imports_ts_files() -> RecordingFiles:
     )
 
 
+def library_files() -> RecordingFiles:
+    return RecordingFiles(
+        repo=ROOT / "tests/data/repos/library",
+        metadata=ROOT / "tests/data/indexes/library.json",
+        index=ROOT / "tests/data/indexes/library.scip",
+    )
+
+
 def names_files() -> RecordingFiles:
     return RecordingFiles(
         repo=ROOT / "tests/data/repos/names",

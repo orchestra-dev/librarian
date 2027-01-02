@@ -1,45 +1,63 @@
-from asyncio import TaskGroup, get_running_loop, timeout
-from errno import EADDRINUSE
+from asyncio import TaskGroup
 from functools import partial
 from hashlib import sha256
-from os import defpath, devnull, fsencode, fstat, geteuid, read, write
+from os import (
+    W_OK,
+    access,
+    defpath,
+    devnull,
+    fsencode,
+    fstat,
+    geteuid,
+    read,
+    write,
+)
 from pathlib import Path
 from secrets import token_hex
 from select import PIPE_BUF
-from socket import AF_UNIX, SOCK_SEQPACKET, socket, socketpair
-from stat import S_ISFIFO, S_ISSOCK
+from stat import S_IRWXU, S_ISFIFO, S_ISSOCK
 from sys import executable
-from typing import Final
+from typing import Final, Never
 lazy from asyncio import Task
 
 from anyio import wait_readable, wait_writable
 from std import blocking, effect
+from std.capabilities import retry
 from std.collections import FrozenList, FrozenOrderedDict
 from std.command import Argv, detached, executed
-from std.result import Err, Ok, catching, raised, value
+from std.effect import (
+    Effect,
+    Environment,
+    Scope,
+    Steps,
+    TimedOut,
+    do,
+    settled,
+)
+from std.files import ensured_directory
+from std.network import Unix
+from std.result import Err, raised, value
+from std.schedule import Spaced
+from std.stream import Pipeline
+lazy from std.network import Connection
 
 from librarian.core.agents import AGENT_ENV, SESSION_ENV
 from librarian.shell.project_jobs import accept_jobs
 from librarian.shell.project_protocol import (
-    ATTACH,
-    BOOT,
-    INVALID,
+    CLOSED,
     PENDING_REPOSITORY,
-    STARTED,
     Attachment,
-    accepted,
-    checked_peer,
-    readable,
-    send,
+    joined,
 )
 from librarian.shell.runtime import run
 lazy from librarian.shell.process_environment import ProcessEnvironment
+lazy from librarian.shell.project_protocol import Failure
 
 HOST: Final = "librarian.shell.interfaces.project"
 SYSTEMD: Final = "/usr/bin/systemd-run"
-_OPEN: Final = catching(ConnectionRefusedError)(socket.connect)
-_BIND: Final = catching(OSError)(socket.bind)
-_RECV: Final = catching(ConnectionResetError)(socket.recv)
+_RUNTIME: Final = Path("/run/user")
+_LIMIT: Final = 30
+_NAME: Final = 32
 
 
 def _path(name: str | None) -> str | None:
@@ -48,6 +66,7 @@ def _path(name: str | None) -> str | None:
 
 def attachment(start: Path, environment: ProcessEnvironment) -> Attachment:
     return Attachment(
+        key=token_hex(16),
         start=start,
         agent=environment.get(AGENT_ENV),
         session=environment.get(SESSION_ENV),
@@ -61,7 +80,30 @@ def attachment(start: Path, environment: ProcessEnvironment) -> Attachment:
     )
 
 
-async def project_address(session: Attachment) -> bytes:
+_allowed: Final = blocking.step(access)
+_mode_set: Final = blocking.step(catching=OSError)(Path.chmod)
+
+
+@do
+def _shared_folder() -> Steps[Path, Never]:
+    runtime = _RUNTIME / str(geteuid())
+    writable = yield from runtime >> _allowed(mode=W_OK)
+    return (
+        runtime / "librarian"
+        if writable
+        else Path.home() / ".cache" / "librarian" / "hosts"
+    )
+
+
+@do
+def private_folder(folder: Path) -> Steps[Path, OSError]:
+    _ = yield from folder >> ensured_directory
+    _ = yield from folder >> _mode_set(mode=S_IRWXU)
+    return folder
+
+
+@effect.catching(OSError)
+async def project_address(session: Attachment) -> Unix:
     command = (
         "git",
         "-C",
@@ -97,11 +139,14 @@ async def project_address(session: Attachment) -> bytes:
     ):
         name.update(field)
         name.update(b"\0")
-    return f"\0librarian-{geteuid()}-{name.hexdigest()}".encode()
+    shared = value(await _shared_folder())
+    folder = raised(await private_folder(shared))
+    return Unix(path=folder / name.hexdigest()[:_NAME])
 
 
-async def _launch(activation: str) -> None:
-    direct = FrozenList(executable, "-I", "-B", "-m", HOST, activation)
+@effect.catching(OSError)
+async def _launch(at: Unix) -> Unix:
+    direct = FrozenList(executable, "-I", "-B", "-m", HOST, str(at.path))
     scope = FrozenList(
         SYSTEMD,
         "--user",
@@ -134,33 +179,28 @@ async def _launch(activation: str) -> None:
         env=variables, cwd=home, log=Path(devnull)
     )
     raised(await launch)
+    return at
 
 
-async def _activate(listener: socket) -> None:
-    with socket(AF_UNIX, SOCK_SEQPACKET) as start:
-        name = b"\0librarian-start-" + token_hex(16).encode()
-        start.bind(name)
-        start.listen(1)
-        await _launch(name.hex())
-        _ = raised(await readable(start))
-        with accepted(start.accept()) as host:
-            checked_peer(host)
-            send(host, STARTED.decode(), schema=BOOT, peer=listener)
+@do
+def opened(
+    at: Unix,
+    *,
+    session: Attachment,
+) -> Steps[Connection, Failure | TimedOut, Scope]:
+    join = partial(joined, hello=session)
+    answered = retry(on=OSError)[Spaced(seconds=0.02)](Pipeline(join))
 
+    def started(error: OSError) -> Effect[Connection, Failure, Scope]:
+        match error:
+            case ConnectionError() | FileNotFoundError():
+                return at >> Pipeline(_launch) >> answered
+            case _:
+                return settled(Err(error))
 
-async def _open(channel: socket, address: bytes) -> None:
-    while isinstance(_OPEN(channel, address), Err):
-        with socket(AF_UNIX, SOCK_SEQPACKET) as listener:
-            match _BIND(listener, address):
-                case Err(error) if error.errno == EADDRINUSE:
-                    continue
-                case Err(error):
-                    raise error
-                case _:
-                    listener.listen()
-                    channel.connect(address)
-                    await _activate(listener)
-                    return
+    joining = (join(at).on(OSError) | started).limited(seconds=_LIMIT)
+    there = yield from joining
+    return there
 
 
 def _pollable(mode: int) -> bool:
@@ -186,9 +226,9 @@ async def _read_input() -> bytes:
     return value(await blocking.call(receive))
 
 
-async def _input(wire: socket) -> None:
+async def _input(there: Connection) -> None:
     while block := await _read_input():
-        await get_running_loop().sock_sendall(wire, block)
+        _ = raised(await (block >> there.wire))
 
 
 async def _write_output(chunk: bytes) -> int:
@@ -198,46 +238,42 @@ async def _write_output(chunk: bytes) -> int:
     return value(await blocking.call(deliver))
 
 
-async def _output(wire: socket) -> None:
-    while block := await get_running_loop().sock_recv(wire, 65536):
-        for offset in range(0, len(block), PIPE_BUF):
-            chunk = block[offset : offset + PIPE_BUF]
-            if await _write_output(chunk) != len(chunk):
-                raise ConnectionError(INVALID)
+async def _output(there: Connection) -> None:
+    async with there.pieces.subscribed() as pieces:
+        async for piece in pieces:
+            block = raised(piece)
+            for offset in range(0, len(block), PIPE_BUF):
+                chunk = block[offset : offset + PIPE_BUF]
+                if await _write_output(chunk) != len(chunk):
+                    raise ConnectionError(CLOSED)
 
 
-async def _relay(channel: socket, session: Attachment) -> None:
-    wire, remote = socketpair()
-    with wire:
-        with remote:
-            send(channel, session, schema=ATTACH, peer=remote)
-        wire.settimeout(0.0)
-        async with TaskGroup() as group:
+@effect.catching(OSError)
+async def _relay(there: Connection, *, at: Unix, key: str) -> None:
+    async with TaskGroup() as group:
 
-            def stop(_task: Task[None]) -> None:
-                group.cancel()
+        def stop(_task: Task[None]) -> None:
+            group.cancel()
 
-            for task in (_input(wire), _output(wire), accept_jobs(channel)):
-                future = group.create_task(task)
-                future.add_done_callback(stop)
+        for task in (
+            _input(there),
+            _output(there),
+            accept_jobs(at, key=key),
+        ):
+            future = group.create_task(task)
+            future.add_done_callback(stop)
 
 
-@effect.effect
-async def _connected(session: Attachment) -> Ok[int]:
-    address = await project_address(session)
-    for _ in range(2):
-        with socket(AF_UNIX, SOCK_SEQPACKET) as channel:
-            async with timeout(30):
-                await _open(channel, address)
-                checked_peer(channel)
-                _ = raised(await readable(channel))
-                ready = _RECV(channel, len(STARTED) + 1)
-            if ready == Ok(STARTED):
-                await _relay(channel, session)
-                return Ok(0)
-    raise ConnectionError(INVALID)
+@do
+def _connected(
+    session: Attachment,
+) -> Steps[int, Failure | TimedOut, Environment | Scope]:
+    at = yield from project_address(session)
+    there = yield from opened(at, session=session)
+    yield from _relay(there, at=at, key=session.key)
+    return 0
 
 
 def connect(start: Path, *, environment: ProcessEnvironment) -> int:
     session = attachment(start.absolute(), environment)
-    return value(_connected(session) > run)
+    return raised(_connected(session) > run)
