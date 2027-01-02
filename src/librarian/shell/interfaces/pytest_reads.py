@@ -14,8 +14,9 @@ from os import (
 from pathlib import Path
 from sys import addaudithook, audit, base_prefix, prefix
 from sysconfig import get_path
-from threading import active_count
+from threading import RLock, Thread, current_thread
 from traceback import walk_stack
+from types import MethodType
 from typing import Final, Literal, final
 lazy from collections.abc import Generator, Iterable, Iterator
 lazy from types import CodeType, FrameType
@@ -93,7 +94,9 @@ EFFECTS: Final = FrozenOrderedDict[str, AuditGap](
     (INSTALLED, AuditGap.INSTALLED_READS),
     (UNRESOLVED, AuditGap.UNRESOLVED_PATH),
 )
-ACCESS_EVENTS: Final = FrozenOrderedSet(*EFFECTS, "open", "os.mkdir")
+ACCESS_EVENTS: Final = FrozenOrderedSet(
+    *EFFECTS, "open", "os.mkdir", "_thread.start_joinable_thread"
+)
 type Phase = Literal["setup", "call", "teardown"]
 PHASES: Final = FrozenOrderedSet[Phase]("setup", "call", "teardown")
 PROBE: Final = "librarian.pytest_reads.probe"
@@ -227,34 +230,36 @@ class _Scopes:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.current: Owner | None = None
-        self.alone = False
+        self.threads = FrozenOrderedDict[
+            Thread, FrozenOrderedSet[Owner | None]
+        ]()
+        [*_, (outer, _)] = walk_stack(None)
+        self.outer = id(outer)
         self.untraced = False
         self.names: FrozenOrderedSet[str] | None = None
         self.used = FrozenOrderedDict[str, FrozenOrderedSet[str]]()
 
-    def switch(self, owner: Owner | None) -> None:
-        self.current = owner
-        self.alone = owner is not None and active_count() == 1
-
-    def owner(self, frame: FrameType) -> Owner | None:
+    def owners(self, frame: FrameType) -> FrozenOrderedSet[Owner | None]:
         if _kept(frame):
-            return None
-        match _module(frame):
-            case None:
-                return self.current
-            case filename:
-                found = _path(filename, root=self.root)
-                module = found.value if isinstance(found, Ok) else None
-                return Imported(module=module) if module is not None else None
+            return FrozenOrderedSet(None)
+        if (module := _module(frame)) is not None:
+            return FrozenOrderedSet(_imported(module, root=self.root))
+        running = FrozenOrderedSet(self.current)
+        if any(id(each) == self.outer for each, _ in walk_stack(frame)):
+            return running
+        starter = self.threads.get(current_thread(), FrozenOrderedSet(None))
+        return starter | running
+
+    def start(self, thread: Thread, *, frame: FrameType) -> None:
+        self.threads |= FrozenOrderedDict((thread, self.owners(frame)))
 
     @contextmanager
     def within(self, owner: Owner | None) -> Generator[None]:
-        outer = self.current
-        self.switch(owner)
+        outer, self.current = self.current, owner
         try:
             yield
         finally:
-            self.switch(outer)
+            self.current = outer
 
     def finished(self, nodeid: str) -> None:
         if self.names is not None:
@@ -297,9 +302,7 @@ class _Audit:
         self.failed = FrozenOrderedSet[str]()
         self.active = True
         self.probed = False
-        [*_, (outer, _)] = walk_stack(None)
-        self.outer = id(outer)
-        self.foreign_reads = False
+        self.lock = RLock()
         self.inputs = _inputs(trail, session=session)
         self.check_inputs()
         self.start_listening()
@@ -324,23 +327,41 @@ class _Audit:
         if not self.active or event not in ACCESS_EVENTS:
             return
         frame, _ = next(walk_stack(None))
-        caller = frame.f_back
-        observed = self.scopes.alone or _beneath(caller, outer=self.outer)
-        if caller is None or not observed:
-            self.foreign_reads = True
-            return
-        match event:
-            case "open":
-                self._opened(FrozenList.of(arguments), frame=caller)
-            case "os.mkdir":
-                self._made(FrozenList.of(arguments))
+        with self.lock:
+            self._seen(
+                event, FrozenList.of(arguments), frame=frame.f_back or frame
+            )
+
+    def _seen(
+        self,
+        event: str,
+        arguments: OrderedSequence[object],
+        *,
+        frame: FrameType,
+    ) -> None:
+        match event, arguments:
+            case "open", _:
+                self._opened(arguments, frame=frame)
+            case "os.mkdir", _:
+                self._made(arguments)
+            case "_thread.start_joinable_thread", [
+                MethodType(__self__=Thread() as thread),
+                *_,
+            ]:
+                self.scopes.start(thread, frame=frame)
+            case "ctypes.dlopen", [None]:
+                return
+            case "ctypes.dlopen", [str() as target] if Path(
+                target
+            ).is_absolute() and _installed(target):
+                self._touched(INSTALLED, frame=frame)
             case _:
-                self._touched(event, frame=caller)
+                self._touched(event, frame=frame)
 
     def _touched(self, event: str, *, frame: FrameType) -> None:
-        own = self.scopes.owner(frame)
         if (gap := EFFECTS.get(event)) is not None:
-            self.gap(gap, owner=own)
+            for owner in self.scopes.owners(frame):
+                self.gap(gap, owner=owner)
 
     def _opened(
         self,
@@ -393,8 +414,9 @@ class _Audit:
             return
         match _path(target, root=self.root):
             case Ok(value=RepoPath() as path):
-                own = self.scopes.owner(frame)
-                self.reads |= FrozenOrderedSet((own, path))
+                self.reads |= FrozenOrderedSet.of(
+                    (owner, path) for owner in self.scopes.owners(frame)
+                )
             case _:
                 self._touched(UNRESOLVED, frame=frame)
 
@@ -434,8 +456,6 @@ class _Audit:
     def finish(self, status: int) -> None:
         self.active = False
         self.check_inputs()
-        if self.foreign_reads:
-            self.gap(AuditGap.CONCURRENT_IO)
         if status not in TEST_RESULTS:
             self.gap(AuditGap.UNSUPPORTED_RUN)
         gaps = FrozenOrderedSet.of(
@@ -479,10 +499,6 @@ def _looks_up_fixtures(fixture: pytest.FixtureDef[object]) -> bool:
     )
 
 
-def _beneath(frame: FrameType | None, *, outer: int) -> bool:
-    return any(id(each) == outer for each, _ in walk_stack(frame))
-
-
 def _kept(frame: FrameType) -> bool:
     return any(
         hasattr(each.f_globals.get(each.f_code.co_name), "cache_info")
@@ -490,17 +506,26 @@ def _kept(frame: FrameType) -> bool:
     )
 
 
-def _module(frame: FrameType) -> str | None:
+def _imported(module: FrameType, *, root: Path) -> Imported | None:
+    filename = module.f_code.co_filename
+    if module.f_globals.get("__name__") == "__main__" or _installed(filename):
+        return None
+    match _path(filename, root=root):
+        case Ok(value=RepoPath() as path):
+            return Imported(module=path)
+        case _:
+            return None
+
+
+def _module(frame: FrameType) -> FrameType | None:
     for each, _ in walk_stack(frame):
         code = each.f_code
-        boundary = (
-            code.co_name == "runtestprotocol"
-            and code.co_filename.replace(sep, "/").endswith(
-                "/_pytest/runner.py"
-            )
-        )
-        if boundary or code.co_name == "<module>":
-            return None if boundary else code.co_filename
+        if code.co_name == "<module>":
+            return each
+        if code.co_name == "runtestprotocol" and code.co_filename.replace(
+            sep, "/"
+        ).endswith("/_pytest/runner.py"):
+            return None
     return None
 
 
