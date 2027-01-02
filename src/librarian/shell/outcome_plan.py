@@ -18,7 +18,6 @@ type Revision = Annotated[str, Pattern(regex=r"^[a-f0-9]{40}$")]
 type UnitAddress = Annotated[str, Pattern(regex=r"^[a-f0-9]{64}$")]
 
 
-@final
 @record
 class OutcomePlan:
     commit: Revision

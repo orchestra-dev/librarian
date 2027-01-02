@@ -1,6 +1,6 @@
 from os import environ, utime
 from shutil import copytree, rmtree
-from typing import Final, assert_never, final
+from typing import Final, assert_never
 lazy from collections.abc import Iterable, Iterator
 lazy from pathlib import Path
 
@@ -151,7 +151,6 @@ PYTEST: Final = _check("pytest", Recorded())
 MUTMUT: Final = _check("mutmut", Composed(by=PYTEST))
 
 
-@final
 @record
 class Checkouts:
     origin: Path
@@ -314,7 +313,6 @@ def _matching_functions(keys: Keys) -> OrderedSet[str]:
     )
 
 
-@final
 @record
 class _AuditShops:
     baseline: Path
@@ -1356,7 +1354,6 @@ def _outcomes(clone: Path, environment: OrderedMapping[str, str]) -> Outcomes:
     )
 
 
-@final
 @record
 class Rerun:
     keyed: Keyed

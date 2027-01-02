@@ -1,5 +1,4 @@
 from re import fullmatch
-from typing import final
 
 from pygit2 import Commit, Oid
 from std.collections import FrozenOrderedDict, FrozenOrderedSet
@@ -22,7 +21,6 @@ from librarian.shell.outcome_scope import outcome_scope
 lazy from librarian.shell.infrastructure.notes.transport import SnapshotRemote
 
 
-@final
 @stateful
 class Snapshot:
     remote: SnapshotRemote

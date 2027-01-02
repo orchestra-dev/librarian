@@ -1,6 +1,6 @@
 from itertools import zip_longest
 from pathlib import Path, PurePosixPath
-from typing import Final, Literal, final
+from typing import Final, Literal
 
 import std.files
 from std.codec import Json, Tags
@@ -13,7 +13,6 @@ from librarian.core.verification import ScopeName
 from librarian.shell.runtime import run
 
 
-@final
 @record
 class Diagnostic:
     rule: str
@@ -24,14 +23,12 @@ class Diagnostic:
     item: str | None = None
 
 
-@final
 @record
 class Reason:
     text: str
     fix: str | None = None
 
 
-@final
 @record(unknown="ignore")
 class Check:
     record: Literal["check"]
@@ -46,7 +43,6 @@ class Check:
     findings: FrozenList[Diagnostic]
 
 
-@final
 @record(unknown="ignore")
 class Stage:
     record: Literal["run"]
@@ -54,7 +50,6 @@ class Stage:
     errors: FrozenList[str]
 
 
-@final
 @record
 class Results:
     checks: FrozenList[Check]

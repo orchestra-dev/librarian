@@ -1,7 +1,7 @@
 from functools import partial, reduce
 from hashlib import sha256
 from json import dumps
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Iterable
 
 from std.collections import (
@@ -49,7 +49,6 @@ def _put[V](table: _Table[V], entries: Iterable[tuple[int, V]]) -> _Table[V]:
     )
 
 
-@final
 @record
 class _Graph:
     starts: FrozenList[int]
@@ -57,7 +56,6 @@ class _Graph:
     owns: FrozenOrderedDict[int, str]
 
 
-@final
 @record
 class _Frame:
     successors: FrozenList[int]
@@ -68,7 +66,6 @@ class _Frame:
     below: _Frame | None
 
 
-@final
 @record
 class _State:
     entered: int
@@ -290,7 +287,6 @@ def merkle[K](
     )
 
 
-@final
 @record
 class Versions[K]:
     edges: FrozenOrderedDict[K, FrozenOrderedSet[K]]

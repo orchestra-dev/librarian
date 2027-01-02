@@ -1,7 +1,6 @@
 from pathlib import Path, PurePosixPath
 from shutil import which
 from subprocess import SubprocessError
-from typing import final
 
 from std.collections import FrozenOrderedDict
 from std.record import stateful
@@ -18,7 +17,6 @@ lazy from librarian.shell.file_reads import DirectoryReads
 lazy from librarian.shell.infrastructure.shared.processes import Start
 
 
-@final
 @stateful
 class TypescriptTools:
     program: Path

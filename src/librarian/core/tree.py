@@ -4,7 +4,7 @@ from fnmatch import fnmatchcase
 from functools import lru_cache, reduce
 from itertools import dropwhile, islice
 from pathlib import PurePosixPath
-from typing import Final, NewType, final, override
+from typing import Final, NewType, override
 
 from std.collections import (
     FrozenList,
@@ -105,14 +105,12 @@ DOC_DIRECTORIES: Final = FrozenOrderedSet(Segment("docs"), Segment("doc"))
 SOURCE_DIRECTORIES: Final = FrozenOrderedSet(Segment("src"))
 
 
-@final
 @record
 class InvalidSegment:
     text: str
     fault: Fault
 
 
-@final
 @record
 class InvalidPath:
     text: str
@@ -124,7 +122,6 @@ class InvalidPath:
         return f"{self.text!r} has a bad segment {found.text!r} ({found.fault})"
 
 
-@final
 @record
 class RepoPath:
     parts: FrozenList[Segment]
@@ -183,7 +180,6 @@ def normalized(path_text: str) -> str:
     return SEPARATOR.join(reduced)
 
 
-@final
 @record
 class File:
     path: RepoPath
@@ -191,32 +187,27 @@ class File:
     role: Role
 
 
-@final
 @record
 class Directory:
     path: RepoPath
     children: FrozenList[Directory | File]
 
 
-@final
 @record
 class Untracked:
     path: RepoPath
 
 
-@final
 @record
 class NotAFile:
     path: RepoPath
 
 
-@final
 @record
 class NotADirectory:
     path: RepoPath
 
 
-@final
 @record
 class FileTree:
     root: Directory

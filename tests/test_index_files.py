@@ -60,7 +60,6 @@ from tests.scip_fixtures import (
 from tests.support import BILLING, sample
 
 
-@final
 @record
 class FakeLauncher:
     expected: Detached
@@ -368,7 +367,6 @@ class CountingIndex:
         return len(self.log.calls)
 
 
-@final
 @record
 class ReportingIndex:
     prepare = staticmethod(fixture_environment)

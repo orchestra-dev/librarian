@@ -5,7 +5,7 @@ from functools import reduce
 from hashlib import sha256
 from json import dumps
 from pathlib import PurePosixPath
-from typing import Final, NewType, final, override
+from typing import Final, NewType, override
 lazy from re import Match
 
 from std.collections import (
@@ -56,7 +56,6 @@ LOCKFILES: Final = FrozenOrderedDict[str, Ecosystem](
 type ConfigValue = TomlValue | JsonValue
 
 
-@final
 @record
 class Named:
     name: ConfigKey
@@ -66,7 +65,6 @@ class Named:
         return self.name if BARE.fullmatch(self.name) else f'"{self.name}"'
 
 
-@final
 @record
 class Item:
     name: ConfigKey
@@ -76,7 +74,6 @@ class Item:
         return f"[{self.name}]"
 
 
-@final
 @record
 class Entry:
     digest: Digest
@@ -98,7 +95,6 @@ def _joined(text: str, part: KeyPart) -> str:
             return f"{text}{part}"
 
 
-@final
 @record
 class KeyPath:
     parts: FrozenList[KeyPart]
@@ -131,13 +127,11 @@ class KeyPath:
 ROOT_KEY: Final = KeyPath(parts=FrozenList())
 
 
-@final
 @record
 class InvalidKeyPath:
     text: str
 
 
-@final
 @record
 class Setting:
     file: File
@@ -154,7 +148,6 @@ NO_KEYS: Final = FrozenOrderedDict[KeyPath, Digest]()
 NO_SETTINGS: Final = FrozenOrderedDict[RepoPath, SettingDigests]()
 
 
-@final
 @record
 class ConfigFiles:
     settings: FrozenOrderedDict[RepoPath, SettingDigests]

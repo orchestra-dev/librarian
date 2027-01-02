@@ -1,5 +1,5 @@
 from itertools import chain
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Iterator
 
 from std.collections import (
@@ -44,7 +44,6 @@ def _symbol_name(binding: tuple[str, Target]) -> str:
     return name
 
 
-@final
 @record
 class Facts:
     symbols: Bindings
@@ -94,7 +93,6 @@ EMPTY: Final = Facts(
 )
 
 
-@final
 @record
 class Source:
     doc: Document | None
@@ -198,7 +196,6 @@ def _shared(symbols: OrderedMapping[str, Bindings]) -> Iterator[str]:
         )
 
 
-@final
 @record
 class Context:
     classes: FrozenOrderedSet[str]
@@ -237,7 +234,6 @@ def scope_for(facts: OrderedMapping[str, Facts]) -> Scope:
     )
 
 
-@final
 @record
 class Resolution:
     facts: FrozenOrderedDict[str, Facts]
@@ -308,7 +304,6 @@ def _held(
     return FrozenOrderedSet.of(flattened)
 
 
-@final
 @record
 class SharedScope:
     prior: Scope
@@ -405,7 +400,6 @@ class SharedScope:
 type Owners = FrozenList[SymbolId]
 
 
-@final
 @record
 class Answers:
     reads: FrozenOrderedSet[str]

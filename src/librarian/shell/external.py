@@ -2,7 +2,7 @@ from functools import cache
 from json import dumps
 from pathlib import Path, PurePosixPath
 from stat import S_ISDIR, S_ISREG
-from typing import assert_never, final
+from typing import assert_never
 lazy from collections.abc import Callable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -194,7 +194,6 @@ def _runtime(
                 assert_never(source)
 
 
-@final
 @record
 class ExternalCall:
     invocation: Digest
@@ -335,7 +334,6 @@ class ExternalCall:
         )
 
 
-@final
 @record
 class LocalExternal:
     call: ExternalCall
@@ -390,7 +388,6 @@ class LocalExternal:
                 return None
 
 
-@final
 @record
 class ExternalAdapter:
     command: FrozenList[str]

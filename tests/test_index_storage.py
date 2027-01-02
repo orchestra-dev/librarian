@@ -5,7 +5,7 @@ from functools import partial
 from pathlib import Path
 from shlex import split
 from sqlite3 import connect
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Generator
 
 import pytest
@@ -259,7 +259,6 @@ def test_an_edit_skips_cached_payloads_and_keeps_them_for_later_reads(
     assert log.calls == FrozenList(added, call("decode", skipped))
 
 
-@final
 @record
 class EditingIndex:
     prepare = staticmethod(fixture_environment)

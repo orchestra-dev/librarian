@@ -1,7 +1,7 @@
 from fnmatch import fnmatchcase
 from itertools import accumulate, islice
 from json import dumps
-from typing import Final, NewType, final, override
+from typing import Final, NewType, override
 
 from std.collections import (
     FrozenList,
@@ -29,7 +29,6 @@ PYTHON_SUFFIX: Final = ".py"
 GLOB_MARKS: Final = FrozenOrderedSet("*", "?", "[")
 
 
-@final
 @record
 class CollectionSettings:
     files: FrozenList[CollectionGlob]
@@ -64,7 +63,6 @@ DEFAULT_COLLECTION: Final = CollectionSettings(
 )
 
 
-@final
 @record
 class Miscollected:
     reason: str
@@ -74,7 +72,6 @@ class Miscollected:
         return f"[tool.pytest] {self.reason}"
 
 
-@final
 @record
 class PytestDiscovery:
     settings: FrozenOrderedDict[RepoPath, CollectionSettings]

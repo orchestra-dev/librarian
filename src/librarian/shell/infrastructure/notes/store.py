@@ -98,7 +98,6 @@ def note_ref(kind: Kind) -> str:
     return f"refs/notes/librarian-{kind.name}"
 
 
-@final
 @stateful
 class Log[T]:
     repository: Repository
@@ -241,7 +240,6 @@ def outcomes_at(
     )
 
 
-@final
 @stateful
 class Outcomes:
     repository: Repository
@@ -422,7 +420,6 @@ def _noted_at_once(
     )
 
 
-@final
 @stateful
 class RecordingNotes:
     repository: Repository

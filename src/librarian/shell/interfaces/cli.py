@@ -3,7 +3,7 @@ import sys
 from enum import Enum
 from pathlib import Path
 from time import time
-from typing import Annotated, Final, Literal, Protocol, assert_never, final
+from typing import Annotated, Final, Literal, Protocol, assert_never
 lazy from collections.abc import Callable, Iterable
 lazy from typing import IO
 
@@ -97,26 +97,22 @@ def _fallback(environment: EnvironmentVariables) -> Committer | None:
     )
 
 
-@final
 @stateful
 class Invocation:
     librarian: Application
     fallback: Identity | None
 
 
-@final
 @record
 class HookCommand:
     repo: str
 
 
-@final
 @record
 class FallbackAgent:
     pass
 
 
-@final
 @record
 class GateCommand:
     repo: str
@@ -135,7 +131,6 @@ class GateCommand:
         return OK if decision.allowed else REFUSED
 
 
-@final
 @record
 class McpCommand:
     repo: str
@@ -172,13 +167,11 @@ def _profile(path: Path | None) -> Profile | str:
             assert_never(loaded)
 
 
-@final
 @record
 class DefaultBase:
     pass
 
 
-@final
 @record
 class MapCommand:
     repo: str
@@ -242,7 +235,6 @@ class MapCommand:
 NOT_A_REPOSITORY: Final = "librarian: not inside a git repository"
 
 
-@final
 @record
 class NotesSyncCommand:
     repo: str
@@ -291,7 +283,6 @@ def _publish(
     return publish_notes(start, operation=operation, environment=environment)
 
 
-@final
 @record
 class OutcomeCommand:
     repo: str
@@ -315,7 +306,6 @@ class OutcomeCommand:
         return REFUSED
 
 
-@final
 @record
 class InvalidPublicationCommand:
     reason: str
@@ -332,7 +322,6 @@ type Command = (
 )
 
 
-@final
 @record
 class Mcp:
     command: Annotated[
@@ -340,7 +329,6 @@ class Mcp:
     ]
 
 
-@final
 @record
 class Hook:
     command: Annotated[
@@ -349,7 +337,6 @@ class Hook:
     ]
 
 
-@final
 @record
 class Gate:
     command: Annotated[
@@ -361,7 +348,6 @@ class Gate:
     ] = Notification.SEND
 
 
-@final
 @record
 class Map:
     command: Annotated[
@@ -407,7 +393,6 @@ class Map:
     ] = DEFAULT_INVENTORY
 
 
-@final
 @record
 class Sync:
     command: Annotated[
@@ -419,7 +404,6 @@ class Sync:
     remote: Annotated[str, Positional(text="default: origin")] = "origin"
 
 
-@final
 @record
 class Prune:
     command: Annotated[
@@ -432,7 +416,6 @@ class Prune:
     keep_days: int
 
 
-@final
 @record
 class Retire:
     command: Annotated[
@@ -441,7 +424,6 @@ class Retire:
     number: Annotated[int, Positional()]
 
 
-@final
 @record
 class Publish:
     command: Annotated[
@@ -473,7 +455,6 @@ class Publish:
         return MainPublication(path=self.plan)
 
 
-@final
 @record
 class Notes:
     command: Annotated[
@@ -498,7 +479,6 @@ class Notes:
                 return NotesSyncCommand(repo=repo, remote=sync.remote)
 
 
-@final
 @record
 class Arguments:
     repo: Annotated[

@@ -279,7 +279,6 @@ async def _acquire(
     _ = await blocking.call(partial(flock, descriptor, LOCK_EX | LOCK_NB))
 
 
-@final
 @stateful
 class _Turn:
     descriptor: int

@@ -2,7 +2,7 @@ from json import dumps
 from pathlib import Path, PurePosixPath
 from stat import S_ISCHR, S_ISREG
 from sys import executable, platform
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Callable
 
 from std.codec import Json, decode
@@ -47,7 +47,6 @@ def listing_digest(entries: OrderedMapping[str, FileKind]) -> Digest:
     return content_digest(payload.encode())
 
 
-@final
 @record
 class ReadView:
     roots: FrozenOrderedDict[PurePosixPath, Path]

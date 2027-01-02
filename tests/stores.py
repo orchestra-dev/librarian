@@ -400,7 +400,6 @@ class FakeHolds:
         return found
 
 
-@final
 @record
 class _GraphRead:
     root: Synced
@@ -755,7 +754,6 @@ class FakeGraph(_GraphState):
         )
 
 
-@final
 @stateful
 class FakeView:
     state: IndexState
@@ -783,7 +781,6 @@ class IndexPresence(Enum):
     MISSING = "missing"
 
 
-@final
 @stateful
 class FakeIndex:
     stored: IndexContents

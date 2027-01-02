@@ -1,6 +1,6 @@
 from enum import StrEnum, auto
 from itertools import accumulate, chain
-from typing import Final, assert_never, final, override
+from typing import Final, assert_never, override
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import (
@@ -29,14 +29,12 @@ class Counting(StrEnum):
     NESTED = auto()
 
 
-@final
 @record
 class Syntax:
     queries: FrozenOrderedDict[Grammar, str]
     counting: Counting = Counting.EACH
 
 
-@final
 @record
 class InvalidQuery:
     measure: str

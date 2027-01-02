@@ -34,14 +34,12 @@ class NoFreeToolError(RuntimeError):
         super().__init__("every sys.monitoring tool id is in use")
 
 
-@final
 @stateful
 class FixtureRun:
     baseid: str
     codes: FrozenList[Code]
 
 
-@final
 @stateful
 class Window:
     codes: FrozenList[Code]
@@ -95,7 +93,6 @@ def _case(item: pytest.Function) -> str | None:
     return name.removeprefix(f"{original}[").removesuffix("]")
 
 
-@final
 @stateful
 class _FixtureCodes:
     owner: Recorder

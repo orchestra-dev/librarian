@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Final, Literal, final
+from typing import Final, Literal
 lazy from collections.abc import Generator
 
 from std.effect import Steps, do
@@ -11,13 +11,11 @@ lazy from std.effect import Effect
 from librarian.core.index_view import IndexPending
 
 
-@final
 @record
 class PreparationReleased:
     reason: Literal["analyzer-admitted", "worktree-busy"]
 
 
-@final
 @stateful
 class IndexProgress:
     send: Callable[[str], None]
@@ -49,7 +47,6 @@ def observing(progress: IndexProgress | None) -> Generator[None]:
         yield
 
 
-@final
 @stateful
 class _Followers:
     progress: IndexProgress | None

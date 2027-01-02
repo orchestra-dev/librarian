@@ -60,7 +60,6 @@ def stored_users(users: ImportUsers) -> str | None:
             assert_never(users)
 
 
-@final
 @record
 class _Symbol:
     symbol: str
@@ -78,7 +77,6 @@ class _Symbol:
         )
 
 
-@final
 @record
 class _Import:
     owner: str
@@ -89,7 +87,6 @@ class _Import:
     member: str
 
 
-@final
 @record
 class _Request:
     requester: str
@@ -97,7 +94,6 @@ class _Request:
     kind: str
 
 
-@final
 @record
 class FileRows:
     path: SyncedFilePath
@@ -151,7 +147,6 @@ class FileRows:
         )
 
 
-@final
 @record
 class _File:
     rows: FileRows
@@ -160,7 +155,6 @@ class _File:
     parses: int = 0
 
 
-@final
 @record
 class Files:
     rows: FrozenList[FileRows]
@@ -238,7 +232,6 @@ def project_parses() -> Generator[None]:
         yield
 
 
-@final
 @stateful
 class _SourceRows:
     parser: Digest | None
@@ -321,7 +314,6 @@ def files_for(
     )
 
 
-@final
 @record
 class _Hashes:
     symbol: str
@@ -335,7 +327,6 @@ class _Hashes:
         )
 
 
-@final
 @record
 class _Reference:
     source: str
@@ -345,14 +336,12 @@ class _Reference:
     site: str
 
 
-@final
 @record
 class IndexedFile:
     definitions: FrozenList[_Hashes]
     references: FrozenList[_Reference]
 
 
-@final
 @record
 class Index:
     grammars: str
@@ -407,7 +396,6 @@ def _indexed_files(
     )
 
 
-@final
 @record
 class Resolved:
     id: Digest

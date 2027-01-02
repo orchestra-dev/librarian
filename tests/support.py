@@ -1,6 +1,6 @@
 from pathlib import Path
 from sys import executable
-from typing import Final, Protocol, TypeForm, final
+from typing import Final, Protocol, TypeForm
 lazy from collections.abc import Iterable
 
 from mcp.client import Client
@@ -102,7 +102,6 @@ def write_file(root: Path, file_name: str, text: str) -> None:
     _ = target.write_text(text)
 
 
-@final
 @record
 class FakeClock:
     now: float = 1_000_000.0
@@ -293,7 +292,6 @@ def written(text: str) -> FileDigest:
     return FileDigest(content=blob_id(text.encode()), mode=Mode.REGULAR)
 
 
-@final
 @record
 class Answer[T]:
     result: T

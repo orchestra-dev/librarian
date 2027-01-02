@@ -8,7 +8,7 @@ from shlex import split
 from shutil import copyfile
 from stat import S_ISDIR, S_ISLNK, S_ISREG, S_IXUSR
 from subprocess import CalledProcessError, SubprocessError
-from typing import Final, Never, assert_never, final
+from typing import Final, Never, assert_never
 lazy from collections.abc import Callable, Generator, Iterable, Iterator
 lazy from os import stat_result
 
@@ -121,7 +121,6 @@ SYNC_COMMAND: Final = FrozenList.of(split(UV_SYNC))
 SYSTEM_MOUNTS: Final = ("/usr", "/bin", "/lib", "/lib64", "/etc/ld.so.cache")
 
 
-@final
 @record
 class Placed:
     path: PurePosixPath
@@ -194,7 +193,6 @@ def _tracked(repository: Repository) -> OrderedSet[str]:
     return _files(index)
 
 
-@final
 @stateful
 class _Staging:
     path: Path
@@ -456,7 +454,6 @@ def tree_under(repository: Repository, *, git_dir: Path) -> TrackedTree:
     return TrackedTree(repository=repository, path=git_dir / STATE_DIR / TREE)
 
 
-@final
 @stateful
 class _Projection:
     owner: TrackedTree
@@ -767,7 +764,6 @@ def _packages(inventory: Inventory) -> OrderedSequence[Installed]:
     return inventory.packages
 
 
-@final
 @stateful
 class TrackedTree:
     repository: Repository
