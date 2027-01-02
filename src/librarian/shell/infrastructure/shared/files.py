@@ -22,7 +22,6 @@ from shutil import rmtree
 from time import sleep
 from typing import Final, Never, final
 lazy from collections.abc import Callable, Generator
-lazy from os import stat_result
 
 from std import blocking, effect
 from std.collections import FrozenList
@@ -68,11 +67,6 @@ def same_place(first: Path, second: Path) -> bool:
 def common_git_dir(git_dir: Path) -> Path:
     common = read_optional(git_dir / "commondir")
     return resolved(git_dir / common.decode().strip()) if common else git_dir
-
-
-def stat_optional(path: Path) -> stat_result | None:
-    found = path >> file_stat > run
-    return found.value if isinstance(found, Ok) else None
 
 
 def cache_home(environment: EnvironmentVariables) -> Path:

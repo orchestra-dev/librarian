@@ -27,6 +27,7 @@ from librarian.shell.infrastructure.index.store import (
     AnalysisStore,
     DependencyIndexes,
     IndexFiles,
+    busy,
     started,
 )
 from tests.calls import CallLog, call
@@ -200,4 +201,4 @@ def test_a_build_that_finds_the_lock_held_builds_nothing(
             )
             is None
         )
-    assert not files.busy()
+    assert not busy(files)

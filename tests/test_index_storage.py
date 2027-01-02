@@ -92,6 +92,7 @@ from librarian.shell.infrastructure.index.store import (
     DependencyIndexes,
     IndexFiles,
     IndexView,
+    busy,
 )
 from librarian.shell.infrastructure.shared.processes import Process
 from tests import index_builds, projections, settings_inputs
@@ -752,7 +753,7 @@ def test_a_build_joins_each_command_part_into_the_index(tmp_path: Path) -> None:
         "index.scip.analyses-v5",
         "index.scip.lock",
     ]
-    assert not files.busy()
+    assert not busy(files)
 
 
 def test_a_build_links_the_checkout_beside_its_python_environment(
@@ -1106,7 +1107,7 @@ def test_a_cancelled_waiter_cannot_run_or_record_an_index_failure(
                 indexer=runner,
                 snapshot=index_builds.no_sources,
             )
-        assert not files.busy()
+        assert not busy(files)
     assert files.status() == IndexStatus()
     assert not files.store.catalog_path.exists()
 
