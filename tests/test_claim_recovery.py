@@ -6,7 +6,7 @@ from std.collections import (
     FrozenList,
     FrozenOrderedDict,
 )
-from std.record import amend, replace, to
+from std.record import amend, to
 
 from librarian.core.agents import AgentName
 from librarian.core.holds import Aspect
@@ -157,7 +157,7 @@ def test_only_claims_needing_a_build_use_a_worker(tmp_path: Path) -> None:
         log.add("prepare", root)
         return _prepared(root)
 
-    found = replace(_checkout(tmp_path), claim_worker=prepare)
+    found = amend(_checkout(tmp_path), to(Librarian, claim_worker=prepare))
     assert claim(found, "a", Aspect.BODY, TARGET).ok
     updated = found.refresh()
     assert not updated.reindexed
@@ -186,10 +186,13 @@ def test_a_pending_claim_is_neither_a_grant_nor_an_index_failure(
         assert _automatic(request, compiler_lock) == tmp_path
         return waiting
 
-    found = replace(
+    found = amend(
         _checkout(tmp_path),
-        claim_worker=busy,
-        claim_policy=ClaimPolicy.WARN_ON_FIRST_FAILURE,
+        to(
+            Librarian,
+            claim_worker=busy,
+            claim_policy=ClaimPolicy.WARN_ON_FIRST_FAILURE,
+        ),
     )
     pending = claim(found, "a", Aspect.BODY, TARGET)
     assert not pending.ok
@@ -219,7 +222,7 @@ def test_a_worker_result_requires_an_index_in_this_checkout(
         assert _automatic(request, compiler_lock) == tmp_path
         return DONE
 
-    found = replace(_checkout(tmp_path), claim_worker=absent)
+    found = amend(_checkout(tmp_path), to(Librarian, claim_worker=absent))
     result = claim(found, "a", Aspect.BODY, TARGET)
     assert result.error == str(IndexFailure(stage=IndexStage.PUBLICATION))
     assert not found.index_status().last_error
@@ -239,7 +242,7 @@ def test_a_different_generation_cannot_authorize_a_claim(
         _ = _prepared(root)
         return DONE
 
-    found = replace(_checkout(tmp_path), claim_worker=changed)
+    found = amend(_checkout(tmp_path), to(Librarian, claim_worker=changed))
     result = claim(found, "a", Aspect.BODY, TARGET)
     assert result.error == str(IndexFailure(stage=IndexStage.PUBLICATION))
     assert not found.held(AgentName("a"))
@@ -259,7 +262,7 @@ def test_the_parent_rechecks_files_changed_since_publication(
         write_file(root, "src/lib.rs", CONTENT.replace("1", "2"))
         return prepared
 
-    found = replace(_checkout(tmp_path), claim_worker=edit)
+    found = amend(_checkout(tmp_path), to(Librarian, claim_worker=edit))
     result = claim(found, "a", Aspect.BODY, TARGET)
     assert result.error == str(IndexFailure(stage=IndexStage.INPUTS))
     assert not found.held(AgentName("a"))
@@ -277,10 +280,13 @@ def test_a_worker_failure_is_returned_without_a_second_build(
         assert _automatic(request, compiler_lock) == tmp_path
         return INTERRUPTED
 
-    found = replace(
+    found = amend(
         _checkout(tmp_path),
-        claim_worker=failed,
-        claim_policy=ClaimPolicy.WARN_ON_FIRST_FAILURE,
+        to(
+            Librarian,
+            claim_worker=failed,
+            claim_policy=ClaimPolicy.WARN_ON_FIRST_FAILURE,
+        ),
     )
     assert claim(found, "a", Aspect.BODY, TARGET).error == str(INTERRUPTED)
     assert not found.index_status().last_error
@@ -303,10 +309,13 @@ def test_a_failed_first_index_allows_only_warned_coordination(
         assert isinstance(result, IndexFailure)
         return result
 
-    server = replace(
+    server = amend(
         strict,
-        claim_worker=worker,
-        claim_policy=ClaimPolicy.WARN_ON_FIRST_FAILURE,
+        to(
+            Librarian,
+            claim_worker=worker,
+            claim_policy=ClaimPolicy.WARN_ON_FIRST_FAILURE,
+        ),
     )
     result = claim(server, "a", Aspect.BODY, TARGET)
     assert result.ok
@@ -345,7 +354,7 @@ def test_a_failed_claim_retries_with_the_requesting_workers_inputs(
         assert isinstance(result, PreparedGraph)
         return result
 
-    server = replace(initial, claim_worker=recover)
+    server = amend(initial, to(Librarian, claim_worker=recover))
     assert isinstance(server.retry_index(), IndexPlan)
     assert claim(server, "a", Aspect.BODY, TARGET).ok
 
@@ -406,10 +415,13 @@ def test_the_failed_attempt_must_still_describe_the_checkout(
         write_file(root, "src/lib.rs", CONTENT.replace("1", "2"))
         return failure
 
-    server = replace(
+    server = amend(
         found,
-        claim_worker=changed,
-        claim_policy=ClaimPolicy.WARN_ON_FIRST_FAILURE,
+        to(
+            Librarian,
+            claim_worker=changed,
+            claim_policy=ClaimPolicy.WARN_ON_FIRST_FAILURE,
+        ),
     )
     result = claim(server, "a", Aspect.BODY, TARGET)
     assert result.error == str(IndexFailure(stage=IndexStage.INPUTS))

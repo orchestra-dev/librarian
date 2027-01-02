@@ -1287,10 +1287,13 @@ def _waiting(
 
 def _queued(root: Path) -> Librarian:
     worker = _queued_worker(root, observed=CallLog())
-    return replace(
+    return amend(
         worker,
-        claim_worker=_waiting,
-        claim_policy=ClaimPolicy.WARN_ON_RUST_GAPS,
+        to(
+            Librarian,
+            claim_worker=_waiting,
+            claim_policy=ClaimPolicy.WARN_ON_RUST_GAPS,
+        ),
     )
 
 
@@ -1309,10 +1312,13 @@ def _linked_queue(root: Path, name: str) -> Librarian:
     add_worktree(root, name, linked)
     server = Librarian.at(linked, environment=FrozenOrderedDict[str, str]())
     assert server is not None
-    return replace(
+    return amend(
         server,
-        claim_worker=_waiting,
-        claim_policy=ClaimPolicy.WARN_ON_RUST_GAPS,
+        to(
+            Librarian,
+            claim_worker=_waiting,
+            claim_policy=ClaimPolicy.WARN_ON_RUST_GAPS,
+        ),
     )
 
 
