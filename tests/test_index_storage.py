@@ -70,7 +70,7 @@ from librarian.shell.claim_graph.sources import ClaimSources
 from librarian.shell.file_reads import DirectoryReads
 from librarian.shell.graph_nodes import project_parses
 from librarian.shell.index_inputs import IndexDocuments
-from librarian.shell.index_progress import IndexProgress, observing, tracking
+from librarian.shell.index_progress import IndexProgress, observing
 from librarian.shell.index_wire import EncodedMeta
 from librarian.shell.infrastructure.graph import (
     GraphStore,
@@ -104,6 +104,7 @@ from librarian.shell.infrastructure.index.store import (
 )
 from librarian.shell.infrastructure.shared.processes import Process
 from tests import billing_workspace, index_builds, projections, settings_inputs
+from tests.activity import recording, tracking
 from tests.calls import CallLog, call
 from tests.claiming import claim
 from tests.commands import Command, Invocation
@@ -1377,8 +1378,8 @@ def _linked_queues(tmp_path: Path) -> Generator[tuple[Librarian, Librarian]]:
     two = _linked_queue(root, "two")
     with (
         project_graphs(),
-        _index_files(one).store.monitor.recording(),
-        _index_files(two).store.monitor.recording(),
+        recording(_index_files(one).store.monitor),
+        recording(_index_files(two).store.monitor),
     ):
         yield one, two
 
@@ -1509,7 +1510,7 @@ def test_a_linked_graph_does_not_hide_a_changed_local_index(
 
 def test_a_pending_hold_renews_and_protects_writes(tmp_path: Path) -> None:
     server = _queued(tmp_path)
-    with _index_files(server).store.monitor.recording():
+    with recording(_index_files(server).store.monitor):
         first = claim(server, "a", Aspect.BODY, TARGET)
         assert first.ok
         assert first.pending is None
@@ -1543,7 +1544,7 @@ mod local {
     one = symbol("lib.rs::local.one!")
     two = symbol("lib.rs::local.two!")
     scope = symbol("lib.rs::local")
-    with _index_files(server).store.monitor.recording():
+    with recording(_index_files(server).store.monitor):
         result = claim(server, "a", Aspect.SIGNATURE, one, two)
         assert result.granted
         assert server.release(AGENT_A, symbols=(scope,)) == 0
@@ -1561,7 +1562,7 @@ def test_rust_macro_holds_survive_release_of_an_independent_body_hold(
     write_file(tmp_path, LIB, "macro_rules! one { () => { 1 }; }\n")
     scope = symbol("lib.rs::<toplevel>")
     name = symbol("lib.rs::one!")
-    with _index_files(server).store.monitor.recording():
+    with recording(_index_files(server).store.monitor):
         assert claim(server, "a", Aspect.BODY, scope).granted
         assert claim(server, "a", Aspect.SIGNATURE, name).granted
         assert server.release(AGENT_A, symbols=(scope,)) == 1
@@ -1578,7 +1579,7 @@ def test_a_stale_graph_never_authorizes_a_pending_hold(tmp_path: Path) -> None:
     assert current.warning is None
     assert server.release(AGENT_B) == 1
     write_file(tmp_path, LIB, EDITED)
-    with _index_files(server).store.monitor.recording():
+    with recording(_index_files(server).store.monitor):
         stale = claim(server, "a", Aspect.BODY, TARGET)
     assert stale.pending
     assert not stale.warning
@@ -1775,7 +1776,7 @@ def test_a_rust_alias_with_two_targets_protects_both_signatures(
 
 def test_a_damaged_catalog_is_not_a_pending_first_index(tmp_path: Path) -> None:
     server = _queued(tmp_path)
-    with _index_files(server).store.monitor.recording():
+    with recording(_index_files(server).store.monitor):
         path = _index_files(server).store.catalog_path
         path.parent.mkdir(parents=True, exist_ok=True)
         _ = path.write_text("{")
@@ -1790,7 +1791,7 @@ def test_a_missing_tracked_input_blocks_a_pending_claim(tmp_path: Path) -> None:
     write_file(tmp_path, "other.rs", QUEUED)
     stage(tmp_path)
     (tmp_path / "other.rs").unlink()
-    with _index_files(server).store.monitor.recording():
+    with recording(_index_files(server).store.monitor):
         result = claim(server, "a", Aspect.BODY, TARGET)
     assert not result.granted
     assert result.error
@@ -1803,7 +1804,7 @@ def test_a_pending_index_cannot_hide_a_bad_installation(tmp_path: Path) -> None:
     stage(tmp_path)
     info = settings_inputs.installed(tmp_path, "six", top_level="six\n")
     (info / "RECORD").unlink()
-    with _index_files(server).store.monitor.recording():
+    with recording(_index_files(server).store.monitor):
         result = claim(server, "a", Aspect.BODY, TARGET)
     assert result.error == "could not validate the installed package metadata"
     assert not server.held(AGENT_A)
@@ -1813,8 +1814,9 @@ def test_publication_before_the_graph_write_reopens_the_compiler_result(
     tmp_path: Path,
 ) -> None:
     server = _queued(tmp_path)
+    monitor = _index_files(server).store.monitor
     with ExitStack() as active:
-        _ = active.enter_context(_index_files(server).store.monitor.recording())
+        _ = active.enter_context(recording(monitor))
 
         def publish(message: str) -> None:
             if not message.startswith("Source-only claim"):
@@ -1822,8 +1824,8 @@ def test_publication_before_the_graph_write_reopens_the_compiler_result(
             active.close()
             assert isinstance(server.prepare_claim_graph(), PreparedGraph)
 
-        _ = active.enter_context(tracking(publish))
-        result = claim(server, "a", Aspect.BODY, TARGET)
+        with tracking(publish):
+            result = claim(server, "a", Aspect.BODY, TARGET)
     assert raised(server.index_status() > run).last_generation
     assert result.ok
     assert not result.warning
