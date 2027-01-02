@@ -48,17 +48,17 @@ IDS: Final = Json(WireId, tags=Tags.OMITTED)
 def _id(segments: Iterable[str], names: Iterable[str]) -> SymbolId:
     return SymbolId(
         path=RepoPath(
-            parts=FrozenList(Segment(segment) for segment in segments)
+            parts=FrozenList.of(Segment(segment) for segment in segments)
         ),
-        qualname=QualName(parts=FrozenList(Name(name) for name in names)),
+        qualname=QualName(parts=FrozenList.of(Name(name) for name in names)),
     )
 
 
 @given(strategies.lists(SEGMENTS, min_size=1), strategies.lists(NAMES))
-@example(FrozenList(("src", "billing.py")), FrozenList(("Invoice", "amount")))
-@example(FrozenList(("lib.rs",)), FrozenList(("impl X for [a::B]", "len")))
-@example(FrozenList(("a.py",)), FrozenList((":b",)))
-@example(FrozenList(("a.py",)), FrozenList())
+@example(FrozenList("src", "billing.py"), FrozenList("Invoice", "amount"))
+@example(FrozenList("lib.rs"), FrozenList("impl X for [a::B]", "len"))
+@example(FrozenList("a.py"), FrozenList(":b"))
+@example(FrozenList("a.py"), FrozenList())
 def test_a_symbol_id_prints_and_parses_back(
     segments: Iterable[str],
     names: Iterable[str],
@@ -72,7 +72,7 @@ def test_a_symbol_id_prints_and_parses_back(
 def test_a_symbol_id_prints_as_path_and_dotted_qualname() -> None:
     found = symbol("src/billing.py::Invoice.amount")
     assert found.path == repo_path("src/billing.py")
-    assert found.qualname.parts == FrozenList((Name("Invoice"), Name("amount")))
+    assert found.qualname.parts == FrozenList(Name("Invoice"), Name("amount"))
     assert found.name == Name("amount")
     assert str(found) == "src/billing.py::Invoice.amount"
 
@@ -94,11 +94,11 @@ def test_an_id_encloses_its_members_only() -> None:
 
 @pytest.mark.parametrize(
     ("text", "fault"),
-    FrozenList((
+    FrozenList(
         ("billing.py", IdFault.SEPARATOR),
         ("billing.py::Invoice..amount", IdFault.NAME),
         ("billing.py::Invoice.", IdFault.NAME),
-    )),
+    ),
 )
 def test_a_malformed_id_names_its_fault(text: str, fault: IdFault) -> None:
     assert parse_symbol_id(text) == InvalidSymbolId(text=text, fault=fault)

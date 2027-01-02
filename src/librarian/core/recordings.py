@@ -103,7 +103,7 @@ def module_name(module: ModuleRecording) -> ModuleName:
 def case_names(
     recording: Recording,
 ) -> OrderedMapping[CaseName, CaseRecording]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (
             CaseName(
                 test=each.test,
@@ -193,10 +193,10 @@ def _module(
     *,
     found: Iterable[Declaration],
 ) -> FrozenList[SymbolId]:
-    return FrozenList((
+    return FrozenList(
         SymbolId(path=path, qualname=TOPLEVEL),
         *(each.id for each in found if isinstance(each, Constant)),
-    ))
+    )
 
 
 type Declared = FrozenOrderedDict[RepoPath, FrozenList[Declaration]]
@@ -207,8 +207,8 @@ def _symbol_path(symbol: Symbol) -> RepoPath:
 
 
 def declared(symbols: Iterable[Symbol]) -> Declared:
-    return FrozenOrderedDict(
-        (path, FrozenList(declarations(found)))
+    return FrozenOrderedDict.of_pairs(
+        (path, FrozenList.of(declarations(found)))
         for path, found in (symbols ^ grouped(by=_symbol_path)).items()
     )
 
@@ -226,15 +226,15 @@ def started(
     starts: OrderedSet[Start],
 ) -> Started:
     return Started(
-        enclosing=FrozenOrderedDict(
+        enclosing=FrozenOrderedDict.of_pairs(
             (start, _enclosing(held, start=start))
             for start in starts
             if isinstance(start, CodeStart)
             and (held := found.get(start.path)) is not None
         ),
-        modules=FrozenOrderedDict(
+        modules=FrozenOrderedDict.of_pairs(
             (path, _module(path, found=held))
-            for path in FrozenOrderedSet(start.path for start in starts)
+            for path in FrozenOrderedSet.of(start.path for start in starts)
             if (held := found.get(path)) is not None
         ),
     )
@@ -254,17 +254,17 @@ def _start_ran(
     enclosing = (
         (by.enclosing.get(start),) if isinstance(start, CodeStart) else ()
     )
-    return FrozenList((
+    return FrozenList(
         *(each for each in enclosing if each is not None),
         *(by.modules.get(start.path, ()) if visit is ModuleVisit.FIRST else ()),
-    ))
+    )
 
 
 def ran_by(by: Started, *, starts: OrderedSet[Start]) -> OrderedSet[SymbolId]:
-    firsts = FrozenOrderedDict(
+    firsts = FrozenOrderedDict.of_pairs(
         (start.path, start) for start in reversed(starts)
     )
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         symbol_id
         for start in starts
         for symbol_id in _start_ran(
@@ -326,9 +326,9 @@ def collected_definition(
 def _inherits(symbol: Symbol, *, graph: Graph) -> bool:
     match symbol:
         case Class():
-            edges = FrozenList(graph.uses.get(symbol.id, ()))
+            edges = FrozenList.of(graph.uses.get(symbol.id, ()))
             implementations = of_kinds(
-                edges, kinds=FrozenList((EdgeKind.IMPLEMENTS,))
+                edges, kinds=FrozenList(EdgeKind.IMPLEMENTS)
             )
             return bool(implementations)
         case _:
@@ -344,12 +344,12 @@ def file_cases(
     defined = graph.defines.get(test, FrozenOrderedSet())
     if any(_inherits(each, graph=graph) for each in defined):
         return None
-    named = FrozenList(
+    named = FrozenList.of(
         case_name(each, case=None, graph=graph)
         for each in defined
         if collected_definition(
             each, symbols=graph.by_id, collection=collection
         )
     )
-    names = FrozenList(each for each in named if each is not None)
+    names = FrozenList.of(each for each in named if each is not None)
     return names if names and len(names) == len(named) else None

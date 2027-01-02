@@ -32,7 +32,7 @@ COMMIT_LIMIT: Final = "--commit-limit"
 RUNS: Final = "--runs"
 
 
-FLAGS: Final = FrozenOrderedSet((COMMITS, BUDGET, COMMIT_LIMIT, RUNS))
+FLAGS: Final = FrozenOrderedSet(COMMITS, BUDGET, COMMIT_LIMIT, RUNS)
 
 
 LIMIT: Final = 10.0
@@ -85,7 +85,7 @@ class Comparison:
 def _inventory(
     cases: OrderedSequence[CaseResult],
 ) -> OrderedMapping[str, CaseResult]:
-    return FrozenOrderedDict((case.node, case) for case in cases)
+    return FrozenOrderedDict.of_pairs((case.node, case) for case in cases)
 
 
 def _suite_problem(name: str, suite: Suite) -> str:
@@ -105,7 +105,7 @@ def passed_cases(
         case.outcome is None for case in suite.cases
     ):
         return FrozenOrderedDict()
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (node, group)
         for node, group in grouped_cases(suite.cases)
         if all(case.outcome is Outcome.PASSED for case in group)
@@ -117,21 +117,20 @@ def _problems(
     *,
     reused: OrderedSequence[CaseResult],
 ) -> FrozenList[str]:
-    suite_problems = FrozenList(
+    suite_problems = FrozenList.of(
         problem
         for name, suite in suites
         if (problem := _suite_problem(name, suite))
     )
     if len(_inventory(reused)) != len(reused):
-        return FrozenList((
-            *suite_problems,
-            "incremental: duplicate reused case IDs",
-        ))
-    versions = FrozenOrderedSet(
+        return FrozenList(
+            *suite_problems, "incremental: duplicate reused case IDs"
+        )
+    versions = FrozenOrderedSet.of(
         suite.version for _, suite in suites if suite.version
     )
     return suite_problems or (
-        FrozenList(("pytest versions differ",))
+        FrozenList("pytest versions differ")
         if len(versions) > 1
         else FrozenList()
     )
@@ -173,7 +172,7 @@ def compare(
     repeated: Suite | None = None,
     inventory: Suite | None = None,
 ) -> Comparison:
-    suites = FrozenList(
+    suites = FrozenList.of(
         _suites(full, repeated=repeated, inventory=inventory, ran=ran)
     )
     if problems := _problems(suites, reused=reused):
@@ -181,13 +180,13 @@ def compare(
     fresh = _inventory(full.cases)
     repeat = _inventory(repeated.cases) if repeated is not None else fresh
     rerun = _inventory(ran.cases)
-    proposed = FrozenOrderedSet((*(case.node for case in reused), *rerun))
-    unstable = FrozenOrderedSet(
+    proposed = FrozenOrderedSet(*(case.node for case in reused), *rerun)
+    unstable = FrozenOrderedSet.of(
         node
         for node, case in fresh.items()
         if (other := repeat.get(node)) and case.reports != other.reports
     )
-    incomparable = FrozenOrderedSet((
+    incomparable = FrozenOrderedSet(
         *_mismatched(fresh, other=repeat),
         *(
             _mismatched(fresh, other=_inventory(inventory.cases))
@@ -199,32 +198,32 @@ def compare(
             for row in (*full.cases, *repeat.values(), *ran.cases, *reused)
             if row.outcome is None
         ),
-    ))
-    stable = FrozenOrderedDict(
+    )
+    stable = FrozenOrderedDict.of_pairs(
         (node, case)
         for node, case in fresh.items()
         if node not in unstable and node not in incomparable
     )
     return Comparison(
-        stale=FrozenList(
+        stale=FrozenList.of(
             case.node
             for case in reused
             if case.node in stable and stable.get(case.node) != case
         ),
-        missing=FrozenList(node for node in stable if node not in proposed),
-        unexpected=FrozenList(
+        missing=FrozenList.of(node for node in stable if node not in proposed),
+        unexpected=FrozenList.of(
             node
             for node in proposed
             if node not in fresh and node not in incomparable
         ),
-        changed=FrozenList(
+        changed=FrozenList.of(
             node
             for node, case in rerun.items()
             if node in stable and stable.get(node) != case
         ),
-        flaky=FrozenList(unstable - incomparable),
-        incomparable=FrozenList(incomparable),
-        redundant=FrozenList(
+        flaky=FrozenList.of(unstable - incomparable),
+        incomparable=FrozenList.of(incomparable),
+        redundant=FrozenList.of(
             case.node
             for case in reused
             if case.node in stable
@@ -310,7 +309,7 @@ class Replay:
 
 
 def _flag(pair: Iterable[str]) -> tuple[str, str] | None:
-    match FrozenList(pair):
+    match FrozenList.of(pair):
         case [flag, value] if (
             flag in FLAGS and value.isdecimal() and int(value) > 0
         ):
@@ -320,10 +319,12 @@ def _flag(pair: Iterable[str]) -> tuple[str, str] | None:
 
 
 def options(arguments: Iterable[str]) -> Options | None:
-    pairs = FrozenList(
+    pairs = FrozenList.of(
         _flag(pair) for pair in batched(arguments, 2, strict=False)
     )
-    given = FrozenOrderedDict(pair for pair in pairs if pair is not None)
+    given = FrozenOrderedDict.of_pairs(
+        pair for pair in pairs if pair is not None
+    )
     if len(given) != len(pairs) or (
         RUNS in given and (COMMITS in given or COMMIT_LIMIT in given)
     ):
@@ -344,7 +345,7 @@ def suite_files(
     *,
     collection: PytestDiscovery = DEFAULT_DISCOVERY,
 ) -> OrderedSequence[File]:
-    return FrozenList(
+    return FrozenList.of(
         node
         for node in tree.nodes.values()
         if isinstance(node, File) and collection.includes(node)
@@ -396,14 +397,14 @@ def _duration(line: str) -> tuple[PurePosixPath, float] | None:
 
 
 def file_seconds(output: str) -> OrderedMapping[PurePosixPath, float]:
-    timed = FrozenList(
+    timed = FrozenList.of(
         each
         for line in output.splitlines()
         if (each := _duration(line)) is not None
     )
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (path, sum(seconds for each, seconds in timed if each == path))
-        for path in FrozenOrderedSet(path for path, _ in timed)
+        for path in FrozenOrderedSet.of(path for path, _ in timed)
     )
 
 
@@ -412,7 +413,7 @@ def _slow_seconds(slow: Slow) -> float:
 
 
 def slowest(replayed: OrderedSequence[Replayed]) -> FrozenList[Slow]:
-    paths = FrozenOrderedSet(
+    paths = FrozenOrderedSet.of(
         path for step in replayed for path in step.keyed_files
     )
     every = (
@@ -431,7 +432,7 @@ def slowest(replayed: OrderedSequence[Replayed]) -> FrozenList[Slow]:
         )
         for path in paths
     )
-    return FrozenList(nlargest(SLOWEST, every, key=_slow_seconds))
+    return FrozenList.of(nlargest(SLOWEST, every, key=_slow_seconds))
 
 
 def _slow_line(slow: Slow) -> str:
@@ -458,15 +459,15 @@ def progress(step: Step) -> str:
 
 
 def summary(replay: Replay) -> str:
-    replayed = FrozenList(
+    replayed = FrozenList.of(
         step for step in replay.steps if isinstance(step, Replayed)
     )
     skipped = len(replay.steps) - len(replayed)
     if not replayed:
         stopped = f", {replay.stopped.reason}" if replay.stopped else ""
         return f"replayed 0 commits, skipped {skipped}{stopped}\n"
-    ran = FrozenList(len(step.ran) for step in replayed)
-    tests = FrozenList(step.tests for step in replayed)
+    ran = FrozenList.of(len(step.ran) for step in replayed)
+    tests = FrozenList.of(step.tests for step in replayed)
     keyed = sum(step.keyed_seconds for step in replayed)
     full = sum(step.full_seconds for step in replayed)
     rebuild = sum(step.timings.rebuild for step in replayed)
@@ -477,7 +478,7 @@ def summary(replay: Replay) -> str:
         if replay.verified
         else "time saving unverified"
     )
-    differences = FrozenList(
+    differences = FrozenList.of(
         f"{step.commit[:7]} {finding}"
         for step in replayed
         for finding in findings(step.comparison)

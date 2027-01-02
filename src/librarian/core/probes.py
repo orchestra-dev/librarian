@@ -19,7 +19,7 @@ lazy from librarian.core.digests import FileDigest
 lazy from librarian.core.keys import Snapshot
 lazy from librarian.core.symbols import SymbolId
 
-LOCK_NAMES: Final = FrozenOrderedSet(Segment(name) for name in LOCKFILES)
+LOCK_NAMES: Final = FrozenOrderedSet.of(Segment(name) for name in LOCKFILES)
 MODULE_SUFFIXES: Final = (".py", ".pyi")
 NO_NAMES: Final = FrozenOrderedSet[Segment]()
 
@@ -62,15 +62,15 @@ class Presence(StrEnum):
 
 
 def _upward(directory: RepoPath) -> OrderedSequence[RepoPath]:
-    return FrozenList(
-        RepoPath(parts=FrozenList(directory.parts[:depth]))
+    return FrozenList.of(
+        RepoPath(parts=FrozenList.of(directory.parts[:depth]))
         for depth in range(len(directory.parts), -1, -1)
     )
 
 
 def config_probe(directory: RepoPath, *, names: OrderedSet[Segment]) -> Probe:
     return Probe(
-        paths=FrozenOrderedSet(
+        paths=FrozenOrderedSet.of(
             each.child(name) for each in _upward(directory) for name in names
         )
     )
@@ -79,7 +79,7 @@ def config_probe(directory: RepoPath, *, names: OrderedSet[Segment]) -> Probe:
 def scanned(scan: Scan, *, directory: RepoPath) -> Lookup:
     match scan:
         case Beside(name=name):
-            return Probe(paths=FrozenOrderedSet((directory.child(name),)))
+            return Probe(paths=FrozenOrderedSet(directory.child(name)))
         case Listing():
             return scan
         case _:
@@ -89,7 +89,9 @@ def scanned(scan: Scan, *, directory: RepoPath) -> Lookup:
 def _root(root: str) -> RepoPath:
     if root == CURRENT:
         return ROOT
-    return RepoPath(parts=FrozenList(Segment(part) for part in root.split("/")))
+    return RepoPath(
+        parts=FrozenList.of(Segment(part) for part in root.split("/"))
+    )
 
 
 def _under(path: RepoPath, *, root: RepoPath) -> bool:
@@ -109,20 +111,20 @@ def _module(path: RepoPath, *, root: RepoPath) -> FrozenList[Segment]:
         case None:
             return FrozenList()
         case "__init__":
-            return FrozenList(packages)
+            return FrozenList.of(packages)
         case stem:
-            return FrozenList((*packages, Segment(stem)))
+            return FrozenList(*packages, Segment(stem))
 
 
 def _forms(path: RepoPath) -> FrozenList[RepoPath]:
-    return FrozenList((
+    return FrozenList(
         path,
         path.child(PACKAGE_INIT),
         *(
             path.parent.child(Segment(f"{path.name}{suffix}"))
             for suffix in MODULE_SUFFIXES
         ),
-    ))
+    )
 
 
 def _depth(path: RepoPath) -> int:
@@ -134,7 +136,7 @@ def _shadows(
     *,
     roots: OrderedSequence[RepoPath],
 ) -> FrozenList[RepoPath]:
-    matched = FrozenList(root for root in roots if _under(target, root=root))
+    matched = FrozenList.of(root for root in roots if _under(target, root=root))
     if not matched:
         return FrozenList()
     root = max(matched, key=_depth)
@@ -143,7 +145,7 @@ def _shadows(
         return FrozenList()
     top, *_ = module
     earlier = roots[: roots.index(root)]
-    return FrozenList((
+    return FrozenList(
         *(path for each in earlier for path in _forms(each.child(top))),
         *(
             path
@@ -151,7 +153,7 @@ def _shadows(
             if prefix != root
             for path in _forms(prefix)
         ),
-    ))
+    )
 
 
 @final
@@ -176,7 +178,7 @@ def _import_shadows(
 
     @cache
     def roots(importer: RepoPath) -> OrderedSequence[RepoPath]:
-        return FrozenList(
+        return FrozenList.of(
             _root(each)
             for each in search_roots(
                 str(importer),
@@ -191,17 +193,17 @@ def _import_shadows(
 
     @cache
     def imports(shadows: OrderedSequence[_Shadow]) -> _Imports:
-        return _Imports(shadows=FrozenList(shadows))
+        return _Imports(shadows=FrozenList.of(shadows))
 
     def imported(importer: SymbolId) -> _Imports:
         search = roots(importer.path)
         return imports(
-            FrozenList(
+            FrozenList.of(
                 shadow(target, search) for target in files.targets(importer)
             )
         )
 
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (importer, imported(importer)) for importer in importers
     )
 
@@ -212,12 +214,12 @@ def _observed(
     shadows: OrderedMapping[SymbolId, _Imports],
     observed: OrderedSet[RepoPath],
 ) -> Iterator[RepoPath]:
-    shared = FrozenOrderedSet(
+    shared = FrozenOrderedSet.of(
         imports
         for importer in importers
         if (imports := shadows.get(importer)) is not None
     )
-    seen = FrozenOrderedSet(
+    seen = FrozenOrderedSet.of(
         shadow
         for imports in shared
         for shadow in imports.shadows
@@ -241,10 +243,10 @@ def _listed(directory: RepoPath, *, snapshot: Snapshot) -> Probe:
     match snapshot.tree.directory(directory):
         case Directory(children=children):
             return Probe(
-                paths=FrozenOrderedSet(child.path for child in children)
+                paths=FrozenOrderedSet.of(child.path for child in children)
             )
         case _:
-            return Probe(paths=FrozenOrderedSet((directory,)))
+            return Probe(paths=FrozenOrderedSet(directory))
 
 
 def _probe(
@@ -260,7 +262,7 @@ def _probe(
             return _listed(directory, snapshot=snapshot)
         case ImportProbes(importers=importers, observed=observed):
             return Probe(
-                paths=FrozenOrderedSet(
+                paths=FrozenOrderedSet.of(
                     _observed(importers, shadows=shadows, observed=observed)
                 )
             )
@@ -279,10 +281,10 @@ def lookup_presences(
     *,
     snapshot: Snapshot,
 ) -> OrderedMapping[Lookup, FrozenOrderedDict[RepoPath, Presence]]:
-    unique = FrozenOrderedSet(lookups)
+    unique = FrozenOrderedSet.of(lookups)
     if not unique:
         return FrozenOrderedDict()
-    importers = FrozenOrderedSet(
+    importers = FrozenOrderedSet.of(
         importer
         for lookup in unique
         if isinstance(lookup, ImportProbes)
@@ -290,10 +292,10 @@ def lookup_presences(
     )
     shadows = _import_shadows(importers, snapshot=snapshot)
     trees = snapshot.trees.keys()
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (
             lookup,
-            FrozenOrderedDict(
+            FrozenOrderedDict.of_pairs(
                 (path, _presence(path, files=snapshot.files, trees=trees))
                 for path in _probe(
                     lookup, shadows=shadows, snapshot=snapshot
@@ -309,7 +311,7 @@ def lookup_digests(
     *,
     snapshot: Snapshot,
 ) -> OrderedMapping[Lookup, Key]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (lookup, _lookup_digest(paths))
         for lookup, paths in lookup_presences(
             lookups, snapshot=snapshot

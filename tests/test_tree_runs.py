@@ -7,7 +7,7 @@ lazy from collections.abc import Callable
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 
 from librarian.core.hermetic import (
     EnvironmentFailed,
@@ -21,7 +21,14 @@ from librarian.core.hermetic import (
     TreeRun,
 )
 from librarian.core.indexers import Disabled
-from librarian.core.keys import GraphChanged, Snapshot, Unlocked, interpreter_of
+from librarian.core.keys import (
+    GraphChanged,
+    Pins,
+    Snapshot,
+    Unlocked,
+    interpreter_of,
+)
+from librarian.shell.application import Librarian
 from librarian.shell.infrastructure.shared.installation import entry_evidence
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.isolation import LAUNCHER, Namespace, SystemFiles
@@ -50,8 +57,9 @@ def _keyed(
     *,
     starts: Callable[[Command], str] | None = None,
 ) -> Keys:
-    revised_librarian_at = replace(
-        librarian_at(root), tree=tracked_trees.tree(root, starts=starts)
+    revised_librarian_at = amend(
+        librarian_at(root),
+        to(Librarian, tree=tracked_trees.tree(root, starts=starts)),
     )
     found = Keys.opened(revised_librarian_at)
     assert isinstance(found, Keys)
@@ -62,8 +70,9 @@ def test_keying_refuses_a_file_deleted_after_the_graph_was_pinned(
     tmp_path: Path,
 ) -> None:
     root = tracked_trees.repo(tmp_path)
-    app = replace(
-        librarian_at(root), tree=tracked_trees.tree(root), indexers=Disabled()
+    app = amend(
+        librarian_at(root),
+        to(Librarian, tree=tracked_trees.tree(root), indexers=Disabled()),
     )
     _ = app.build_index()
     with app.verification() as view:
@@ -126,8 +135,11 @@ def test_a_run_cannot_substitute_another_interpreter(tmp_path: Path) -> None:
     )
     assert pinned is not None
     session = keyed.session
-    expected = replace(session, pins=replace(session.pins, interpreter=pinned))
-    with replace(keyed, session=expected).tree_run() as changed:
+    expected = amend(
+        session,
+        to(Snapshot, pins=amend(session.pins, to(Pins, interpreter=pinned))),
+    )
+    with amend(keyed, to(Keys, session=expected)).tree_run() as changed:
         assert changed == EnvironmentFailed(
             command=UV_SYNC, reason=PreparationFailure.INTERPRETER_CHANGED
         )
@@ -183,35 +195,27 @@ def test_a_run_syncs_the_environment_from_the_lock_in_the_tree(
         projection = Path(found.root)
         venv = projection.with_name("venv")
         assert projection.parent.parent == tree.path
-        assert tracked_trees.files(projection) == FrozenList((
-            ".gitignore",
-            "a.py",
-            "link.py",
-            "pkg/b.py",
-            "run.sh",
-        ))
-    assert log.calls == FrozenList((
+        assert tracked_trees.files(projection) == FrozenList(
+            ".gitignore", "a.py", "link.py", "pkg/b.py", "run.sh"
+        )
+    assert log.calls == FrozenList(
         call(
             "start",
             Invocation(
                 arguments=UV_SYNC,
                 cwd=projection,
-                environment=FrozenOrderedDict((
+                environment=FrozenOrderedDict(
                     ("UV_PROJECT_ENVIRONMENT", str(venv)),
                     ("UV_LINK_MODE", "copy"),
-                )),
+                ),
                 output="CAPTURE",
                 inherit="TOOLCHAIN",
             ),
-        ),
-    ))
-    assert found.command == FrozenList((
-        str(venv / "bin/python"),
-        "-m",
-        "pytest",
-        "-p",
-        "no:cacheprovider",
-    ))
+        )
+    )
+    assert found.command == FrozenList(
+        str(venv / "bin/python"), "-m", "pytest", "-p", "no:cacheprovider"
+    )
     assert "PYTHONPATH" not in found.environment
     assert not Path(entry(found.environment, "HOME")).exists()
     assert not projection.parent.exists()
@@ -228,7 +232,7 @@ def test_a_run_loads_the_hermetic_profile_where_hypothesis_is_locked(
 
     keyed = _keyed(tracked_trees.repo(tmp_path), starts=install)
     found = _run(keyed)
-    assert found.command == FrozenList((
+    assert found.command == FrozenList(
         str(found.root.parent / "venv/bin/python"),
         "-m",
         "pytest",
@@ -236,7 +240,7 @@ def test_a_run_loads_the_hermetic_profile_where_hypothesis_is_locked(
         "no:cacheprovider",
         "-p",
         "librarian_hermetic",
-    ))
+    )
     plugins = Path(entry(found.environment, "PYTHONPATH"))
     assert (plugins / "librarian_hermetic.py").is_file()
 
@@ -258,23 +262,19 @@ def test_namespace_probe_and_execution_share_mounts_and_keep_unknown_effects(
         assert isinstance(found, TreeRun)
         assert found.isolation is Isolation.NAMESPACES
         assert found.limitation.unavailable is None
-        assert found.limitation.inputs == FrozenOrderedSet((
+        assert found.limitation.inputs == FrozenOrderedSet(
             InputEffect.CLOCK,
             InputEffect.RANDOMNESS,
             InputEffect.SUBPROCESSES,
             InputEffect.GENERATED_FILES,
             InputEffect.NATIVE_INPUTS,
-        ))
+        )
         assert next(reversed(log.calls)) == call(
             "start",
             Invocation(
-                arguments=FrozenList((
-                    *found.command[:-4],
-                    "-I",
-                    "-S",
-                    "-c",
-                    "pass",
-                )),
+                arguments=FrozenList(
+                    *found.command[:-4], "-I", "-S", "-c", "pass"
+                ),
                 cwd=Path(found.root),
                 environment=found.environment,
                 output="SILENT",
@@ -294,7 +294,7 @@ def test_namespaces_reject_ambiguous_paths_and_writable_overlays() -> None:
     directory = PurePosixPath("/work")
     source = PurePosixPath("/source")
     layout = Namespace(
-        directory=directory, readonly=FrozenOrderedDict(((directory, source),))
+        directory=directory, readonly=FrozenOrderedDict((directory, source))
     )
     prefix = layout.prefix()
     assert prefix is not None
@@ -310,33 +310,41 @@ def test_namespaces_reject_ambiguous_paths_and_writable_overlays() -> None:
         "/scratch/home",
     ):
         path = PurePosixPath(name)
-        mounts = FrozenOrderedDict(((path, source),))
-        assert replace(layout, readonly=mounts).prefix() is None
-        assert replace(layout, directory=path).prefix() is None
+        mounts = FrozenOrderedDict((path, source))
+        assert amend(layout, to(Namespace, readonly=mounts)).prefix() is None
+        assert amend(layout, to(Namespace, directory=path)).prefix() is None
     for origin in ("/", "../outside", "/source/../outside"):
-        sources = FrozenOrderedDict(((directory, PurePosixPath(origin)),))
-        assert replace(layout, readonly=sources).prefix() is None
+        sources = FrozenOrderedDict((directory, PurePosixPath(origin)))
+        assert amend(layout, to(Namespace, readonly=sources)).prefix() is None
     scratch = Scratch.within(directory / "writable")
-    assert replace(layout, scratch=scratch).prefix() is None
-    linked = replace(layout, executable=directory / "program")
-    assert replace(linked, system=SystemFiles.PROCESS).prefix() is None
-    assert replace(linked, executable=source).prefix() is None
+    assert amend(layout, to(Namespace, scratch=scratch)).prefix() is None
+    linked = amend(layout, to(Namespace, executable=directory / "program"))
+    assert (
+        amend(linked, to(Namespace, system=SystemFiles.PROCESS)).prefix()
+        is None
+    )
+    assert amend(linked, to(Namespace, executable=source)).prefix() is None
 
 
 def test_writable_output_is_independent_of_the_read_only_tree() -> None:
     directory = PurePosixPath("/work")
     source = PurePosixPath("/source")
     layout = Namespace(
-        directory=directory, readonly=FrozenOrderedDict(((directory, source),))
+        directory=directory, readonly=FrozenOrderedDict((directory, source))
     )
-    assert replace(layout, scratch_source=source).prefix() is None
+    assert amend(layout, to(Namespace, scratch_source=source)).prefix() is None
     output = Scratch.within(PurePosixPath("/output"))
     outside = PurePosixPath("../outside")
     assert (
-        replace(layout, scratch=output, scratch_source=outside).prefix() is None
+        amend(
+            layout, to(Namespace, scratch=output, scratch_source=outside)
+        ).prefix()
+        is None
     )
     scratch = PurePosixPath("/private")
-    placed = replace(layout, scratch=output, scratch_source=scratch)
+    placed = amend(
+        layout, to(Namespace, scratch=output, scratch_source=scratch)
+    )
     prefix = placed.prefix()
     assert prefix is not None
     assert "--bind /private /output" in " ".join(prefix)
@@ -382,13 +390,7 @@ def test_namespace_fallback_executes_pytest_with_an_exact_environment(
     assert result.limitation.unavailable is Isolation.NAMESPACES
     assert next(reversed(log.calls)) == call(
         "start",
-        FrozenList((
-            "-m",
-            "pytest",
-            "-p",
-            "no:cacheprovider",
-            "test_example.py",
-        )),
+        FrozenList("-m", "pytest", "-p", "no:cacheprovider", "test_example.py"),
         "NONE",
     )
 
@@ -414,7 +416,7 @@ def test_a_broken_private_installation_cannot_confirm_the_local_one(
     sync = _syncing_tool(CallLog())
     tree = tracked_trees.tree(root, starts=sync)
     tracked_trees.installed_tool(root / ".venv", "1")
-    app = replace(librarian_at(root), tree=tree)
+    app = amend(librarian_at(root), to(Librarian, tree=tree))
     before = Keys.opened(app)
     assert isinstance(before, Keys)
     info = tree.venv / "lib/python3.15/site-packages/tool.dist-info"
@@ -437,7 +439,7 @@ def test_keying_refreshes_only_the_tracked_environment_on_a_lock_change(
     tree = tracked_trees.tree(root, starts=_syncing_tool(log))
     tracked_trees.installed_tool(root / ".venv", "1")
     _ = tracked_trees.synced(tree)
-    found = replace(librarian_at(root), tree=tree)
+    found = amend(librarian_at(root), to(Librarian, tree=tree))
     _ = found.build_index()
     _ = found.refresh()
     assert isinstance(found.keys(), Snapshot)
@@ -445,10 +447,7 @@ def test_keying_refreshes_only_the_tracked_environment_on_a_lock_change(
     assert isinstance(found.keys(), Unlocked)
     tracked_trees.installed_tool(root / ".venv", "2")
     assert isinstance(found.keys(), Snapshot)
-    assert log.calls == FrozenList((
-        call("sync", UV_SYNC),
-        call("sync", UV_SYNC),
-    ))
+    assert log.calls == FrozenList(call("sync", UV_SYNC), call("sync", UV_SYNC))
 
 
 _INTERPRETER: Final = "cpython\n3.15.2\n3.15.2 (main) [Clang]\nx86_64\n0\n"
@@ -499,12 +498,9 @@ def _compiler(process: Command) -> str:
     python, *_ = process.arguments
     package = Path(python).parent.parent / _PROVIDER
     options = process.arguments
-    assert options[-4:] == FrozenList((
-        "--invalidation-mode",
-        "checked-hash",
-        "--",
-        str(package),
-    ))
+    assert options[-4:] == FrozenList(
+        "--invalidation-mode", "checked-hash", "--", str(package)
+    )
     [prefix] = (
         option for option in options if option.startswith("pycache_prefix=")
     )
@@ -684,7 +680,7 @@ def test_an_installation_modified_by_a_test_is_discarded_before_sync(
         assert _venv(third) == _venv(first)
 
 
-@pytest.mark.parametrize("name", FrozenList(("pyproject.toml", "uv.lock")))
+@pytest.mark.parametrize("name", FrozenList("pyproject.toml", "uv.lock"))
 def test_changed_installation_inputs_discard_the_previous_packages(
     tmp_path: Path,
     name: str,
@@ -722,8 +718,10 @@ def test_a_missing_interpreter_pin_keeps_the_run_private(
     tmp_path: Path,
 ) -> None:
     keys = _local_project(tmp_path / "project", CallLog())
-    pins = replace(keys.session.pins, interpreter=None)
-    unpinned = replace(keys, session=replace(keys.session, pins=pins))
+    pins = amend(keys.session.pins, to(Pins, interpreter=None))
+    unpinned = amend(
+        keys, to(Keys, session=amend(keys.session, to(Snapshot, pins=pins)))
+    )
     with unpinned.tree_run(installation=InstallationScope.CHECKOUT) as tree:
         assert isinstance(tree, TreeRun)
         assert _venv(tree).parent == Path(tree.root).parent
@@ -748,5 +746,5 @@ def test_a_local_package_is_always_installed_from_the_current_tree(
             assert isinstance(tree, TreeRun)
             sync, _ = log.calls[-2:]
             assert sync == call(
-                "sync", FrozenList((*UV_SYNC, "--reinstall-package=shop"))
+                "sync", FrozenList(*UV_SYNC, "--reinstall-package=shop")
             )

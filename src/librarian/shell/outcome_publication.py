@@ -8,7 +8,7 @@ from typing import Final, Literal, final
 from pygit2 import Commit, Oid, Repository
 from std.codec import Json, Tags, Utf8
 from std.collections import FrozenList, FrozenOrderedDict
-from std.command import executed
+from std.command import Argv, executed
 from std.record import record
 from std.result import Err, raised
 
@@ -108,7 +108,7 @@ def _project(repository: Repository) -> str:
 def _pull(remote: SnapshotRemote, *, number: int) -> PullRequest:
     if number < 1:
         raise InvalidPlanError(reason="expected a positive pull request number")
-    environment = FrozenOrderedDict.of(environ) | FrozenOrderedDict(
+    environment = FrozenOrderedDict.of(environ) | FrozenOrderedDict.of_pairs(
         remote.environment.items()
     )
     executable = which("gh", path=environment.get("PATH"))
@@ -117,18 +117,16 @@ def _pull(remote: SnapshotRemote, *, number: int) -> PullRequest:
             reason="GitHub CLI is required for PR publication"
         )
     result = raised(
-        executed(
-            (
-                executable,
-                "api",
-                "--hostname",
-                "github.com",
-                "--jq",
-                PULL_FIELDS,
-                f"repos/{_project(remote.repository)}/pulls/{number}",
-            ),
-            env=environment,
+        Argv.of(
+            executable,
+            "api",
+            "--hostname",
+            "github.com",
+            "--jq",
+            PULL_FIELDS,
+            f"repos/{_project(remote.repository)}/pulls/{number}",
         )
+        >> executed(env=environment)
         > run
     )
     if result.status:
@@ -192,13 +190,13 @@ def publish(remote: SnapshotRemote, *, request: Publication) -> bool:
         if isinstance(request, PullPublication)
         else "main"
     )
-    environment = FrozenOrderedDict(
+    environment = FrozenOrderedDict.of_pairs(
         remote.environment.items()
-    ) | FrozenOrderedDict(((OUTCOME_SCOPE, scope),))
+    ) | FrozenOrderedDict((OUTCOME_SCOPE, scope))
     staged = staged_tip(repository, revision=revision, environment=environment)
     plan = SnapshotPlan(
         revision=revision,
-        keys=FrozenList(Key(key) for key in manifest.keys),
+        keys=FrozenList.of(Key(key) for key in manifest.keys),
         observations=(staged,) if staged is not None else (),
     )
     done = _publish(remote, request=request, plan=plan)
@@ -270,7 +268,7 @@ def _promotion(
                 merged=partial(
                     _merged, remote, number=number, revision=merged.commit
                 ),
-                keys=FrozenList(Key(key) for key in merged.keys),
+                keys=FrozenList.of(Key(key) for key in merged.keys),
             )
         case _:
             return None

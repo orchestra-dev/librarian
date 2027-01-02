@@ -4,7 +4,7 @@ lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import replace
+from std.record import amend, to
 
 from librarian.core.incremental import (
     AnalysisEnvironment,
@@ -35,18 +35,20 @@ from tests.indexer import EMPTY_INDEX
 from tests.support import repo_path
 
 BUILT: Final[IndexMeta] = IndexMeta(
-    commit="abc", files=FrozenList(), commands=FrozenList(("index",))
+    commit="abc", files=FrozenList(), commands=FrozenList("index")
 )
-FAILED: Final = FailedBuild(commit="abc", commands=FrozenList(("index",)))
+FAILED: Final = FailedBuild(commit="abc", commands=FrozenList("index"))
 ENVIRONMENT: Final = AnalysisEnvironment(
     location="/repo", version="1", parser=None, python=b"", mounted=b""
 )
 
 
 def test_a_missing_planned_source_does_not_match_an_empty_module() -> None:
-    plan = detected(FrozenList(("app.py",)), project="app")
+    plan = detected(FrozenList("app.py"), project="app")
     missing = BuildSources(commit=None, sources=FrozenOrderedDict())
-    empty = replace(missing, sources=FrozenOrderedDict((("app.py", b""),)))
+    empty = amend(
+        missing, to(BuildSources, sources=FrozenOrderedDict(("app.py", b"")))
+    )
     absent = analysis_identity(plan, taken=missing, environment=ENVIRONMENT)
     present = analysis_identity(plan, taken=empty, environment=ENVIRONMENT)
     assert absent is not None
@@ -58,14 +60,17 @@ def test_a_missing_planned_source_does_not_match_an_empty_module() -> None:
 
 def test_import_order_changes_the_analysis_context_and_retained_index() -> None:
     taken = BuildSources(commit=None, sources=FrozenOrderedDict())
-    roots = FrozenList((repo_path("app"), repo_path("vendor")))
-    input_detected = detected(FrozenList(("test_app.py",)), project="app")
-    plan = replace(
+    roots = FrozenList(repo_path("app"), repo_path("vendor"))
+    input_detected = detected(FrozenList("test_app.py"), project="app")
+    plan = amend(
         input_detected,
-        python_roots=roots,
+        to(
+            IndexPlan,
+            python_roots=roots,
+        ),
     )
-    python_roots = FrozenList(reversed(roots))
-    reordered = replace(plan, python_roots=python_roots)
+    python_roots = FrozenList.of(reversed(roots))
+    reordered = amend(plan, to(IndexPlan, python_roots=python_roots))
     first = analysis_identity(plan, taken=taken, environment=ENVIRONMENT)
     second = analysis_identity(reordered, taken=taken, environment=ENVIRONMENT)
     assert first is not None
@@ -78,10 +83,13 @@ def test_import_order_changes_the_analysis_context_and_retained_index() -> None:
 def test_setup_and_index_commands_have_distinct_roles_in_the_identity() -> None:
     taken = BuildSources(commit=None, sources=FrozenOrderedDict())
     commands = given(("prepare", "index"), project="app")
-    setup = replace(
+    setup = amend(
         commands,
-        setup=FrozenList(("prepare",)),
-        commands=FrozenList(("index",)),
+        to(
+            IndexPlan,
+            setup=FrozenList("prepare"),
+            commands=FrozenList("index"),
+        ),
     )
     first = analysis_identity(commands, taken=taken, environment=ENVIRONMENT)
     second = analysis_identity(setup, taken=taken, environment=ENVIRONMENT)
@@ -103,8 +111,8 @@ def _source(
     changed: Iterable[str] | None = (),
 ) -> IndexSource:
     return IndexSource(
-        commands=FrozenList(commands),
-        changed=FrozenList(changed) if changed is not None else None,
+        commands=FrozenList.of(commands),
+        changed=FrozenList.of(changed) if changed is not None else None,
     )
 
 
@@ -136,7 +144,7 @@ def test_index_built_by_other_indexers_is_stale() -> None:
 
 
 def test_rust_index_requires_its_analyzer_pin() -> None:
-    commands = FrozenList((RUST_SCIP,))
+    commands = FrozenList(RUST_SCIP)
     unpinned: IndexMeta = IndexMeta(
         commit="abc", files=FrozenList(), commands=commands
     )
@@ -172,7 +180,7 @@ def test_a_held_lock_starts_nothing(tmp_path: Path) -> None:
         flock(other, LOCK_EX)
         assert not started(files, spawn=start_while_held)
     assert started(files, spawn=start_after_release)
-    assert spawned.calls == FrozenList((call("free"),))
+    assert spawned.calls == FrozenList(call("free"))
 
 
 def test_a_build_that_finds_the_lock_held_builds_nothing(
@@ -182,7 +190,7 @@ def test_a_build_that_finds_the_lock_held_builds_nothing(
     plan = IndexPlan(
         project="app",
         setup=FrozenList(),
-        commands=FrozenList(("true",)),
+        commands=FrozenList("true"),
         environment=None,
         tsconfig=None,
     )

@@ -39,7 +39,7 @@ def contents(data: bytes, sources: OrderedMapping[str, str]) -> IndexContents:
     meta = index_meta(
         None,
         commands=FrozenList(),
-        sources=FrozenOrderedDict(
+        sources=FrozenOrderedDict.of_pairs(
             (path, source.encode()) for path, source in sources.items()
         ),
     )
@@ -51,14 +51,13 @@ def edges(data: bytes, sources: OrderedMapping[str, str]) -> FrozenList[Edge]:
     return contents(data, sources).edges
 
 
-ORIGINAL: Final = FrozenOrderedDict[str, str]((
-    ("billing.py", BILLING),
-    ("caller.py", CALLER),
-))
+ORIGINAL: Final = FrozenOrderedDict[str, str](
+    ("billing.py", BILLING), ("caller.py", CALLER)
+)
 
 
 def encoded(sources: OrderedMapping[str, str]) -> OrderedMapping[str, bytes]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (path, source.encode()) for path, source in sources.items()
     )
 
@@ -84,7 +83,7 @@ def indexed_graph(tmp_path: Path) -> GraphStore:
 def edited_graph(tmp_path: Path, path_text: str, source: str) -> GraphStore:
     graph = indexed_graph(tmp_path)
     input_encoded = encoded(
-        FrozenOrderedDict((*ORIGINAL.items(), (path_text, source)))
+        FrozenOrderedDict(*ORIGINAL.items(), (path_text, source))
     )
     _ = stored(
         graph,
@@ -95,19 +94,19 @@ def edited_graph(tmp_path: Path, path_text: str, source: str) -> GraphStore:
 
 
 def dependents(graph: GraphStore, symbol_id: SymbolId) -> OrderedSet[SymbolId]:
-    return FrozenOrderedSet(edge.src for edge in graph.edges_to(symbol_id))
+    return FrozenOrderedSet.of(edge.src for edge in graph.edges_to(symbol_id))
 
 
 def dependencies(
     graph: GraphStore,
     symbol_id: SymbolId,
 ) -> OrderedSet[SymbolId]:
-    return FrozenOrderedSet(edge.dst for edge in graph.edges_from(symbol_id))
+    return FrozenOrderedSet.of(edge.dst for edge in graph.edges_from(symbol_id))
 
 
 def named(graph: GraphStore, *path_names: str) -> OrderedSet[str]:
     found = code_symbols(graph.stored_symbols())
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         path
         for path in path_names
         for symbol in found
@@ -119,10 +118,12 @@ def users(
     found: OrderedSequence[Edge],
     symbol_id: SymbolId,
 ) -> OrderedSet[SymbolId]:
-    return FrozenOrderedSet(edge.src for edge in found if edge.dst == symbol_id)
+    return FrozenOrderedSet.of(
+        edge.src for edge in found if edge.dst == symbol_id
+    )
 
 
-@pytest.mark.parametrize("encoding", FrozenList(RangeEncoding))
+@pytest.mark.parametrize("encoding", FrozenList.of(RangeEncoding))
 def test_decoder_reads_both_range_encodings(encoding: RangeEncoding) -> None:
     decoded = decode_index(billing_index(encoding=encoding))
     documents = raised(decoded)
@@ -140,16 +141,15 @@ def test_decoder_reads_both_range_encodings(encoding: RangeEncoding) -> None:
 
 def test_scip_graph_is_exact(tmp_path: Path) -> None:
     graph = indexed_graph(tmp_path)
-    assert dependents(graph, symbol("billing.py::total")) == FrozenOrderedSet((
-        symbol("billing.py::Invoice.amount"),
-        symbol("caller.py::report"),
-    ))
+    assert dependents(graph, symbol("billing.py::total")) == FrozenOrderedSet(
+        symbol("billing.py::Invoice.amount"), symbol("caller.py::report")
+    )
     assert dependents(
         graph, symbol("billing.py::Invoice.amount")
-    ) == FrozenOrderedSet((symbol("billing.py::Invoice.vat"),))
-    assert dependencies(graph, symbol("caller.py::report")) == FrozenOrderedSet((
-        symbol("billing.py::total"),
-    ))
+    ) == FrozenOrderedSet(symbol("billing.py::Invoice.vat"))
+    assert dependencies(graph, symbol("caller.py::report")) == FrozenOrderedSet(
+        symbol("billing.py::total")
+    )
 
 
 def test_names_miss_aliased_calls(tmp_path: Path) -> None:
@@ -161,13 +161,13 @@ def test_names_miss_aliased_calls(tmp_path: Path) -> None:
 
 def test_typed_edges(tmp_path: Path) -> None:
     graph = indexed_graph(tmp_path)
-    found = FrozenOrderedSet(
+    found = FrozenOrderedSet.of(
         (e.src, e.kind) for e in graph.edges_to(symbol("billing.py::total"))
     )
-    assert found == FrozenOrderedSet((
+    assert found == FrozenOrderedSet(
         (symbol("billing.py::Invoice.amount"), EdgeKind.CALL),
         (symbol("caller.py::report"), EdgeKind.CALL),
-    ))
+    )
 
 
 def test_fully_fresh_index_is_exact_everywhere(tmp_path: Path) -> None:
@@ -199,14 +199,13 @@ def test_a_caller_added_after_the_build_links_by_no_name(
     tmp_path: Path,
 ) -> None:
     graph = edited_graph(tmp_path, "late.py", LATE)
-    assert dependents(graph, symbol("billing.py::total")) == FrozenOrderedSet((
-        symbol("billing.py::Invoice.amount"),
-        symbol("caller.py::report"),
-    ))
+    assert dependents(graph, symbol("billing.py::total")) == FrozenOrderedSet(
+        symbol("billing.py::Invoice.amount"), symbol("caller.py::report")
+    )
     assert not graph.edges_to(symbol("caller.py::total"))
     assert not graph.edges_from(symbol("late.py::late"))
     assert named(graph, "billing.py", "caller.py", "late.py") == (
-        FrozenOrderedSet(("late.py",))
+        FrozenOrderedSet("late.py")
     )
 
 
@@ -218,7 +217,7 @@ def test_a_file_of_a_language_the_index_missed_links_by_name(
         "late.ts",
         sample("data/web/late.ts"),
     )
-    found = FrozenOrderedDict(
+    found = FrozenOrderedDict.of_pairs(
         (e.src, e.evidence) for e in graph.edges_to(symbol("billing.py::total"))
     )
     assert entry(found, symbol("late.ts::late")) is Evidence.NAME
@@ -244,9 +243,9 @@ def test_an_edited_symbol_links_to_no_same_named_symbol_elsewhere(
         BILLING.replace("self.amount() * RATE", "total(self.items) * RATE"),
     )
     assert not graph.edges_to(symbol("caller.py::total"))
-    assert named(graph, "billing.py", "caller.py") == FrozenOrderedSet((
-        "billing.py",
-    ))
+    assert named(graph, "billing.py", "caller.py") == FrozenOrderedSet(
+        "billing.py"
+    )
 
 
 def test_edited_file_keeps_exact_edges_for_untouched_symbols(
@@ -259,12 +258,12 @@ def test_edited_file_keeps_exact_edges_for_untouched_symbols(
     )
     assert graph.is_exact(symbol("caller.py::report"))
     assert not graph.is_exact(symbol("caller.py::again"))
-    assert FrozenOrderedDict(
+    assert FrozenOrderedDict.of_pairs(
         (e.src, e.evidence) for e in graph.edges_to(symbol("billing.py::total"))
-    ) == FrozenOrderedDict((
+    ) == FrozenOrderedDict(
         (symbol("billing.py::Invoice.amount"), Evidence.SCIP),
         (symbol("caller.py::report"), Evidence.SCIP),
-    ))
+    )
 
 
 def test_edited_body_drops_its_scip_edges(tmp_path: Path) -> None:
@@ -281,17 +280,16 @@ def test_edited_definition_file_still_maps_through_snapshot(
     tmp_path: Path,
 ) -> None:
     graph = edited_graph(tmp_path, "billing.py", "\n\n" + BILLING)
-    assert FrozenOrderedSet((
-        symbol("billing.py::Invoice.amount"),
-        symbol("caller.py::report"),
-    )) <= dependents(graph, symbol("billing.py::total"))
+    assert FrozenOrderedSet(
+        symbol("billing.py::Invoice.amount"), symbol("caller.py::report")
+    ) <= dependents(graph, symbol("billing.py::total"))
 
 
 def test_no_index_means_names(tmp_path: Path) -> None:
-    graph = named_graph(tmp_path, FrozenOrderedDict((("billing.py", BILLING),)))
-    assert FrozenOrderedSet(
+    graph = named_graph(tmp_path, FrozenOrderedDict(("billing.py", BILLING)))
+    assert FrozenOrderedSet.of(
         e.evidence for e in graph.edges_to(symbol("billing.py::total"))
-    ) == FrozenOrderedSet(("name",))
+    ) == FrozenOrderedSet("name")
     assert symbol("billing.py::Invoice.amount") in dependents(
         graph, symbol("billing.py::total")
     )
@@ -320,10 +318,10 @@ def test_a_reference_to_a_module_links_nothing() -> None:
     )
     found = edges(
         data,
-        FrozenOrderedDict((
+        FrozenOrderedDict(
             ("mod.py", "def total(items):\n    return items\n"),
             ("caller.py", CALLER),
-        )),
+        ),
     )
     assert not found
 
@@ -358,7 +356,7 @@ def test_is_implementation_relationship_links_impl_to_contract() -> None:
     encoded_index = index(field_bytes(2, document))
     found = edges(
         encoded_index,
-        FrozenOrderedDict((("impl.py", IMPL_SRC),)),
+        FrozenOrderedDict(("impl.py", IMPL_SRC)),
     )
     assert symbol("impl.py::Book.price") in users(
         found, symbol("impl.py::Priced.price")
@@ -387,7 +385,7 @@ def test_rust_trait_impl_derived_from_symbol_names() -> None:
         ),
     )
     data = index(document)
-    found = edges(data, FrozenOrderedDict((("lib.rs", source),)))
-    assert users(found, symbol("lib.rs::Priced.price")) == FrozenOrderedSet((
-        symbol("lib.rs::Item as Priced.price"),
-    ))
+    found = edges(data, FrozenOrderedDict(("lib.rs", source)))
+    assert users(found, symbol("lib.rs::Priced.price")) == FrozenOrderedSet(
+        symbol("lib.rs::Item as Priced.price")
+    )

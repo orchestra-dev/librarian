@@ -22,7 +22,7 @@ lazy from librarian.core.digests import Digest
 lazy from librarian.core.scip import Document, Occurrence
 lazy from librarian.core.symbols import Position
 
-LOCAL_EXPRESSIONS: Final = FrozenOrderedSet[str]((
+LOCAL_EXPRESSIONS: Final = FrozenOrderedSet[str](
     "return_statement",
     "identifier",
     "attribute",
@@ -36,8 +36,8 @@ LOCAL_EXPRESSIONS: Final = FrozenOrderedSet[str]((
     "true",
     "false",
     "none",
-))
-ARGUMENT_EXPRESSIONS: Final = LOCAL_EXPRESSIONS | FrozenOrderedSet[str]((
+)
+ARGUMENT_EXPRESSIONS: Final = LOCAL_EXPRESSIONS | FrozenOrderedSet[str](
     "argument_list",
     "call",
     "generator_expression",
@@ -49,7 +49,7 @@ ARGUMENT_EXPRESSIONS: Final = LOCAL_EXPRESSIONS | FrozenOrderedSet[str]((
     "string_end",
     "escape_sequence",
     "interpolation",
-))
+)
 
 
 def _ordinary_function(node: Node) -> bool:
@@ -91,25 +91,25 @@ def _assignment_targets(
                 and _local_expression(right, allowed=allowed)
             ):
                 if _binding(left):
-                    return FrozenList((left,))
+                    return FrozenList(left)
                 if left.type == "pattern_list" and all(
                     map(_binding, left.named_children)
                 ):
-                    return FrozenList(left.named_children)
+                    return FrozenList.of(left.named_children)
         case _:
             pass
     return FrozenList()
 
 
 def _bindings(body: Node, *, function: Node) -> Iterator[Node]:
-    statements = FrozenList(
+    statements = FrozenList.of(
         _assignment_targets(statement, allowed=LOCAL_EXPRESSIONS)
         for statement in body.named_children[:-1]
     )
     if not statements or not all(statements):
         return
-    targets = FrozenList(chain.from_iterable(statements))
-    names = FrozenOrderedSet(target.text for target in targets)
+    targets = FrozenList.of(chain.from_iterable(statements))
+    names = FrozenOrderedSet.of(target.text for target in targets)
     if len(names) == len(targets) and not any(
         part.text in names
         for child in function.named_children
@@ -159,15 +159,15 @@ def _surface(source: bytes, *, root: Node) -> bytes:
     )
 
 
-EXPRESSIONS: Final = LOCAL_EXPRESSIONS | FrozenOrderedSet[str]((
+EXPRESSIONS: Final = LOCAL_EXPRESSIONS | FrozenOrderedSet[str](
     "argument_list",
     "call",
     "keyword_argument",
     "not_operator",
     "tuple",
     "subscript",
-))
-STATEMENTS: Final = EXPRESSIONS | FrozenOrderedSet[str]((
+)
+STATEMENTS: Final = EXPRESSIONS | FrozenOrderedSet[str](
     "block",
     "expression_statement",
     "assignment",
@@ -181,7 +181,7 @@ STATEMENTS: Final = EXPRESSIONS | FrozenOrderedSet[str]((
     "class_pattern",
     "dotted_name",
     "as_pattern",
-))
+)
 READ_ACCESS: Final = 8
 
 
@@ -225,7 +225,7 @@ def _read(node: Node) -> bool:
 
 
 def _reads(body: Node) -> OrderedSet[int]:
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         node.start_byte
         for expression in _values(body)
         for node in preorder(expression)
@@ -293,7 +293,7 @@ class _Locals:
         body = function.child_by_field_name(PYTHON.body_field)
         if body is None or not _local_expression(body, allowed=STATEMENTS):
             return
-        identifiers = FrozenList(
+        identifiers = FrozenList.of(
             node for node in preorder(function) if node.type == "identifier"
         )
         names = identifiers ^ grouped(by=text)
@@ -329,7 +329,7 @@ def _projected(
     if doc.reports_error or not source.isascii() or not _valid_module(root):
         return None
     local = _Locals.of(doc)
-    bindings = FrozenOrderedDict(
+    bindings = FrozenOrderedDict.of_pairs(
         entry
         for node in root.named_children
         if _ordinary_function(node)

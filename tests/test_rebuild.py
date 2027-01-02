@@ -16,7 +16,7 @@ from tests import settings_inputs
 from tests.calls import call
 from tests.fakes import FakeApplication, FakeOpener
 
-ENVIRONMENT: Final = FrozenOrderedDict[str, str]((("LIBRARIAN_DB", "x"),))
+ENVIRONMENT: Final = FrozenOrderedDict[str, str](("LIBRARIAN_DB", "x"))
 
 
 def test_rebuild_builds_the_named_repository(
@@ -33,16 +33,16 @@ def test_rebuild_builds_the_named_repository(
         )
         == OK
     )
-    assert opener.opened == FrozenList((call("open", tmp_path, ENVIRONMENT),))
-    assert application.log.calls == FrozenList((
-        call("build_index", IndexPolicy.CLAIM),
-    ))
+    assert opener.opened == FrozenList(call("open", tmp_path, ENVIRONMENT))
+    assert application.log.calls == FrozenList(
+        call("build_index", IndexPolicy.CLAIM)
+    )
     assert not capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
     "arguments",
-    FrozenList((FrozenList(("rebuild",)), FrozenList(("rebuild", "a", "b")))),
+    FrozenList(FrozenList("rebuild"), FrozenList("rebuild", "a", "b")),
 )
 def test_rebuild_needs_one_repository(arguments: Iterable[str]) -> None:
     opener = FakeOpener(application=FakeApplication())
@@ -55,7 +55,7 @@ def test_rebuild_needs_one_repository(arguments: Iterable[str]) -> None:
 def test_rebuild_outside_a_repository_is_refused(tmp_path: Path) -> None:
     with pytest.raises(SystemExit) as stopped:
         _ = main(
-            FrozenList(("rebuild", str(tmp_path))),
+            FrozenList("rebuild", str(tmp_path)),
             environment=ENVIRONMENT,
             open_application=FakeOpener(application=None),
         )
@@ -67,7 +67,7 @@ def test_rebuild_reports_an_incomplete_installation(repo: Path) -> None:
     (info / "RECORD").unlink()
     with pytest.raises(SystemExit) as stopped:
         _ = main(
-            FrozenList(("rebuild", str(repo))),
+            FrozenList("rebuild", str(repo)),
             environment=FrozenOrderedDict[str, str](),
         )
     assert (
@@ -81,7 +81,7 @@ def test_delayed_rebuild_cannot_fall_back_to_the_parent_project(
 ) -> None:
     with pytest.raises(SystemExit) as stopped:
         _ = main(
-            FrozenList(("rebuild", str(repo / "removed"))),
+            FrozenList("rebuild", str(repo / "removed")),
             environment=FrozenOrderedDict[str, str](),
         )
     assert stopped.value.code == NOT_A_REPOSITORY

@@ -18,7 +18,7 @@ from std.collections import (
 )
 from std.effect import effect
 from std.files import FileKind, file_kind, read, renamed, unlinked, write
-from std.record import record, replace, stateful
+from std.record import amend, record, stateful, to
 from std.result import Err, FailureError, Ok, catching, raised, value
 from std.schema import camel, keyed
 
@@ -129,7 +129,7 @@ PACKAGES: Final = Json(Packages, tags=Tags.OMITTED)
 INDEX: Final = "index.scip"
 INDEXER_CACHE: Final = "librarian/indexers"
 NPM_CACHE: Final = "npm_config_cache"
-SHARED_PINS: Final = FrozenOrderedDict(
+SHARED_PINS: Final = FrozenOrderedDict.of_pairs(
     (str(pin), pin) for pin in (SCIP_PYTHON, SCIP_TYPESCRIPT)
 )
 NPM_BIN: Final = PurePosixPath("node_modules/.bin")
@@ -143,15 +143,13 @@ PATCHES: Final = "patches"
 SCIP_PYTHON_PATCH_FILE: Final = f"scip-python-{SCIP_PYTHON_TAG}.patch"
 SCIP_PYTHON_SOURCE: Final = "source"
 NPM_DOWNLOADS: Final = ".npm"
-SCIP_PYTHON_WORKSPACES: Final = FrozenList((
-    ".",
-    "packages/pyright-internal",
-    "packages/pyright-scip",
-))
+SCIP_PYTHON_WORKSPACES: Final = FrozenList(
+    ".", "packages/pyright-internal", "packages/pyright-scip"
+)
 NPM_CI: Final = "npm ci --ignore-scripts --no-audit --no-fund --loglevel=error"
 WEBPACK: Final = "npx --no-install webpack --mode production"
 SCIP_PYTHON_BUILT: Final = PurePosixPath("packages/pyright-scip")
-SCIP_PYTHON_BUNDLE: Final = FrozenList(("index.js", "dist"))
+SCIP_PYTHON_BUNDLE: Final = FrozenList("index.js", "dist")
 SCIP_PYTHON_PACKAGE: Final = PurePosixPath("node_modules/scip-python")
 SCIP_PYTHON_ENTRY: Final = NPM_BIN / "scip-python"
 EXECUTABLE: Final = 0o755
@@ -219,9 +217,9 @@ class IndexerError(SubprocessError):
 def _npm(arguments: Iterable[str], *, cwd: Path, downloads: Path) -> None:
     _ = start_process(
         Process(
-            arguments=FrozenList(arguments),
+            arguments=FrozenList.of(arguments),
             cwd=cwd,
-            environment=FrozenOrderedDict(((NPM_CACHE, str(downloads)),)),
+            environment=FrozenOrderedDict((NPM_CACHE, str(downloads))),
             output=ProcessOutput.DIAGNOSTIC,
         )
     )
@@ -305,7 +303,8 @@ def build_scip_python(_spec: IndexerPin, into: Path) -> None:
 
 
 BUILDS: Final = FrozenOrderedDict[IndexerPin, Install]((
-    (SCIP_PYTHON, build_scip_python),
+    SCIP_PYTHON,
+    build_scip_python,
 ))
 
 
@@ -377,7 +376,7 @@ class Target:
         workdir: Path,
         projection: ProjectedIndex | None,
     ) -> None:
-        installed = FrozenOrderedSet(
+        installed = FrozenOrderedSet.of(
             configuration
             for command, configuration in controls
             if configuration.files
@@ -417,7 +416,7 @@ class Target:
         )
         match split(projected):
             case ["npx", "--yes", _, *arguments] | [_, *arguments]:
-                return FrozenList(arguments)
+                return FrozenList.of(arguments)
             case _:
                 raise ValueError(command)
 
@@ -440,10 +439,7 @@ def _python_controls(
             PyrightFile(
                 python_version=config.python_version,
                 include=config.include,
-                exclude=FrozenList((
-                    "**/__pycache__",
-                    "**/node_modules",
-                ))
+                exclude=FrozenList("**/__pycache__", "**/node_modules")
                 if plan.python_files
                 else FrozenList(),
                 extra_paths=config.extra_paths,
@@ -452,10 +448,10 @@ def _python_controls(
     ).encode()
     packages = raised(PACKAGES.render(environment.packages)).encode()
     return Controls(
-        files=FrozenOrderedDict((
+        files=FrozenOrderedDict(
             (PurePosixPath(PYRIGHT_CONFIG), config_bytes),
             (PurePosixPath(ENVIRONMENT_FILE), packages),
-        )),
+        ),
         link=PurePosixPath(CHECKOUT_LINK),
     )
 
@@ -476,7 +472,7 @@ def _typescript_controls(inferred: InferredTsconfig, *, root: Path) -> Controls:
         )
     ).encode()
     return Controls(
-        files=FrozenOrderedDict(((PurePosixPath(TSCONFIG), rendered),))
+        files=FrozenOrderedDict((PurePosixPath(TSCONFIG), rendered))
     )
 
 
@@ -489,10 +485,10 @@ def _controls(
     source: Path,
     environment: PythonEnvironment,
 ) -> OrderedSequence[tuple[str, Controls]]:
-    scripts = FrozenOrderedSet(
+    scripts = FrozenOrderedSet.of(
         command
         for command in plan.commands
-        if indexer_pins((command,)) == FrozenList((SCIP_TYPESCRIPT,))
+        if indexer_pins((command,)) == FrozenList(SCIP_TYPESCRIPT)
     )
     python = (
         _python_controls(plan, source=source, environment=environment)
@@ -504,7 +500,7 @@ def _controls(
         if plan.tsconfig is not None
         else NO_CONTROLS
     )
-    return FrozenList(
+    return FrozenList.of(
         (command, typescript if command in scripts else python)
         for command in plan.commands
     )
@@ -627,9 +623,9 @@ class ProcessIndexer:
             case ["npx", "--yes", spec, *rest] | [spec, *rest] if (
                 pin := SHARED_PINS.get(spec)
             ) is not None:
-                return FrozenList((str(self.installs.tool(pin)), *rest))
+                return FrozenList(str(self.installs.tool(pin)), *rest)
             case [first, *rest]:
-                return FrozenList((first, *self._resolved(FrozenList(rest))))
+                return FrozenList(first, *self._resolved(FrozenList.of(rest)))
             case _:
                 return FrozenList()
 
@@ -640,7 +636,7 @@ class ProcessIndexer:
         root: Path,
         output: ProcessOutput,
     ) -> str:
-        items_split = FrozenList(split(command))
+        items_split = FrozenList.of(split(command))
         arguments = self._resolved(items_split)
         program, *_ = arguments
         return self.start(
@@ -667,7 +663,7 @@ class ProcessIndexer:
         if pins := indexer_pins((command,)):
             [pin] = pins
             report(f"Running {pin.name}")
-        if FrozenList(split(command)) == RUST_ARGUMENTS:
+        if FrozenList.of(split(command)) == RUST_ARGUMENTS:
             version = self._started(
                 RUST_ANALYZER_VERSION, root=root, output=ProcessOutput.CAPTURE
             ).strip()
@@ -706,7 +702,7 @@ class ProcessIndexer:
         taken: BuildSources,
         environment: PythonEnvironment,
     ) -> ProcessIndexer:
-        fresh = replace(self, projection=None)
+        fresh = amend(self, to(ProcessIndexer, projection=None))
         if (venv := self.environment.get(UV_ENVIRONMENT)) is None:
             return fresh
         match self.policy:
@@ -718,19 +714,21 @@ class ProcessIndexer:
                 return fresh
         if inputs is None:
             return fresh
-        scripts = replace(plan, commands=FrozenList(inputs.selection))
+        scripts = amend(
+            plan, to(IndexPlan, commands=FrozenList.of(inputs.selection))
+        )
         available = self._runtimes(
             root, venv=Path(venv), plan=scripts, environment=environment
         )
         projection = ProjectedIndex.prepare(
-            inputs, runtimes=FrozenList(available), reads=self.directories
+            inputs, runtimes=FrozenList.of(available), reads=self.directories
         )
         if self.policy is IndexPolicy.CLAIM and (
             projection is None
             or projection.commands.keys() != inputs.selection.keys()
         ):
             return fresh
-        return replace(fresh, projection=projection)
+        return amend(fresh, to(ProcessIndexer, projection=projection))
 
     def _runtimes(
         self,
@@ -798,7 +796,7 @@ class ProcessIndexer:
                     )
 
     def _rust_installed(self, root: Path) -> bool:
-        settings = FrozenOrderedDict((("RUSTUP_AUTO_INSTALL", "0"),))
+        settings = FrozenOrderedDict(("RUSTUP_AUTO_INSTALL", "0"))
         probe = Process(
             arguments=RUST_COMPONENTS,
             cwd=root,
@@ -898,7 +896,7 @@ class ProcessIndexer:
             ),
             output=output,
         )
-        return FrozenList(parts)
+        return FrozenList.of(parts)
 
     def index_dependency(
         self,
@@ -909,8 +907,8 @@ class ProcessIndexer:
         environment: PythonEnvironment,
         output: Path,
     ) -> None:
-        parts = replace(
-            self, workdir=output.parent, projection=None
+        parts = amend(
+            self, to(ProcessIndexer, workdir=output.parent, projection=None)
         ).index_target(
             root,
             plan=dependency_plan(dependency.name),

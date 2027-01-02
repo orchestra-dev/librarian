@@ -21,14 +21,14 @@ def indexed_package(tmp_path_factory: pytest.TempPathFactory) -> GraphStore:
 
 
 def _uses(found: GraphStore, qualname: str) -> OrderedSet[SymbolId]:
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         edge.dst for edge in found.edges_from(_sid(qualname))
     )
 
 
 @pytest.mark.parametrize(
     ("caller", "implicit"),
-    FrozenList((
+    FrozenList(
         ("build", "Plain.__init__"),
         ("make", "Data.__post_init__"),
         ("inherited", "Plain.__init__"),
@@ -73,7 +73,7 @@ def _uses(found: GraphStore, qualname: str) -> OrderedSet[SymbolId]:
         ("site_at", "Hook.at"),
         ("site_at", "Gate.at"),
         ("Station.run", "Gate.run"),
-    )),
+    ),
 )
 def test_an_implicit_call_links_its_caller_to_the_implementation(
     indexed_package: GraphStore,

@@ -64,20 +64,15 @@ COLLECTION_HOOK: Final = """
 def pytest_configure(config):
     config.addinivalue_line("python_functions", "check_*")
 """
-PYTEST: Final = FrozenList((
-    executable,
-    "-m",
-    "pytest",
-    "-q",
-    "-p",
-    "no:cacheprovider",
-))
+PYTEST: Final = FrozenList(
+    executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"
+)
 OTHER_TOOL: Final = "9.1.1"
-STALE: Final = FrozenOrderedSet((
+STALE: Final = FrozenOrderedSet(
     f"{TEST_BILLING}::test_total",
     f"{TEST_BILLING}::test_quote[items0]",
     f"{TEST_BILLING}::test_quote[items1]",
-))
+)
 SELECTED: Final = f"{TEST_OTHER}::test_selected"
 MISSING: Final = f"{TEST_OTHER}::check_missing"
 UNSTABLE_CASE: Final = f"{TEST_OTHER}::test_unstable"
@@ -159,31 +154,31 @@ def _revisions(
     yield Revision(
         name="unrelated",
         fact="add README.md",
-        edits=FrozenList((Edit(path=PASSIVE, text="# Shop\n"),)),
+        edits=FrozenList(Edit(path=PASSIVE, text="# Shop\n")),
     )
     yield Revision(
         name="body",
         fact="shop/billing.py changes price to add 1",
-        edits=FrozenList((
+        edits=FrozenList(
             Edit(
                 path=BILLING,
                 text=billing.replace(
                     'return item * rate("vat")', 'return item * rate("vat") + 1'
                 ),
-            ),
-        )),
+            )
+        ),
     )
     yield Revision(
         name="signature",
         fact="shop/billing.py requires a keyword argument in price",
-        edits=FrozenList((
+        edits=FrozenList(
             Edit(
                 path=BILLING,
                 text=billing.replace(
                     "def price(item: float)", "def price(*, item: float)"
                 ),
-            ),
-        )),
+            )
+        ),
     )
     yield Revision(
         name="restore-code", fact="restore baseline source", restore=baseline
@@ -191,33 +186,33 @@ def _revisions(
     yield Revision(
         name="declared-vat",
         fact="shop/rates.json changes VAT from 1.25 to 1.50",
-        edits=FrozenList((Edit(path=RATES, text='{"vat": 1.50}\n'),)),
+        edits=FrozenList(Edit(path=RATES, text='{"vat": 1.50}\n')),
     )
     yield Revision(name="revert-vat", fact="restore VAT 1.25", restore=baseline)
     yield Revision(
         name="removed-test",
         fact="remove tests/test_other.py",
-        edits=FrozenList((Edit(path=TEST_OTHER, text=None),)),
+        edits=FrozenList(Edit(path=TEST_OTHER, text=None)),
     )
     yield Revision(
         name="shadowed-import",
         fact="add tests/policy.py ahead of root policy.py during pytest import",
         restore=baseline,
-        edits=FrozenList((Edit(path=SHADOW, text="SCALE = 4\n"),)),
+        edits=FrozenList(Edit(path=SHADOW, text="SCALE = 4\n")),
     )
     yield Revision(
         name="collection-config",
         fact="pyproject.toml collects check_* in addition to test_*",
         restore=baseline,
-        edits=FrozenList((
+        edits=FrozenList(
             Edit(
                 path=PYPROJECT,
                 text=config.replace(
                     'testpaths = ["tests"]',
                     'testpaths = ["tests"]\npython_functions = ["test_*", "check_*"]',
                 ),
-            ),
-        )),
+            )
+        ),
     )
     yield Revision(
         name="restore-config",
@@ -227,7 +222,7 @@ def _revisions(
     yield Revision(
         name="tool",
         fact=f"run pytest {OTHER_TOOL} in uv overlay",
-        command=FrozenList((
+        command=FrozenList(
             "uv",
             "run",
             "--frozen",
@@ -237,33 +232,33 @@ def _revisions(
             f"pytest=={OTHER_TOOL}",
             "python",
             *PYTEST[1:],
-        )),
+        ),
     )
     yield Revision(name="revert-tool", fact="restore the locked pytest version")
     yield Revision(
         name="uncertain",
         fact="declare test_lazy_second always-run",
         restore=baseline,
-        edits=FrozenList((
+        edits=FrozenList(
             Edit(
                 path=PYPROJECT,
                 text=f'{config}\nalways = ["{TEST_OTHER}::test_lazy_second"]\n',
-            ),
-        )),
+            )
+        ),
     )
     yield Revision(
         name="flaky",
         fact="pytest runs test_unstable against alternating untracked marker state",
         restore=baseline,
-        edits=FrozenList((Edit(path=TEST_OTHER, text=other + UNSTABLE),)),
+        edits=FrozenList(Edit(path=TEST_OTHER, text=other + UNSTABLE)),
     )
     yield Revision(
         name="incomparable",
         fact="pytest aborts collection on import error in tests/test_other.py",
         restore=baseline,
-        edits=FrozenList((
-            Edit(path=TEST_OTHER, text="import nonexistent_replay_module\n"),
-        )),
+        edits=FrozenList(
+            Edit(path=TEST_OTHER, text="import nonexistent_replay_module\n")
+        ),
     )
 
 
@@ -289,9 +284,9 @@ def _line(revision: Revision, step: Replayed) -> str:
     reasons = "; ".join(
         f"{node} [{reason}]" for node, reason in step.uncertain.items()
     )
-    candidates = FrozenOrderedSet(case.function for case in step.fresh.cases)
-    reused = FrozenOrderedSet(case.function for case in step.reused)
-    ran = FrozenOrderedSet(case.function for case in step.executed.cases)
+    candidates = FrozenOrderedSet.of(case.function for case in step.fresh.cases)
+    reused = FrozenOrderedSet.of(case.function for case in step.reused)
+    ran = FrozenOrderedSet.of(case.function for case in step.executed.cases)
     return (
         f"{revision.name} {step.commit[:12]} | {revision.fact}\n"
         f"  pytest {step.fresh.version}, status incremental/fresh {step.keyed_status}/{step.full_status}\n"
@@ -328,9 +323,9 @@ def _context(project: Path, root: Path) -> Context:
     value(
         _edits(
             Path(repository.path),
-            FrozenList((
-                Edit(path=Path("info/exclude"), text=".replay-toggle\n"),
-            )),
+            FrozenList(
+                Edit(path=Path("info/exclude"), text=".replay-toggle\n")
+            ),
         )
         > run
     )
@@ -342,10 +337,10 @@ def _context(project: Path, root: Path) -> Context:
         environment=ReplayEnvironment(
             project=project,
             variables=FrozenOrderedDict.of(replay_environment())
-            | FrozenOrderedDict((
+            | FrozenOrderedDict(
                 ("SHOP_MODE", "ordinary"),
                 ("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1"),
-            )),
+            ),
         ),
     )
 
@@ -353,7 +348,7 @@ def _context(project: Path, root: Path) -> Context:
 def _protected(context: Context) -> Iterator[tuple[str, Replayed]]:
     tree = context.scratch.tree
     other = _read(tree, TEST_OTHER)
-    edits = FrozenList((
+    edits = FrozenList(
         Edit(path=Path("policy.py"), text="SCALE = 3\n"),
         Edit(
             path=TEST_OTHER,
@@ -369,7 +364,7 @@ def check_extra() -> None:
     assert True
 """,
         ),
-    ))
+    )
     baseline = _revision(
         context,
         Revision(
@@ -392,13 +387,13 @@ def _undeclared(context: Context, *, label: str) -> Replayed:
         Revision(
             name=f"{label}-baseline",
             fact="remove vat data declaration before the baseline",
-            edits=FrozenList((
+            edits=FrozenList(
                 Edit(
                     path=PYPROJECT,
                     text=_read(tree, PYPROJECT).replace(DECLARATION, ""),
                 ),
                 Edit(path=Path("tests/conftest.py"), text=COLLECTION_HOOK),
-            )),
+            ),
         ),
     )
 
@@ -409,7 +404,7 @@ def _vat(context: Context, *, label: str) -> Replayed:
         Revision(
             name=f"{label}-vat",
             fact="only shop/rates.json changes, to VAT 1.50",
-            edits=FrozenList((Edit(path=RATES, text='{"vat": 1.50}\n'),)),
+            edits=FrozenList(Edit(path=RATES, text='{"vat": 1.50}\n')),
         ),
     )
 
@@ -420,16 +415,16 @@ def _audited(context: Context) -> bool:
     if context.keys is None:
         return False
     explanations = context.keys.analysis.explain(audit.units)
-    rejected = FrozenOrderedSet(
+    rejected = FrozenOrderedSet.of(
         test
         for detail in explanations.values()
         for test in detail.rejected_tests()
     )
-    if rejected != FrozenOrderedSet(
+    if rejected != FrozenOrderedSet.of(
         unit for unit, finding in audit.units.items() if finding.undeclared
     ):
         return False
-    unmodeled = FrozenOrderedSet(
+    unmodeled = FrozenOrderedSet.of(
         (node_id(unit.subject.test.id), str(path))
         for unit, finding in audit.units.items()
         if isinstance(unit.subject, TestCase)
@@ -440,17 +435,16 @@ def _audited(context: Context) -> bool:
             f"  Rejected a previous match for {test} after reading {path}\n"
         )
     after = _vat(context, label="audited")
-    billing = FrozenOrderedSet((
-        f"{TEST_BILLING}::test_total",
-        f"{TEST_BILLING}::test_quote",
-    ))
+    billing = FrozenOrderedSet(
+        f"{TEST_BILLING}::test_total", f"{TEST_BILLING}::test_quote"
+    )
     return (
         not audit.gaps
         and baseline.comparison.agrees
         and unmodeled
-        == FrozenOrderedSet((test, str(RATES)) for test in billing)
+        == FrozenOrderedSet.of((test, str(RATES)) for test in billing)
         and after.comparison.agrees
-        and FrozenOrderedSet(case.function for case in after.executed.cases)
+        and FrozenOrderedSet.of(case.function for case in after.executed.cases)
         == billing
         and len(after.reused) == SHOP_CASES - len(STALE)
         and after.failed == STALE
@@ -466,22 +460,22 @@ def _unsafe(context: Context) -> Iterator[Replayed]:
         Revision(
             name="unsafe-inventory",
             fact="add failing test_selected and check_missing, collected only via the pytest configuration hook",
-            edits=FrozenList((
+            edits=FrozenList(
                 Edit(
                     path=TEST_OTHER,
                     text=_read(tree, TEST_OTHER) + CONTROL_TESTS,
-                ),
-            )),
+                )
+            ),
         ),
     )
 
 
 def _unsafe_detected(vat: Replayed, mixed: Replayed) -> bool:
     return (
-        FrozenOrderedSet(vat.comparison.stale) == STALE
+        FrozenOrderedSet.of(vat.comparison.stale) == STALE
         and len(vat.reused) == SHOP_CASES
         and not vat.executed.cases
-        and FrozenOrderedSet(mixed.comparison.stale) == STALE
+        and FrozenOrderedSet.of(mixed.comparison.stale) == STALE
         and mixed.comparison.missing == (MISSING,)
         and any(
             case.node == SELECTED and case.outcome is Outcome.FAILED
@@ -500,7 +494,7 @@ def _scenario(steps: OrderedMapping[str, Replayed], name: str) -> Replayed:
 
 
 def _expected(steps: OrderedMapping[str, Replayed]) -> bool:
-    stable = FrozenList(
+    stable = FrozenList.of(
         step
         for name, step in steps.items()
         if name not in {"flaky", "incomparable"}
@@ -525,7 +519,7 @@ def _expected(steps: OrderedMapping[str, Replayed]) -> bool:
         and len(_scenario(steps, "removed-test").fresh.cases)
         == AFTER_REMOVAL_CASES
         and _scenario(steps, "shadowed-import").failed
-        == FrozenOrderedSet((f"{TEST_OTHER}::test_policy",))
+        == FrozenOrderedSet(f"{TEST_OTHER}::test_policy")
         and len(_scenario(steps, "collection-config").fresh.cases)
         == len(_scenario(steps, "baseline").fresh.cases) + 1
         and _runner_expected(steps)
@@ -556,7 +550,7 @@ def main(project: Path) -> int:
         vat, mixed = _unsafe(_context(project, root / "unsafe"))
         audited = _audited(_context(project, root / "audited"))
         protected = _protected(_context(project, root / "protected"))
-        steps = FrozenOrderedDict(protected)
+        steps = FrozenOrderedDict.of_pairs(protected)
     valid = _unsafe_detected(vat, mixed) and audited and _expected(steps)
     _ = stdout.write(f"Correctness checks {'passed' if valid else 'failed'}\n")
     return 0 if valid else 1

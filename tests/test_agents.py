@@ -2,7 +2,7 @@ from typing import Final
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 
 from librarian.core.agents import (
     AgentName,
@@ -45,11 +45,9 @@ def test_librarian_agent_wins_then_the_subagent_then_the_session() -> None:
 
 @pytest.mark.parametrize(
     ("agent", "name"),
-    FrozenList((
-        (Named(name=AgentName("a")), "a"),
-        (Session(id=S), "s"),
-        (LANE, "s/x"),
-    )),
+    FrozenList(
+        (Named(name=AgentName("a")), "a"), (Session(id=S), "s"), (LANE, "s/x")
+    ),
 )
 def test_a_name_joins_the_session_and_the_subagent(
     agent: Named | Session | Subagent,
@@ -58,27 +56,31 @@ def test_a_name_joins_the_session_and_the_subagent(
     assert name_of(agent) == name
 
 
-@pytest.mark.parametrize("committer", FrozenList((Session(id=S), LANE)))
+@pytest.mark.parametrize("committer", FrozenList(Session(id=S), LANE))
 def test_a_session_owns_its_subagents_holds_in_its_worktree_only(
     committer: Session | Subagent,
 ) -> None:
     owner = owner_of(committer, worktree=HERE)
     assert owns(owner, held=HELD)
-    assert not owns(owner, held=replace(HELD, worktree=THERE))
+    assert not owns(owner, held=amend(HELD, to(Held, worktree=THERE)))
     assert not owns(
         owner,
-        held=replace(HELD, holder=Subagent(session=SessionId("t"), agent="x")),
+        held=amend(
+            HELD, to(Held, holder=Subagent(session=SessionId("t"), agent="x"))
+        ),
     )
     assert not owns(
-        owner, held=replace(HELD, holder=Named(name=AgentName("s")))
+        owner, held=amend(HELD, to(Held, holder=Named(name=AgentName("s"))))
     )
     assert owns(
         owner,
-        held=replace(HELD, holder=Named(name=AgentName("issue"), session=S)),
+        held=amend(
+            HELD, to(Held, holder=Named(name=AgentName("issue"), session=S))
+        ),
     )
 
 
 def test_a_named_committer_owns_its_named_holds_anywhere() -> None:
     owner = owner_of(Named(name=AgentName("s/x")), worktree=THERE)
     assert owns(owner, held=HELD)
-    assert not owns(owner, held=replace(HELD, holder=Session(id=S)))
+    assert not owns(owner, held=amend(HELD, to(Held, holder=Session(id=S))))

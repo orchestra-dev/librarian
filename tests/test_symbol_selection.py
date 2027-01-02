@@ -4,7 +4,7 @@ lazy from pathlib import Path
 
 from hypothesis import given, strategies
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 lazy from std.collections import OrderedSequence, OrderedSet
 
 from librarian.core.digests import Digest
@@ -60,16 +60,15 @@ from tests.support import (
 lazy from librarian.core.keys import Key
 
 TREE: Final = file_tree(
-    FrozenList(
+    FrozenList.of(
         repo_path(text)
         for text in ("src/a.py", "src/b.py", "lib/c.py", "tests/test_a.py")
     )
 )
-CALLS: Final = FrozenOrderedSet[EdgeKind]((EdgeKind.CALL,))
-CALLS_AND_TYPES: Final = FrozenOrderedSet[EdgeKind]((
-    EdgeKind.CALL,
-    EdgeKind.TYPE,
-))
+CALLS: Final = FrozenOrderedSet[EdgeKind](EdgeKind.CALL)
+CALLS_AND_TYPES: Final = FrozenOrderedSet[EdgeKind](
+    EdgeKind.CALL, EdgeKind.TYPE
+)
 
 
 def _symbol(text: str) -> Function:
@@ -99,19 +98,19 @@ def _edge(src: Symbol, dst: Symbol, kind: EdgeKind) -> Edge:
 _IMPORTS: Final = import_graph(FrozenList(), tree=TREE)
 GRAPH: Final = Graph.of(
     _IMPORTS,
-    symbols=FrozenList((RUN, HELPER, LEAF, MODEL, TEST_RUN)),
-    edges=FrozenList((
+    symbols=FrozenList(RUN, HELPER, LEAF, MODEL, TEST_RUN),
+    edges=FrozenList(
         _edge(RUN, HELPER, EdgeKind.CALL),
         _edge(HELPER, LEAF, EdgeKind.CALL),
         _edge(HELPER, MODEL, EdgeKind.TYPE),
         _edge(TEST_RUN, RUN, EdgeKind.CALL),
-    )),
+    ),
 )
 EVERYTHING: Final = all_symbols(TREE)
 
 
 def _selected(selection: Selection) -> FrozenList[Node]:
-    return FrozenList(select(selection, tree=TREE, graph=GRAPH))
+    return FrozenList.of(select(selection, tree=TREE, graph=GRAPH))
 
 
 def _file(text: str) -> File:
@@ -119,12 +118,12 @@ def _file(text: str) -> File:
 
 
 def test_one_selects_the_symbol() -> None:
-    assert _selected(One(symbol=HELPER)) == FrozenList((HELPER,))
+    assert _selected(One(symbol=HELPER)) == FrozenList(HELPER)
 
 
 def test_one_selects_the_current_symbol_with_its_id() -> None:
-    stale = replace(HELPER, body=Digest("old"))
-    assert _selected(One(symbol=stale)) == FrozenList((HELPER,))
+    stale = amend(HELPER, to(Function, body=Digest("old")))
+    assert _selected(One(symbol=stale)) == FrozenList(HELPER)
 
 
 def _named(module: str, qualname: str) -> Named:
@@ -135,12 +134,12 @@ def _named(module: str, qualname: str) -> Named:
 
 def test_named_selects_the_symbol_its_module_and_qualname_name() -> None:
     assert _selected(_named("lib.c", "Model")) == _selected(One(symbol=MODEL))
-    assert _selected(_named("a", "run")) == FrozenList((RUN,))
+    assert _selected(_named("a", "run")) == FrozenList(RUN)
 
 
 def test_named_finds_a_method_in_a_package_module() -> None:
     tree = file_tree(
-        FrozenList(
+        FrozenList.of(
             repo_path(text)
             for text in ("src/pkg/__init__.py", "src/pkg/mod/__init__.py")
         )
@@ -149,12 +148,12 @@ def test_named_finds_a_method_in_a_package_module() -> None:
     imports = import_graph(FrozenList(), tree=tree)
     graph = Graph.of(
         imports,
-        symbols=FrozenList((method,)),
+        symbols=FrozenList(method),
         edges=FrozenList(),
     )
     assert select(
         _named("pkg.mod", "Class.method"), tree=tree, graph=graph
-    ) == FrozenOrderedSet((method,))
+    ) == FrozenOrderedSet(method)
 
 
 def _closure_keys(seed: Selection) -> FrozenList[Key]:
@@ -164,14 +163,14 @@ def _closure_keys(seed: Selection) -> FrozenList[Key]:
         files=FrozenOrderedDict(),
         pins=PINS,
     )
-    reads = FrozenList(
+    reads = FrozenList.of(
         Read(selection=Closure(step=step), aspect=Aspect.BODY)
         for step in (
             Dependencies(of=seed),
             Uses(of=seed, within=EVERYTHING, kinds=CALLS),
         )
     )
-    return FrozenList(read_digests(reads, snapshot=snapshot).values())
+    return FrozenList.of(read_digests(reads, snapshot=snapshot).values())
 
 
 def test_a_closure_from_a_name_keys_like_the_closure_from_its_symbol() -> None:
@@ -180,67 +179,64 @@ def test_a_closure_from_a_name_keys_like_the_closure_from_its_symbol() -> None:
 
 def test_a_name_that_resolves_nowhere_is_reported() -> None:
     missing = _named("lib.c", "absent")
-    selection = Union(parts=FrozenList((One(symbol=RUN), missing)))
+    selection = Union(parts=FrozenList(One(symbol=RUN), missing))
     assert _selected(missing) == FrozenList()
-    assert unknown_names(selection, graph=GRAPH) == FrozenList((
-        UnknownName(name=missing),
-    ))
+    assert unknown_names(selection, graph=GRAPH) == FrozenList(
+        UnknownName(name=missing)
+    )
     assert not unknown_names(_named("a", "run"), graph=GRAPH)
 
 
 def test_defines_selects_the_symbols_of_the_files() -> None:
-    assert _selected(Defines(of=Exactly(file=_file("lib/c.py")))) == FrozenList((
-        LEAF,
-        MODEL,
-    ))
+    assert _selected(Defines(of=Exactly(file=_file("lib/c.py")))) == FrozenList(
+        LEAF, MODEL
+    )
 
 
 def test_defined_in_selects_the_files_of_the_symbols() -> None:
     assert _selected(
-        DefinedIn(
-            of=Union(parts=FrozenList((One(symbol=RUN), One(symbol=LEAF))))
-        )
-    ) == FrozenList((_file("lib/c.py"), _file("src/a.py")))
+        DefinedIn(of=Union(parts=FrozenList(One(symbol=RUN), One(symbol=LEAF))))
+    ) == FrozenList(_file("lib/c.py"), _file("src/a.py"))
 
 
 def test_uses_takes_one_step() -> None:
     assert _selected(
         Uses(of=One(symbol=RUN), within=EVERYTHING, kinds=CALLS)
-    ) == FrozenList((HELPER,))
+    ) == FrozenList(HELPER)
 
 
 def test_a_closure_of_uses_follows_edges_of_the_kinds_transitively() -> None:
     assert _selected(
         Closure(step=Uses(of=One(symbol=RUN), within=EVERYTHING, kinds=CALLS))
-    ) == (FrozenList((LEAF, HELPER)))
+    ) == (FrozenList(LEAF, HELPER))
     assert _selected(
         Closure(
             step=Uses(
                 of=One(symbol=RUN), within=EVERYTHING, kinds=CALLS_AND_TYPES
             )
         )
-    ) == (FrozenList((LEAF, MODEL, HELPER)))
+    ) == (FrozenList(LEAF, MODEL, HELPER))
 
 
 def test_a_closure_of_uses_stays_inside_within() -> None:
     within = Defines(of=Under(directory=tracked_directory(TREE, "src")))
     assert _selected(
         Closure(step=Uses(of=One(symbol=TEST_RUN), within=within, kinds=CALLS))
-    ) == (FrozenList((RUN, HELPER)))
+    ) == (FrozenList(RUN, HELPER))
 
 
 def test_a_closure_of_uses_stays_inside_a_directory_of_another_tree() -> None:
-    other = file_tree(FrozenList((repo_path("src/a.py"),)))
+    other = file_tree(FrozenList(repo_path("src/a.py")))
     within = Defines(of=Under(directory=tracked_directory(other, "src")))
     assert _selected(
         Closure(step=Uses(of=One(symbol=TEST_RUN), within=within, kinds=CALLS))
-    ) == (FrozenList((RUN,)))
+    ) == (FrozenList(RUN))
 
 
 def test_used_by_takes_one_step() -> None:
     assert _selected(
         UsedBy(of=One(symbol=LEAF), within=EVERYTHING, kinds=CALLS)
-    ) == FrozenList((HELPER,))
+    ) == FrozenList(HELPER)
 
 
 def test_a_closure_of_used_by_follows_edges_backwards() -> None:
@@ -248,7 +244,7 @@ def test_a_closure_of_used_by_follows_edges_backwards() -> None:
         Closure(
             step=UsedBy(of=One(symbol=LEAF), within=EVERYTHING, kinds=CALLS)
         )
-    ) == (FrozenList((RUN, HELPER, TEST_RUN)))
+    ) == (FrozenList(RUN, HELPER, TEST_RUN))
     assert _selected(
         Closure(
             step=UsedBy(of=One(symbol=MODEL), within=EVERYTHING, kinds=CALLS)
@@ -261,13 +257,13 @@ def _generated_graph(edges: Iterable[Edge]) -> Graph:
     return Graph.of(
         imports,
         symbols=SYMBOLS,
-        edges=FrozenList(edges),
+        edges=FrozenList.of(edges),
     )
 
 
-SYMBOLS: Final = FrozenList((RUN, HELPER, LEAF, MODEL, TEST_RUN))
+SYMBOLS: Final = FrozenList(RUN, HELPER, LEAF, MODEL, TEST_RUN)
 type SymbolStep = Uses | UsedBy
-STEPS: Final[OrderedSequence[type[SymbolStep]]] = FrozenList((Uses, UsedBy))
+STEPS: Final[OrderedSequence[type[SymbolStep]]] = FrozenList(Uses, UsedBy)
 RANDOM_EDGE: Final = strategies.builds(
     _edge,
     strategies.sampled_from(SYMBOLS),
@@ -279,7 +275,7 @@ RANDOM_GRAPHS: Final = strategies.lists(RANDOM_EDGE).map(_generated_graph)
 
 def _of_symbols(symbols: OrderedSet[Node]) -> Selection:
     return Union(
-        parts=FrozenList(One(symbol=found) for found in symbols_of(symbols))
+        parts=FrozenList.of(One(symbol=found) for found in symbols_of(symbols))
     )
 
 
@@ -290,19 +286,19 @@ def _repeated(
 ) -> FrozenOrderedSet[Node]:
     grown = select(
         Union(
-            parts=FrozenList((
+            parts=FrozenList(
                 _of_symbols(reached),
                 step(
                     of=_of_symbols(reached),
                     within=EVERYTHING,
                     kinds=CALLS_AND_TYPES,
                 ),
-            ))
+            )
         ),
         tree=TREE,
         graph=graph,
     )
-    if grown == FrozenOrderedSet(reached):
+    if grown == FrozenOrderedSet.of(reached):
         return grown
     return _repeated(grown, step, graph)
 
@@ -323,7 +319,7 @@ def test_a_closure_repeats_its_step_to_a_fixed_point(
     step: type[SymbolStep],
 ) -> None:
     once = step(
-        of=Union(parts=FrozenList(One(symbol=seed) for seed in seeds)),
+        of=Union(parts=FrozenList.of(One(symbol=seed) for seed in seeds)),
         within=EVERYTHING,
         kinds=CALLS_AND_TYPES,
     )
@@ -332,13 +328,13 @@ def test_a_closure_repeats_its_step_to_a_fixed_point(
     )
 
 
-FILES: Final = FrozenList(
+FILES: Final = FrozenList.of(
     node for node in TREE.nodes.values() if isinstance(node, File)
 )
 SECOND_IMPORTS: Final = import_graph(FrozenList(), tree=TREE)
 DEFINED: Final = Graph.of(
     SECOND_IMPORTS,
-    symbols=FrozenList(
+    symbols=FrozenList.of(
         found
         for file in FILES
         for found in extract(file.path, source=b"").values()
@@ -354,14 +350,14 @@ SECOND_SEQUENCES: Final = strategies.lists(strategies.sampled_from(FILES))
 def test_defined_in_defines_gives_back_the_files(
     chosen: Iterable[File],
 ) -> None:
-    files = Union(parts=FrozenList(Exactly(file=file) for file in chosen))
+    files = Union(parts=FrozenList.of(Exactly(file=file) for file in chosen))
     assert select(
         DefinedIn(of=Defines(of=files)), tree=TREE, graph=DEFINED
     ) == select(files, tree=TREE, graph=DEFINED)
 
 
 def _ids(nodes: OrderedSet[Node]) -> OrderedSequence[SymbolId]:
-    return FrozenList(found.id for found in symbols_of(nodes))
+    return FrozenList.of(found.id for found in symbols_of(nodes))
 
 
 def test_a_refreshed_repo_selects_what_its_functions_call(
@@ -376,14 +372,14 @@ def test_a_refreshed_repo_selects_what_its_functions_call(
         kinds=CALLS,
     )
     used = select(uses, tree=tree, graph=graph)
-    assert _ids(used) == FrozenList((symbol("b.py::helper"),))
+    assert _ids(used) == FrozenList(symbol("b.py::helper"))
     assert files_of(select(DefinedIn(of=uses), tree=tree, graph=graph)) == (
-        FrozenOrderedSet((tracked_file(tree, "b.py"),))
+        FrozenOrderedSet(tracked_file(tree, "b.py"))
     )
 
 
 def _unparsed(selection: Selection, *errors: str) -> Unparsed | None:
-    new_errors = FrozenOrderedSet(map(repo_path, errors))
+    new_errors = FrozenOrderedSet.of(map(repo_path, errors))
     return unparsed_in(
         selection,
         errors=new_errors,
@@ -401,9 +397,9 @@ def test_a_selection_reaching_a_file_with_a_syntax_error_is_unparsed() -> None:
             step=Uses(kinds=ALL_KINDS, of=One(symbol=RUN), within=EVERYTHING)
         ),
     )
-    assert FrozenList(
+    assert FrozenList.of(
         _unparsed(selection, "lib/c.py") for selection in selections
-    ) == FrozenList((unparsed,) * 3)
+    ) == FrozenList.of((unparsed,) * 3)
 
 
 def test_a_selection_away_from_the_syntax_errors_is_parsed() -> None:
@@ -416,6 +412,6 @@ def test_a_selection_away_from_the_syntax_errors_is_parsed() -> None:
             )
         ),
     )
-    assert FrozenList(
+    assert FrozenList.of(
         _unparsed(selection, "lib/c.py") for selection in selections
-    ) == FrozenList((None,) * 3)
+    ) == FrozenList.of((None,) * 3)

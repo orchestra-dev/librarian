@@ -97,18 +97,18 @@ def _stamp(data: stat_result | None, meta: stat_result | None) -> str:
 @do
 def _stamps(entries: Entries) -> Steps[FrozenOrderedDict[Path, str], Never]:
     data = yield from observed(
-        FrozenOrderedDict(
+        FrozenOrderedDict.of_pairs(
             (str(entry), files.data) for entry, files in entries.items()
         ),
         read=FILE_STAT,
     )
     meta = yield from observed(
-        FrozenOrderedDict(
+        FrozenOrderedDict.of_pairs(
             (str(entry), files.meta) for entry, files in entries.items()
         ),
         read=FILE_STAT,
     )
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (entry, _stamp(data.get(name), meta.get(name)))
         for entry in entries
         for name in (str(entry),)
@@ -124,13 +124,13 @@ def _nodes(
     known = _REMEMBERED.nodes
     if known is not None and known.selected == selected:
         return known.found
-    present = FrozenOrderedDict(
+    present = FrozenOrderedDict.of_pairs(
         (str(entry), files.data)
         for entry, files in entries.items()
         if selected.get(entry, NO_INDEX) != NO_INDEX
     )
     data = yield from observed(present, read=FILE_BYTES)
-    found = FrozenOrderedDict(
+    found = FrozenOrderedDict.of_pairs(
         (
             entry,
             _Node(
@@ -195,7 +195,7 @@ def mount_reads(
     selected = yield from _stamps(entries)
     nodes = yield from _nodes(entries, selected=selected)
     metas = yield from observed(
-        FrozenOrderedDict(
+        FrozenOrderedDict.of_pairs(
             (str(entry), files.meta)
             for entry, files in entries.items()
             if entry in nodes
@@ -205,7 +205,7 @@ def mount_reads(
     gathered = _Gathered(selected=selected, nodes=nodes, metas=metas)
     reading = map(gathered.read, entries.values())
     found = yield from effect.collected(reading)
-    return FrozenOrderedDict(found)
+    return FrozenOrderedDict.of_pairs(found)
 
 
 @do

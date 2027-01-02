@@ -34,7 +34,7 @@ class Failed:
 
     @property
     def findings(self) -> FrozenList[Finding]:
-        return FrozenList((self.first, *self.rest))
+        return FrozenList(self.first, *self.rest)
 
 
 type Outcome = Passed | Failed
@@ -67,8 +67,8 @@ type Noted = Observed | NonDeterministic
 
 
 def agreed(observed: Iterable[Observed]) -> Noted | None:
-    listed = FrozenList(observed)
-    outcomes = FrozenOrderedSet(each.outcome for each in listed)
+    listed = FrozenList.of(observed)
+    outcomes = FrozenOrderedSet.of(each.outcome for each in listed)
     match listed:
         case []:
             return None

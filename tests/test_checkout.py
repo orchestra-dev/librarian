@@ -59,13 +59,12 @@ def test_edited_and_clean_files_read_as_the_same_kind_of_blob_id(
     tree = checkout.tree()
     assert isinstance(tree, FileTree)
     digests = checkout.digests(tree, status=checkout.status())
-    contents = FrozenOrderedDict(
+    contents = FrozenOrderedDict.of_pairs(
         (str(path), found.content) for path, found in digests.items()
     )
-    assert contents == FrozenOrderedDict((
-        ("edited.py", blob_id(b"y = 2\n")),
-        ("kept.py", blob_id(b"x = 1\n")),
-    ))
+    assert contents == FrozenOrderedDict(
+        ("edited.py", blob_id(b"y = 2\n")), ("kept.py", blob_id(b"x = 1\n"))
+    )
 
 
 def test_symlink_digests_match_the_git_blob_before_and_after_staging(
@@ -109,18 +108,18 @@ def test_staged_uses_one_diff_between_head_and_index_even_after_worktree_edits(
     write_file(tmp_path, "kept.py", "x = 1\n")
     write_file(tmp_path, "old.py", "y = 1\n")
     stage(tmp_path)
-    assert FrozenList(checkout.staged()) == (
+    assert FrozenList.of(checkout.staged()) == (
         StagedFile(path=PurePosixPath("kept.py"), old=None, new=b"x = 1\n"),
         StagedFile(path=PurePosixPath("old.py"), old=None, new=b"y = 1\n"),
     )
     commit(tmp_path, "initial")
-    assert not FrozenList(checkout.staged())
+    assert not FrozenList.of(checkout.staged())
     write_file(tmp_path, "kept.py", "x = 2\n")
     write_file(tmp_path, "new.py", "z = 1\n")
     (tmp_path / "old.py").unlink()
     stage(tmp_path)
     write_file(tmp_path, "kept.py", "x = 3\n")
-    assert FrozenList(checkout.staged()) == (
+    assert FrozenList.of(checkout.staged()) == (
         StagedFile(
             path=PurePosixPath("kept.py"), old=b"x = 1\n", new=b"x = 2\n"
         ),

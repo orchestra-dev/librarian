@@ -3,7 +3,7 @@ from typing import Final
 lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core import tree, units, verification
@@ -16,7 +16,14 @@ from librarian.core.hermetic import (
 )
 from librarian.core.holds import Commit
 from librarian.core.indexers import detected, indexer_pins
-from librarian.core.keys import Indexed, Invocation, Part, Snapshot, Version
+from librarian.core.keys import (
+    Indexed,
+    Invocation,
+    Part,
+    Pins,
+    Snapshot,
+    Version,
+)
 from librarian.core.lockfiles import Configs
 from librarian.core.outcomes import Failed, Finding, Observed
 from librarian.core.selection import Exactly, Graph, Settings, import_graph
@@ -34,6 +41,7 @@ from librarian.core.units import (
     ToolName,
     Unit,
 )
+from librarian.core.verification import FileScan
 from librarian.shell.interfaces.library import Keys
 from tests.fakes import FakeApplication, FakeOpener, FakeOutcomes
 from tests.support import (
@@ -103,7 +111,7 @@ def test_plain():
 """
 
 
-TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict((
+TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict(
     (
         PYPROJECT,
         "[tool.ruff]\nline-length = 80\n\n[tool.mypy]\nstrict = true\n",
@@ -119,7 +127,7 @@ TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict((
     (LIB, LIB_TEXT),
     (MID, MID_TEXT),
     (APP, "def main(s: Shape) -> int:\n    return wrap(1)\n"),
-))
+)
 
 
 VERSION: Final = Version("0.40.0")
@@ -164,9 +172,9 @@ def graph(
     *,
     edges: OrderedSequence[Edge],
 ) -> Graph:
-    items = FrozenList(map(repo_path, texts))
+    items = FrozenList.of(map(repo_path, texts))
     tree = file_tree(items)
-    found = FrozenList(
+    found = FrozenList.of(
         each
         for path in (CODE, TEST_HELPER, TEST_OTHER, *INTERFACED)
         for each in extract(
@@ -176,16 +184,14 @@ def graph(
     imports = import_graph(FrozenList(), tree=tree)
     configs = Configs.of(
         FrozenOrderedDict((
-            (
-                repo_path(PYPROJECT),
-                toml_settings(entry(texts, PYPROJECT)),
-            ),
+            repo_path(PYPROJECT),
+            toml_settings(entry(texts, PYPROJECT)),
         ))
     )
     return Graph.of(
         imports,
         symbols=found,
-        edges=FrozenList((*EDGES, *edges)),
+        edges=FrozenList(*EDGES, *edges),
         configs=configs,
     )
 
@@ -196,15 +202,15 @@ def unit_snapshot(
     edges: OrderedSequence[Edge],
     syntax_errors: Iterable[str] = (),
 ) -> Snapshot:
-    items = FrozenList(map(repo_path, texts))
+    items = FrozenList.of(map(repo_path, texts))
     return Snapshot(
         tree=file_tree(items),
         graph=graph(texts, edges=edges),
-        files=FrozenOrderedDict(
+        files=FrozenOrderedDict.of_pairs(
             (repo_path(path), written(text)) for path, text in texts.items()
         ),
         pins=PINS,
-        syntax_errors=FrozenOrderedSet(map(repo_path, syntax_errors)),
+        syntax_errors=FrozenOrderedSet.of(map(repo_path, syntax_errors)),
     )
 
 
@@ -215,7 +221,7 @@ def open_keys(
     syntax_errors: Iterable[str] = (),
 ) -> Keys:
     snapshot = unit_snapshot(
-        FrozenOrderedDict((*TEXTS.items(), *edits)),
+        FrozenOrderedDict(*TEXTS.items(), *edits),
         edges=edges,
         syntax_errors=syntax_errors,
     )
@@ -250,9 +256,9 @@ def check(
     return Check(
         tool=Tool(name=ToolName("ast-grep"), version=version),
         rule=rule,
-        config=FrozenList((ruff(keys),)),
+        config=FrozenList(ruff(keys)),
         reach=reach,
-        invocation=Invocation(arguments=FrozenList(("ast-grep", "scan"))),
+        invocation=Invocation(arguments=FrozenList("ast-grep", "scan")),
     )
 
 
@@ -276,39 +282,48 @@ def failed() -> Observed:
 
 
 def pytest_check(keys: Keys) -> Check:
-    return replace(
+    return amend(
         check(keys, RuleTool(id=RuleId("pytest"))),
-        tool=Tool(name=ToolName("pytest"), version=Version("9.0.0")),
-        invocation=Invocation(arguments=FrozenList(("pytest",))),
-        reach=Recorded(),
+        to(
+            Check,
+            tool=Tool(name=ToolName("pytest"), version=Version("9.0.0")),
+            invocation=Invocation(arguments=FrozenList("pytest")),
+            reach=Recorded(),
+        ),
     )
 
 
 def profile_keys(*edits: tuple[str, str]) -> Keys:
     keys = open_keys(*edits)
-    plan = detected(FrozenList(TEXTS), project="profiles")
-    pins = replace(
+    plan = detected(FrozenList.of(TEXTS), project="profiles")
+    pins = amend(
         PINS,
-        index=Indexed.by(plan.commands),
-        indexers=indexer_pins(plan.commands),
-    )
-    snapshot = replace(
-        keys.session,
-        pins=pins,
-        indexed_sources=FrozenOrderedSet(
-            repo_path(path) for path in TEXTS if path.endswith(".py")
+        to(
+            Pins,
+            index=Indexed.by(plan.commands),
+            indexers=indexer_pins(plan.commands),
         ),
     )
-    return replace(keys, session=snapshot, index_plan=plan)
+    snapshot = amend(
+        keys.session,
+        to(
+            Snapshot,
+            pins=pins,
+            indexed_sources=FrozenOrderedSet.of(
+                repo_path(path) for path in TEXTS if path.endswith(".py")
+            ),
+        ),
+    )
+    return amend(keys, to(Keys, session=snapshot, index_plan=plan))
 
 
 def runner_profile() -> RunnerProfile:
     return RunnerProfile(
         recipe=repo_path(LONG),
-        inputs=FrozenOrderedDict(
+        inputs=FrozenOrderedDict.of_pairs(
             (
                 effect,
-                VersionedInput(files=FrozenOrderedSet((repo_path(PRINTS),)))
+                VersionedInput(files=FrozenOrderedSet(repo_path(PRINTS)))
                 if effect is InputEffect.ENVIRONMENT
                 else FixedInput(),
             )
@@ -327,13 +342,12 @@ def file_scan(keys: Keys) -> verification.FileScan:
     rule = verification.RuleSelection(definition=file_rule(keys, PRINTS))
     return verification.FileScan(
         check=check(keys, file_rule(keys, LONG)),
-        files=FrozenOrderedSet(
+        files=FrozenOrderedSet.of(
             tracked_file(keys.tree, path) for path in SUBJECTS
         ),
-        rules=FrozenOrderedDict((
-            (RuleId("left"), rule),
-            (RuleId("right"), rule),
-        )),
+        rules=FrozenOrderedDict(
+            (RuleId("left"), rule), (RuleId("right"), rule)
+        ),
     )
 
 
@@ -350,8 +364,11 @@ def controlled_requests(
     profile: RunnerProfile,
 ) -> FrozenOrderedDict[str, verification.Request]:
     scan = file_scan(keys)
-    controlled = replace(scan, check=replace(scan.check, execution=profile))
-    return FrozenOrderedDict(((CHECK_NAME, controlled),))
+    controlled = amend(
+        scan,
+        to(FileScan, check=amend(scan.check, to(Check, execution=profile))),
+    )
+    return FrozenOrderedDict((CHECK_NAME, controlled))
 
 
 def pytest_requests(
@@ -362,10 +379,10 @@ def pytest_requests(
 ) -> FrozenOrderedDict[str, verification.Request]:
     test = entry(keys.session.graph.by_id, symbol(f"{TEST_HELPER}::test_plain"))
     unit = Unit(
-        check=replace(pytest_check(keys), execution=profile),
+        check=amend(pytest_check(keys), to(Check, execution=profile)),
         subject=units.TestCase(test=test, case=case),
     )
     request = verification.Target(
         scope=verification.ScopeName("plain"), unit=unit
     )
-    return FrozenOrderedDict(((CHECK_NAME, FrozenList((request,))),))
+    return FrozenOrderedDict((CHECK_NAME, FrozenList(request)))

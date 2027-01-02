@@ -36,22 +36,22 @@ def _matches(
         case ([], []):
             return True
         case ([first, *rest], _) if first == ANY_DEPTH:
-            remaining = FrozenList(rest)
+            remaining = FrozenList.of(rest)
             return any(
                 _matches(
                     remaining,
-                    parts=FrozenList(parts[start:]),
+                    parts=FrozenList.of(parts[start:]),
                     reading=reading,
                 )
                 for start in range(len(parts) + 1)
             )
         case ([first, *rest], _):
-            remaining = FrozenList(rest)
+            remaining = FrozenList.of(rest)
             return any(
                 fnmatchcase(SEPARATOR.join(parts[:width]), first)
                 and _matches(
                     remaining,
-                    parts=FrozenList(parts[width:]),
+                    parts=FrozenList.of(parts[width:]),
                     reading=reading,
                 )
                 for width in _widths(reading, count=len(parts))
@@ -61,7 +61,9 @@ def _matches(
 
 
 def _anchored(glob: str, *, base: str) -> FrozenList[str]:
-    return FrozenList(normalized(f"{base}{SEPARATOR}{glob}").split(SEPARATOR))
+    return FrozenList.of(
+        normalized(f"{base}{SEPARATOR}{glob}").split(SEPARATOR)
+    )
 
 
 def _patterns(
@@ -72,14 +74,14 @@ def _patterns(
 ) -> FrozenList[FrozenList[str]]:
     match reading:
         case Reading.WIDE if glob.startswith(NEGATION):
-            return FrozenList((FrozenList((ANY_DEPTH,)),))
+            return FrozenList(FrozenList(ANY_DEPTH))
         case Reading.WIDE if SEPARATOR not in glob:
-            return FrozenList((
+            return FrozenList(
                 _anchored(glob, base=base),
                 _anchored(f"{ANY_DEPTH}{SEPARATOR}{glob}", base=base),
-            ))
+            )
         case Reading.WIDE | Reading.SEGMENTS:
-            return FrozenList((_anchored(glob, base=base),))
+            return FrozenList(_anchored(glob, base=base))
         case _:
             assert_never(reading)
 
@@ -91,7 +93,7 @@ def globbed(
     globs: Iterable[str],
     reading: Reading,
 ) -> bool:
-    segments = FrozenList(parts)
+    segments = FrozenList.of(parts)
     return any(
         _matches(pattern, parts=segments, reading=reading)
         for glob in globs

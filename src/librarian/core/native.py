@@ -22,15 +22,15 @@ LIBRARY: Final = re.compile(rf"({SONAME}) => ({LIB}/{DIRECTORIES}\1){ADDRESS}")
 def shared_objects(
     trace: bytes,
 ) -> FrozenOrderedDict[PurePosixPath, PurePosixPath] | None:
-    match lines := FrozenList(
+    match lines := FrozenList.of(
         line.strip()
         for line in trace.decode("ascii", errors="replace").splitlines()
     ):
         case [first, *rest] if VIRTUAL.fullmatch(first):
-            entries = FrozenList(rest)
+            entries = FrozenList.of(rest)
         case _:
             entries = lines
-    match FrozenList(
+    match FrozenList.of(
         PurePosixPath(match.group(1))
         for line in entries
         if (match := INTERPRETER.fullmatch(line))
@@ -39,19 +39,18 @@ def shared_objects(
             pass
         case _:
             return None
-    libraries = FrozenList(
+    libraries = FrozenList.of(
         PurePosixPath(match.group(2))
         for line in entries
         if (match := LIBRARY.fullmatch(line))
     )
-    names = FrozenOrderedSet(path.name for path in libraries)
+    names = FrozenOrderedSet.of(path.name for path in libraries)
     if (
         not names
         or len(names) != len(libraries)
         or len(libraries) + 1 != len(entries)
     ):
         return None
-    return FrozenOrderedDict((
-        (interpreter, LOADER),
-        *((path, path) for path in libraries),
-    ))
+    return FrozenOrderedDict(
+        (interpreter, LOADER), *((path, path) for path in libraries)
+    )

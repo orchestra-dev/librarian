@@ -12,7 +12,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSet,
 )
-from std.record import field, replace, stateful
+from std.record import amend, field, stateful, to
 from std.result import raised
 from std.runtime import run
 
@@ -249,7 +249,7 @@ class DependencyIndexer:
         **_options: object,
     ) -> FrozenList[bytes]:
         self.log.add("index")
-        return FrozenList((self.data,))
+        return FrozenList(self.data)
 
     def index_runs(self) -> int:
         return sum(1 for each in self.log.calls if each.method == "index")
@@ -322,7 +322,7 @@ def _staged(root: Path) -> Path:
     _install(
         root,
         "std",
-        FrozenOrderedDict((
+        FrozenOrderedDict(
             ("std/__init__.py", ""),
             ("std/collections.py", COLLECTIONS),
             (BASE_FILE, BASE_MODULE),
@@ -330,20 +330,21 @@ def _staged(root: Path) -> Path:
             (TOOL_TOML, SHIPPED_TOML),
             (TOOL_JSON, SHIPPED_JSON),
             ("../../../bin/std-tool", ""),
-        )),
+        ),
         origin=_vcs(COMMIT),
     )
     _install(
         root,
         "pydantic",
         FrozenOrderedDict((
-            ("pydantic/__init__.py", "class BaseModel:\n    pass\n"),
+            "pydantic/__init__.py",
+            "class BaseModel:\n    pass\n",
         )),
     )
     _install(
         root,
         "tools",
-        FrozenOrderedDict((("tools.pth", "/elsewhere\n"),)),
+        FrozenOrderedDict(("tools.pth", "/elsewhere\n")),
         origin=EDITABLE,
     )
     stage(root)
@@ -357,10 +358,10 @@ def _opened(
     indexer: DependencyIndexer,
 ) -> Librarian:
     found = InProcessLaunch(
-        indexer=indexer, commands=FrozenList(("index",))
+        indexer=indexer, commands=FrozenList("index")
     ).opened(
         root,
-        environment=FrozenOrderedDict[str, str](((CACHE_ENV, str(cache)),)),
+        environment=FrozenOrderedDict[str, str]((CACHE_ENV, str(cache))),
     )
     assert found is not None
     _ = found.build_index()
@@ -391,18 +392,18 @@ def _closure(start: SymbolId, *, snapshot: Snapshot) -> OrderedSet[str]:
         tree=snapshot.tree,
         graph=snapshot.graph,
     )
-    return FrozenOrderedSet(str(each.id) for each in symbols_of(found))
+    return FrozenOrderedSet.of(str(each.id) for each in symbols_of(found))
 
 
 def _uses(start: SymbolId, *, snapshot: Snapshot) -> OrderedSet[SymbolId]:
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         edge.dst for edge in entry(snapshot.graph.uses, start)
     )
 
 
 def _imported(path_text: str, *, snapshot: Snapshot) -> OrderedSet[str]:
     found = snapshot.graph.files.imported(repo_path(path_text))
-    return FrozenOrderedSet(str(each) for each in found)
+    return FrozenOrderedSet.of(str(each) for each in found)
 
 
 def _mounted_name(path: RepoPath) -> str | None:
@@ -414,11 +415,11 @@ def _mounted_name(path: RepoPath) -> str | None:
 
 
 def _keys(snapshot: Snapshot) -> FrozenList[str]:
-    reads = FrozenList(
+    reads = FrozenList.of(
         Read(selection=_reach(start, snapshot=snapshot), aspect=Aspect.BODY)
         for start in (MAKE, OTHER)
     )
-    return FrozenList(read_digests(reads, snapshot=snapshot).values())
+    return FrozenList.of(read_digests(reads, snapshot=snapshot).values())
 
 
 def _changed_std(root: Path) -> None:
@@ -440,10 +441,9 @@ def test_repository_code_has_edges_into_a_git_dependency(
     snapshot = _snapshot(found)
     assert MOUNTED_LIST in _uses(MAKE, snapshot=snapshot)
     assert MOUNTED_SIZE in _uses(OTHER, snapshot=snapshot)
-    assert _closure(MAKE, snapshot=snapshot) >= FrozenOrderedSet((
-        str(MOUNTED_LIST),
-        str(MOUNTED_BASE),
-    ))
+    assert _closure(MAKE, snapshot=snapshot) >= FrozenOrderedSet(
+        str(MOUNTED_LIST), str(MOUNTED_BASE)
+    )
     assert "@deps/std/std/collections.py" in _imported(
         "app.py", snapshot=snapshot
     )
@@ -465,7 +465,7 @@ def test_an_indexed_dependency_file_is_an_indexed_source(
         cache=tmp_path / "cache",
         indexer=DependencyIndexer(),
     )
-    mounted = FrozenOrderedSet(
+    mounted = FrozenOrderedSet.of(
         map(
             repo_path, ("@deps/std/std/collections.py", "@deps/std/std/base.py")
         )
@@ -480,12 +480,12 @@ def test_registry_and_editable_packages_are_not_indexed(tmp_path: Path) -> None:
         indexer=DependencyIndexer(),
     )
     snapshot = _snapshot(session)
-    mounted = FrozenOrderedSet(
+    mounted = FrozenOrderedSet.of(
         name
         for path in snapshot.tree.nodes
         if (name := _mounted_name(path)) is not None
     )
-    assert mounted == FrozenOrderedSet(("std",))
+    assert mounted == FrozenOrderedSet("std")
 
 
 def test_one_checkout_keys_alike_under_an_empty_dependency_cache(
@@ -552,8 +552,12 @@ def test_keying_refuses_a_package_the_lock_doesnt_list_where_tests_run(
         files=FrozenList(),
         source=Registry(),
     )
-    tested = replace(
-        found, tree=FakeTree(root=TREE_ROOT, tested=FrozenList((extra,)))
+    tested = amend(
+        found,
+        to(
+            Librarian,
+            tree=FakeTree(root=TREE_ROOT, tested=FrozenList(extra)),
+        ),
     )
     refused = Keys.opened(tested)
     assert refused == Unlocked(
@@ -575,7 +579,7 @@ def test_a_second_repository_reuses_the_cached_dependency_index(
     assert _closure(MAKE, snapshot=first) == _closure(MAKE, snapshot=second)
 
 
-@pytest.mark.parametrize("installed", FrozenList((CHANGED_BASE, None)))
+@pytest.mark.parametrize("installed", FrozenList(CHANGED_BASE, None))
 def test_alternating_checkouts_reuse_each_dependency_index(
     tmp_path: Path,
     installed: str | None,
@@ -599,14 +603,14 @@ def test_alternating_checkouts_reuse_each_dependency_index(
     second_make, second_other = cold_second
     assert first_make != second_make
     assert first_other == second_other
-    indexed = FrozenList(
+    indexed = FrozenList.of(
         each for each in indexer.log.calls if each.method == "index_dependency"
     )
     expected = installed.encode() if installed is not None else None
-    assert indexed == FrozenList((
+    assert indexed == FrozenList(
         call("index_dependency", "std", COMMIT, BASE_MODULE.encode()),
         call("index_dependency", "std", COMMIT, expected),
-    ))
+    )
 
 
 def test_a_shared_cache_uses_the_environment_passed_to_the_indexer(
@@ -616,12 +620,15 @@ def test_a_shared_cache_uses_the_environment_passed_to_the_indexer(
     package = Package(
         name="dep",
         version="1",
-        files=FrozenList((DistributionFile("dep/mod.py"),)),
+        files=FrozenList(DistributionFile("dep/mod.py")),
     )
-    second = replace(
+    second = amend(
         first,
-        environment=PythonEnvironment(
-            paths=FrozenList(), packages=FrozenList((package,))
+        to(
+            DependencyIndexer,
+            environment=PythonEnvironment(
+                paths=FrozenList(), packages=FrozenList(package)
+            ),
         ),
     )
     cache = tmp_path / "cache"
@@ -757,7 +764,7 @@ def test_another_environment_indexes_the_dependency_apart(
     cache = tmp_path / "cache"
     _ = _opened(_repo(tmp_path / "a"), cache=cache, indexer=indexer)
     other = _repo(tmp_path / "b")
-    _install(other, "extra", FrozenOrderedDict((("extra/__init__.py", ""),)))
+    _install(other, "extra", FrozenOrderedDict(("extra/__init__.py", "")))
     _ = _opened(other, cache=cache, indexer=indexer)
     _ = _opened(_repo(tmp_path / "c"), cache=cache, indexer=indexer)
     assert indexer.dependency_runs() == TWO
@@ -767,18 +774,18 @@ def test_cached_package_records_follow_file_presence_and_rewritten_metadata(
     tmp_path: Path,
 ) -> None:
     info = f"{SITE}/demo-0.1.0.dist-info"
-    _install(tmp_path, "demo", FrozenOrderedDict((("demo/a.py", ""),)))
+    _install(tmp_path, "demo", FrozenOrderedDict(("demo/a.py", "")))
     write_file(tmp_path, f"{info}/RECORD", 'demo/a.py,,\n"demo/b,c.py",,\n')
     [first] = _scanned(
         tmp_path / ".venv", details=PackageDetails.CONTENTS
     ).packages
-    assert first.files == FrozenList((DistributionFile("demo/a.py"),))
+    assert first.files == FrozenList(DistributionFile("demo/a.py"))
     (tmp_path / SITE / "demo/a.py").unlink()
     write_file(tmp_path, f"{SITE}/demo/b,c.py", "")
     [second] = _scanned(
         tmp_path / ".venv", details=PackageDetails.CONTENTS
     ).packages
-    assert second.files == FrozenList((DistributionFile("demo/b,c.py"),))
+    assert second.files == FrozenList(DistributionFile("demo/b,c.py"))
     write_file(tmp_path, f"{info}/RECORD", "demo/a.py,,\n")
     write_file(tmp_path, f"{info}/METADATA", "Name: demo\nVersion: 0.2.0\n")
     write_file(tmp_path, f"{info}/direct_url.json", _vcs(COMMIT))
@@ -802,7 +809,7 @@ def test_a_failed_first_index_waits_for_new_inputs_or_a_retry(
         refused.error == "compiler indexing failed during index output decoding"
     )
     assert not first.holds.active()
-    working = replace(failed, data=REPO_INDEX)
+    working = amend(failed, to(DependencyIndexer, data=REPO_INDEX))
     reopened = _opened(root, cache=cache, indexer=working)
     assert claim(reopened, "b", Aspect.BODY, MAKE).error == refused.error
     assert not reopened.holds.active()
@@ -824,8 +831,8 @@ def test_an_uncommitted_correction_retries_the_failed_first_index(
     assert not claim(first, "a", Aspect.BODY, MAKE).ok
     assert failed.index_runs() == 1
     write_file(root, "app.py", APP)
-    working = replace(failed, data=REPO_INDEX)
-    opened = replace(first, indexer=working)
+    working = amend(failed, to(DependencyIndexer, data=REPO_INDEX))
+    opened = amend(first, to(Librarian, indexer=working))
     assert claim(opened, "a", Aspect.BODY, MAKE).ok
     assert (working.index_runs(), working.dependency_runs()) == (TWO, 1)
 
@@ -836,8 +843,8 @@ def test_a_dependency_correction_retries_the_failed_first_index(
     root = _repo(tmp_path / "repo")
     failed = DependencyIndexer(data=b"\xff")
     first = _opened(root, cache=tmp_path / "cache", indexer=failed)
-    working = replace(failed, data=REPO_INDEX)
-    reopened = replace(first, indexer=working)
+    working = amend(failed, to(DependencyIndexer, data=REPO_INDEX))
+    reopened = amend(first, to(Librarian, indexer=working))
     write_file(root, "README.md", "Notes\n")
     stage(root)
     assert not claim(reopened, "a", Aspect.BODY, MAKE).ok
@@ -937,7 +944,7 @@ def test_the_same_record_resolves_files_in_each_environment(
     first, other = tmp_path / "first", tmp_path / "other"
     info = f"{SITE}/demo-0.1.0.dist-info"
     for root in (first, other):
-        _install(root, "demo", FrozenOrderedDict((("demo/a.py", ""),)))
+        _install(root, "demo", FrozenOrderedDict(("demo/a.py", "")))
         write_file(root, f"{info}/RECORD", "demo/b.py,,\ndemo/a.py,,\n")
     target = other / SITE / "demo/a.py"
     (other / SITE / "demo/b.py").symlink_to(target)
@@ -945,11 +952,10 @@ def test_the_same_record_resolves_files_in_each_environment(
     [right] = _scanned(
         other / ".venv", details=PackageDetails.CONTENTS
     ).packages
-    assert left.files == FrozenList((DistributionFile("demo/a.py"),))
-    assert right.files == FrozenList((
-        DistributionFile("demo/b.py"),
-        DistributionFile("demo/a.py"),
-    ))
+    assert left.files == FrozenList(DistributionFile("demo/a.py"))
+    assert right.files == FrozenList(
+        DistributionFile("demo/b.py"), DistributionFile("demo/a.py")
+    )
     target.unlink()
     [removed] = _scanned(
         other / ".venv", details=PackageDetails.CONTENTS
@@ -957,7 +963,7 @@ def test_the_same_record_resolves_files_in_each_environment(
     assert not removed.files
     assert _scanned(
         first / ".venv", details=PackageDetails.CONTENTS
-    ).packages == FrozenList((left,))
+    ).packages == FrozenList(left)
 
 
 def test_index_freshness_is_independent_of_the_working_graph(
@@ -1000,13 +1006,12 @@ def _detected(
 ) -> Librarian:
     found = Librarian.at(
         root,
-        environment=FrozenOrderedDict[str, str]((
-            (CACHE_ENV, str(state / "cache")),
-            (DB_ENV, str(state / "graph.db")),
-        )),
+        environment=FrozenOrderedDict[str, str](
+            (CACHE_ENV, str(state / "cache")), (DB_ENV, str(state / "graph.db"))
+        ),
     )
     assert found is not None
-    return replace(found, indexer=indexer)
+    return amend(found, to(Librarian, indexer=indexer))
 
 
 def test_a_recorded_graph_is_reused_only_with_matching_bindings(
@@ -1084,7 +1089,7 @@ def test_a_new_shadow_module_prevents_restoration_until_it_is_removed(
     commit(root, "shadow std")
     _ = found.build_index()
     assert indexer.index_runs() == TWO
-    assert found.keys() == IndexBehind(paths=FrozenList((repo_path("std.py"),)))
+    assert found.keys() == IndexBehind(paths=FrozenList(repo_path("std.py")))
     (root / "std.py").unlink()
     stage(root)
     commit(root, "remove shadow")
@@ -1093,11 +1098,9 @@ def test_a_new_shadow_module_prevents_restoration_until_it_is_removed(
     clean = _snapshot(
         _detected(root, state=tmp_path / "fresh", indexer=DependencyIndexer())
     )
-    probes = FrozenList((
-        Probe(
-            paths=FrozenOrderedSet((repo_path("app.py"), repo_path("std.py")))
-        ),
-    ))
+    probes = FrozenList(
+        Probe(paths=FrozenOrderedSet(repo_path("app.py"), repo_path("std.py")))
+    )
     assert lookup_presences(probes, snapshot=restored) == lookup_presences(
         probes, snapshot=clean
     )
@@ -1117,7 +1120,7 @@ def test_a_run_requires_the_dependency_files_used_to_key_it(
         return ""
 
     tracked_tree = TrackedTree.of(Repository(root))
-    tree = replace(tracked_tree, start=install)
+    tree = amend(tracked_tree, to(TrackedTree, start=install))
     with tree.run(snapshot) as original:
         assert isinstance(original, TreeRun)
     write_file(root, f"{SITE}/{BASE_FILE}", CHANGED_BASE)
@@ -1175,10 +1178,9 @@ def _checked(start: SymbolId, *, snapshot: Snapshot) -> str:
         step=Uses(
             kinds=ALL_KINDS,
             of=Union(
-                parts=FrozenList((
-                    scope,
-                    Named(module=ModuleName("app"), qualname=qualname),
-                ))
+                parts=FrozenList(
+                    scope, Named(module=ModuleName("app"), qualname=qualname)
+                )
             ),
             within=all_symbols(snapshot.tree),
         )
@@ -1245,12 +1247,12 @@ def _shipped_unit(keys: Keys, *, config: str, under: str) -> Unit:
         check=Check(
             tool=Tool(name=ToolName("ast-grep"), version=Version("0.40.0")),
             rule=RuleFile(file=tracked_file(tree, f"@deps/std/{RULE_YAML}")),
-            config=FrozenList((
+            config=FrozenList(
                 Settings(
                     of=Exactly(file=tracked_file(tree, f"@deps/std/{config}")),
                     under=_under(under),
-                ),
-            )),
+                )
+            ),
             reach=units.Local(),
         ),
         subject=InFile(file=tracked_file(tree, "app.py")),

@@ -202,7 +202,7 @@ def package_graph(
     tree: FileTree,
     python_roots: OrderedSequence[RepoPath] = NO_ROOTS,
 ) -> PackageGraph | DuplicatePackage:
-    members = FrozenOrderedDict(
+    members = FrozenOrderedDict.of_pairs(
         (package, (manifest, root))
         for root in manifests
         for manifest in manifests
@@ -210,23 +210,24 @@ def package_graph(
         and (package := _package(manifest, tree=tree)) is not None
     )
     named = (
-        FrozenList((package.name, package) for package in members) ^ related()
+        FrozenList.of((package.name, package) for package in members)
+        ^ related()
     )
     duplicates = (
         DuplicatePackage(
-            name=name, manifests=FrozenList(p.manifest.path for p in found)
+            name=name, manifests=FrozenList.of(p.manifest.path for p in found)
         )
         for name, found in named.items()
         if len(found) > 1
     )
-    packages = FrozenOrderedDict((p.name, p) for p in members)
+    packages = FrozenOrderedDict.of_pairs((p.name, p) for p in members)
     return next(duplicates, None) or PackageGraph(
-        python_roots=FrozenList(python_roots),
+        python_roots=FrozenList.of(python_roots),
         packages=packages,
-        depends=FrozenOrderedDict(
+        depends=FrozenOrderedDict.of_pairs(
             (
                 package.name,
-                FrozenOrderedSet(_depends(member, packages=packages)),
+                FrozenOrderedSet.of(_depends(member, packages=packages)),
             )
             for package, member in members.items()
         ),
@@ -239,7 +240,7 @@ def _owners(
     roots: OrderedMapping[RepoPath, FrozenOrderedSet[PackageName]],
 ) -> FrozenOrderedSet[PackageName]:
     enclosing = accumulate(path.parts[:-1], RepoPath.child, initial=ROOT)
-    match FrozenList(
+    match FrozenList.of(
         owned for found in enclosing if (owned := roots.get(found)) is not None
     ):
         case [*_, nearest]:
@@ -254,13 +255,13 @@ def owners(
     tree: FileTree,
 ) -> OrderedMapping[File, FrozenOrderedSet[PackageName]]:
     roots = (
-        FrozenList(
+        FrozenList.of(
             (package.root.path, name)
             for name, package in packages.packages.items()
         )
         ^ related()
     )
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (node, _owners(node.path, roots=roots))
         for node in tree.nodes.values()
         if isinstance(node, File)
@@ -285,8 +286,9 @@ class PackageLinks:
     @classmethod
     def of(cls, packages: Iterable[tuple[str, Iterable[str]]]) -> PackageLinks:
         return cls(
-            requires=FrozenOrderedDict(
-                (name, FrozenOrderedSet(targets)) for name, targets in packages
+            requires=FrozenOrderedDict.of_pairs(
+                (name, FrozenOrderedSet.of(targets))
+                for name, targets in packages
             )
         )
 

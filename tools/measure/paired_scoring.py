@@ -31,7 +31,7 @@ def savings(differences: OrderedSequence[float]) -> Savings:
     )
     total = fsum(differences)
     return Savings(
-        differences=FrozenList(differences),
+        differences=FrozenList.of(differences),
         median=distribution(differences).median if differences else None,
         total=total,
         wins=wins,

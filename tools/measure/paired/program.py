@@ -17,7 +17,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.command import Stops, ToFile, executed
+from std.command import Argv, Stops, ToFile, executed
 from std.files import (
     ensured_directory,
     read,
@@ -26,7 +26,7 @@ from std.files import (
     unlinked,
     write,
 )
-from std.record import record, replace
+from std.record import amend, record, to
 from std.result import Err, Ok, catching, raised
 
 from librarian.core.receipts import Checkout, Receipt
@@ -52,10 +52,7 @@ from tools.measure.paired_workload import (
 )
 
 RECEIPT: Final = ".git/standards-receipt.json"
-MISSING_STREAM: Final = FrozenList((
-    "check and test inventories",
-    "diagnostics",
-))
+MISSING_STREAM: Final = FrozenList("check and test inventories", "diagnostics")
 OBSERVER: Final = "boolean.jsonl"
 CURRENT: Final = ".git/standards-run"
 
@@ -170,7 +167,7 @@ def reserve(slot: Path) -> None:
 
 
 def environment(folder: Path, *, revision: str) -> FrozenOrderedDict[str, str]:
-    return FrozenOrderedDict((
+    return FrozenOrderedDict(
         ("PATH", environ.get("PATH", "")),
         ("HOME", str(Path.home())),
         ("LANG", "C.UTF-8"),
@@ -188,7 +185,7 @@ def environment(folder: Path, *, revision: str) -> FrozenOrderedDict[str, str]:
         ("GIT_CONFIG_NOSYSTEM", "1"),
         ("GIT_ALLOW_PROTOCOL", "file"),
         ("GIT_TERMINAL_PROMPT", "0"),
-    ))
+    )
 
 
 def checked_command(
@@ -196,7 +193,7 @@ def checked_command(
     env: OrderedMapping[str, str],
     *args: str,
 ) -> bytes:
-    result = raised(executed(FrozenList(args), cwd=folder, env=env) > run)
+    result = raised(Argv.of(*args) >> executed(cwd=folder, env=env) > run)
     if result.status:
         message = f"{next(iter(args))} exited {result.status}: {result.stderr.decode()}"
         raise RuntimeError(message)
@@ -288,7 +285,7 @@ def invoke(
     mode: Literal["run", "verify"] = "run",
 ) -> Execution:
     return timed(
-        FrozenList((str(command), mode)), cwd=cwd, env=env, prefix=prefix
+        FrozenList(str(command), mode), cwd=cwd, env=env, prefix=prefix
     )
 
 
@@ -299,8 +296,7 @@ def timed(
     env: OrderedMapping[str, str],
     prefix: Path,
 ) -> Execution:
-    invocation = executed(
-        FrozenList(command),
+    invocation = Argv.of(*command) >> executed(
         cwd=cwd,
         env=env,
         stops=Stops.GROUP,
@@ -403,7 +399,7 @@ def edited(arm: Arm, *, edit: Edit) -> Arm:
         codec=Json(Checkout, tags=Tags.OMITTED),
     )
     save_text(folder / "launcher", str(arm.command))
-    return replace(arm, checkout=identity)
+    return amend(arm, to(Arm, checkout=identity))
 
 
 def prepare(
@@ -441,17 +437,13 @@ def missing_evidence(
         else MISSING_STREAM
     )
     receipt_fields = (
-        FrozenList()
-        if receipt is not None
-        else FrozenList(("receipt coverage",))
+        FrozenList() if receipt is not None else FrozenList("receipt coverage")
     )
     observed = observation(stream.parent / "evidence" / OBSERVER)
     observer_fields = (
-        FrozenList()
-        if observed is not None
-        else FrozenList(("Boolean observer",))
+        FrozenList() if observed is not None else FrozenList("Boolean observer")
     )
-    return FrozenList((*stream_fields, *receipt_fields, *observer_fields))
+    return FrozenList(*stream_fields, *receipt_fields, *observer_fields)
 
 
 def checkout_identity(root: Path, env: OrderedMapping[str, str]) -> Checkout:
@@ -558,9 +550,10 @@ def input_difference(fresh: Arm, other: Arm) -> str | None:
 
 def baseline_observer(arm: Arm) -> str | None:
     script = str(Path(__file__).with_name("pinned_observer"))
+    python = str(arm.command.with_name("python"))
     result = raised(
-        executed(
-            FrozenList((str(arm.command.with_name("python")), "-I", script)),
+        Argv.of(python, "-I", script)
+        >> executed(
             cwd=arm.root,
             env=arm.env,
             stdout=ToFile(path=arm.folder / "observer.stdout", mode="truncate"),
@@ -674,7 +667,7 @@ def reuses(trace: Observation | None) -> int | None:
 
 def bind_observer(arm: Arm, trace: Observation) -> str | None:
     files = git(arm.root, arm.env, "ls-files", "-z")
-    tracked = FrozenOrderedSet(
+    tracked = FrozenOrderedSet.of(
         PurePosixPath(path) for path in files.split("\0") if path
     )
     return bind(
@@ -713,8 +706,8 @@ def paired(
         baseline=baseline_sample,
         candidate=candidate_sample,
     )
-    reported = replace(
-        pair, difference=pair.difference or completed.observer_issue
+    reported = amend(
+        pair, to(Pair, difference=pair.difference or completed.observer_issue)
     )
     save_report(
         slot / "comparison.json",
@@ -922,7 +915,7 @@ def edit_issue(arm: Arm, edit: Edit) -> str | None:
         arm.root, arm.env, "diff", "--name-only", PROJECT_REVISION, "HEAD"
     ).splitlines()
     if (
-        FrozenList(changed) != (edit.path.as_posix(),)
+        FrozenList.of(changed) != (edit.path.as_posix(),)
         or git(arm.root, arm.env, "rev-parse", "HEAD^").strip()
         != PROJECT_REVISION
     ):
@@ -963,12 +956,12 @@ def score(output: Path) -> Score:
         output / "workload.json", codec=Json(Plan, tags=Tags.OMITTED)
     )
     declared = plan == planned()
-    pairs = FrozenList(
+    pairs = FrozenList.of(
         scored_pair(output / edit.name, edit=edit, plan=plan) for edit in EDITS
     )
     timing_data = pairs if declared else FrozenList[Pair]()
     timing = savings(
-        FrozenList(
+        FrozenList.of(
             delta
             for pair in timing_data
             if (delta := pair_difference(pair)) is not None
@@ -1007,7 +1000,7 @@ def score_summary(report: Score) -> str:
     totals = f"Total time {report.baseline_seconds:.3f}s baseline, {report.candidate_seconds:.3f}s candidate, {report.validation_seconds:.3f}s validation"
     result = f"{report.decision.upper()} with {timing.wins} wins, {timing.ties} ties, {timing.losses} {losses}, {timing.total:+.3f}s saved and p={timing.probability:.6g}"
     workload = (
-        FrozenList((report.workload_issue,))
+        FrozenList(report.workload_issue)
         if report.workload_issue is not None
         else FrozenList()
     )
@@ -1095,7 +1088,7 @@ def scored_pair(folder: Path, *, edit: Edit, plan: Plan | None) -> Pair:
                 case Ok(pair):
                     return qualify(pair) if pair is not None else pending
                 case Err(issue):
-                    return replace(pending, difference=str(issue))
+                    return amend(pending, to(Pair, difference=str(issue)))
                 case _:
                     assert_never(result)
         case _:
@@ -1104,8 +1097,12 @@ def scored_pair(folder: Path, *, edit: Edit, plan: Plan | None) -> Pair:
 
 def qualify(pair: Pair) -> Pair:
     if pair.candidate_reuses == 0 and pair.difference is None:
-        return replace(
-            pair, difference="no proven Boolean reuse in the small-edit pair"
+        return amend(
+            pair,
+            to(
+                Pair,
+                difference="no proven Boolean reuse in the small-edit pair",
+            ),
         )
     return pair
 
@@ -1141,10 +1138,13 @@ def audited_slot(
             return (
                 pair
                 if observer_status == "0"
-                else replace(
+                else amend(
                     pair,
-                    difference=pair.difference
-                    or "baseline observer did not complete",
+                    to(
+                        Pair,
+                        difference=pair.difference
+                        or "baseline observer did not complete",
+                    ),
                 )
             )
         case _:

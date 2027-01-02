@@ -108,22 +108,22 @@ def _invocation(
     name: str,
 ) -> PytestInvocation:
     directory = config.invocation_params.dir
-    targets = FrozenList(
+    targets = FrozenList.of(
         _path(target, directory=directory) for target in config.args
     )
-    filters = FrozenList(
+    filters = FrozenList.of(
         flag for flag in ("-k", "-m") if config.getoption(flag)
     )
     return PytestInvocation(
         directory=librarian.checkout.relative(directory) or "[external]",
-        arguments=FrozenList((
+        arguments=FrozenList(
             "--collect-only",
             f"{NAME_OPTION}={name}",
             *_excluded(config, flag=IGNORE),
             *_excluded(config, flag=IGNORE_GLOB),
             *(f"{flag} [filtered]" for flag in filters),
             *targets,
-        )),
+        ),
         targets=targets,
         version=version("pytest"),
     )
@@ -145,7 +145,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
         snapshot=started.snapshot or STALE_SNAPSHOT,
         invocation=_invocation(config, librarian=started.librarian, name=name),
         status=status,
-        cases=FrozenList(
+        cases=FrozenList.of(
             CollectedCase(
                 node=item.nodeid,
                 test=collected_symbol(

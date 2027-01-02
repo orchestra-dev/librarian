@@ -165,12 +165,12 @@ def _support(
         (lookup for lookup in keyed.digests if not isinstance(lookup, Read)),
         snapshot=snapshot,
     )
-    reads = FrozenOrderedDict(
+    reads = FrozenOrderedDict.of_pairs(
         (read, ReadEvidence(digest=digest, trace=trace))
         for read, trace in traces.items()
         if (digest := keyed.digests.get(read)) is not None
     )
-    lookups = FrozenOrderedDict(
+    lookups = FrozenOrderedDict.of_pairs(
         (lookup, LookupEvidence(digest=digest, paths=selected))
         for lookup, selected in paths.items()
         if (digest := keyed.digests.get(lookup)) is not None
@@ -182,13 +182,13 @@ def _support(
                 analyzer_settings=scoped.settings
                 if (scoped := keyed.plan.analyzers(unit)) is not None
                 else FrozenList(),
-                reads=FrozenOrderedDict(
+                reads=FrozenOrderedDict.of_pairs(
                     (read, read_evidence)
                     for read in inputs
                     if isinstance(read, Read)
                     if (read_evidence := reads.get(read)) is not None
                 ),
-                lookups=FrozenOrderedDict(
+                lookups=FrozenOrderedDict.of_pairs(
                     (lookup, lookup_evidence)
                     for lookup in inputs
                     if not isinstance(lookup, Read)
@@ -217,7 +217,7 @@ NO_KEYS: Final = Keyed(
 
 def explaining(units: Iterable[Unit], *, snapshot: Snapshot) -> Explaining:
     static = without_names(snapshot)
-    wanted = FrozenList(units)
+    wanted = FrozenList.of(units)
     reads = ReadAnalysis(static)
     keyed = reads.key(wanted) if wanted else NO_KEYS
     composed = (
@@ -230,10 +230,10 @@ def explaining(units: Iterable[Unit], *, snapshot: Snapshot) -> Explaining:
     return Explaining(
         keyed=keyed,
         snapshot=static,
-        support=FrozenOrderedDict(_support(keyed, snapshot=static))
+        support=FrozenOrderedDict.of_pairs(_support(keyed, snapshot=static))
         if wanted
         else FrozenOrderedDict(),
-        mutants=FrozenOrderedDict(
+        mutants=FrozenOrderedDict.of_pairs(
             (unit, keys)
             for unit, keys in mutants.items()
             if isinstance(keys, MutantKeys)
@@ -256,7 +256,7 @@ def _mutation(
     keys = plan.mutants.get(unit)
     kills = keys.kills if keys is not None else FrozenOrderedDict[Unit, Key]()
     return MutationEvidence(
-        candidates=FrozenOrderedDict(
+        candidates=FrozenOrderedDict.of_pairs(
             (
                 test,
                 CandidateEvidence(
@@ -286,7 +286,7 @@ def explained(
     rejected: OrderedSet[Key],
     blocked: OrderedMapping[Unit, AlwaysRuns],
 ) -> OrderedMapping[Unit, CheckExplanation]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (
             unit,
             _explanation(
@@ -386,7 +386,7 @@ def _changes[K, V](
 ) -> Iterator[tuple[K, InputChange[V]]]:
     yield from (
         (key, InputChange(before=left, after=right))
-        for key in FrozenOrderedSet((*before, *after))
+        for key in FrozenOrderedSet(*before, *after)
         if (left := before.get(key)) != (right := after.get(key))
     )
 
@@ -395,7 +395,7 @@ def _facts(
     supports: Iterable[Support],
 ) -> OrderedMapping[ReadFact | PositionFact, Key]:
     reads = chain.from_iterable(support.reads.values() for support in supports)
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (fact, value)
         for evidence in reads
         for fact, value in evidence.facts.items()
@@ -403,7 +403,7 @@ def _facts(
 
 
 def _walks(supports: Iterable[Support]) -> OrderedMapping[Read, ReadEvidence]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (read, evidence)
         for support in supports
         for read, evidence in support.reads.items()
@@ -419,7 +419,7 @@ def _reference_changes(
         before=before.trace.starts if before is not None else None,
         after=after.trace.starts if after is not None else None,
     )
-    targets = FrozenOrderedDict(
+    targets = FrozenOrderedDict.of_pairs(
         _changes(
             before.trace.references
             if before is not None
@@ -439,10 +439,10 @@ def _references(
     after: Iterable[Support],
 ) -> Iterator[tuple[Read, ReferenceChanges]]:
     left, right = _walks(before), _walks(after)
-    same = FrozenOrderedSet(
+    same = FrozenOrderedSet.of(
         each.digest for each in left.values()
-    ) & FrozenOrderedSet(each.digest for each in right.values())
-    changed = FrozenOrderedSet(
+    ) & FrozenOrderedSet.of(each.digest for each in right.values())
+    changed = FrozenOrderedSet.of(
         read
         for side in (left, right)
         for read, evidence in side.items()
@@ -460,7 +460,7 @@ def _paths(supports: Iterable[Support]) -> OrderedMapping[RepoPath, Presence]:
     lookups = chain.from_iterable(
         support.lookups.values() for support in supports
     )
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (path, presence)
         for lookup in lookups
         for path, presence in lookup.paths.items()
@@ -470,7 +470,7 @@ def _paths(supports: Iterable[Support]) -> OrderedMapping[RepoPath, Presence]:
 def _settings(
     supports: Iterable[Support],
 ) -> OrderedMapping[RepoPath | Setting, Digest]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (setting.target, setting.digest)
         for support in supports
         for setting in support.analyzer_settings
@@ -498,15 +498,15 @@ def _supports(
     if explanation.support is None:
         return None
     if explanation.mutation is None:
-        return FrozenList((explanation.support,))
+        return FrozenList(explanation.support)
     candidates = explanation.mutation.candidates
-    tests = FrozenList(
+    tests = FrozenList.of(
         support
         for test in candidates.values()
         if (support := test.support) is not None
     )
     return (
-        FrozenList((explanation.support, *tests))
+        FrozenList(explanation.support, *tests)
         if len(tests) == len(candidates)
         else None
     )
@@ -522,10 +522,10 @@ def support_changes(
             changed_settings = _changes(_settings(left), _settings(right))
             changed_lookups = _changes(_paths(left), _paths(right))
             return SupportChanges(
-                reads=FrozenOrderedDict(changed_reads),
-                references=FrozenOrderedDict(_references(left, right)),
-                analyzer_settings=FrozenOrderedDict(changed_settings),
-                lookups=FrozenOrderedDict(changed_lookups),
+                reads=FrozenOrderedDict.of_pairs(changed_reads),
+                references=FrozenOrderedDict.of_pairs(_references(left, right)),
+                analyzer_settings=FrozenOrderedDict.of_pairs(changed_settings),
+                lookups=FrozenOrderedDict.of_pairs(changed_lookups),
             )
         case _:
             return None

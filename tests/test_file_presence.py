@@ -62,10 +62,10 @@ def test_a_command_shares_the_listing_only_for_the_same_membership_query(
 ) -> None:
     folder = Path(__file__).parent / "data/cargo-reuse"
     reads = _observing(tmp_path)
-    omitted = FrozenOrderedSet[str](("crate",))
+    omitted = FrozenOrderedSet[str]("crate")
     lookup = directory_entries(folder, omit=omitted, reads=reads)
     before = raised(lookup > run)
-    assert FrozenList(before) == ("notes.txt",)
+    assert FrozenList.of(before) == ("notes.txt",)
     after = raised(lookup > run)
     assert after == before
     if predates(folder.stat(), marker=(tmp_path / "command").stat()):
@@ -104,7 +104,7 @@ def test_a_displaced_directory_cannot_supply_its_replacement(
     (folder / "old").touch()
     reads = _observing(tmp_path)
     lookup = directory_entries(folder, omit=FrozenOrderedSet(), reads=reads)
-    assert FrozenList(raised(lookup > run)) == ("old",)
+    assert FrozenList.of(raised(lookup > run)) == ("old",)
     prior = folder.rename(tmp_path / "prior")
     assert isinstance(lookup > run, Err)
     folder.symlink_to(prior, target_is_directory=True)
@@ -112,7 +112,7 @@ def test_a_displaced_directory_cannot_supply_its_replacement(
     folder.unlink()
     folder.mkdir()
     (folder / "new").touch()
-    assert FrozenList(raised(lookup > run)) == ("new",)
+    assert FrozenList.of(raised(lookup > run)) == ("new",)
 
 
 def test_a_directory_newer_than_the_command_cannot_keep_a_listing(
@@ -148,19 +148,15 @@ def test_a_selection_follows_links_and_external_files_on_every_read(
     target = tmp_path / "target"
     (folder / "link.py").symlink_to(target)
     external = tmp_path / "script"
-    names = FrozenList[str]((
-        "one.py",
-        "link.py",
-        "../script",
-        external.as_posix(),
-        "one.py",
-    ))
+    names = FrozenList[str](
+        "one.py", "link.py", "../script", external.as_posix(), "one.py"
+    )
 
     def selected(opened: OpenDirectory) -> OrderedSequence[str]:
         return opened.files(names)
 
     lookup = in_directory(folder, read=selected, reads=_observing(tmp_path))
-    ordinary = FrozenList(("one.py", "one.py"))
+    ordinary = FrozenList("one.py", "one.py")
     assert raised(lookup > run) == ordinary
     target.touch()
     external.touch()
@@ -181,7 +177,7 @@ def test_a_linked_ancestor_cannot_prove_nested_membership(
     nested = package / "nested"
     nested.mkdir(parents=True)
     (folder / "alias").symlink_to(package, target_is_directory=True)
-    names = FrozenList[str](("alias/nested/a.py",))
+    names = FrozenList[str]("alias/nested/a.py")
 
     def selected(opened: OpenDirectory) -> OrderedSequence[str]:
         return opened.files(names)

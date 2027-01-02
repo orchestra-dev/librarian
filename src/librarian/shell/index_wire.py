@@ -3,7 +3,7 @@ lazy from collections.abc import Iterator
 
 from std.codec import Json, Tags, Utf8
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import record, replace
+from std.record import amend, record, to
 from std.result import Ok, Steps, catching, do, raised
 from std.schema import Malformed
 lazy from std.collections import OrderedSequence
@@ -27,6 +27,7 @@ from librarian.core.lockfiles import DistributionFile
 from librarian.core.packages import PackageName
 from librarian.core.scip import (
     IndexManifest,
+    IndexMeta,
     IndexUpdate,
     Snapshot,
     SnapshotRef,
@@ -55,7 +56,7 @@ class WireElements:
     def elements(self) -> Elements:
         return Elements(
             form=self.form,
-            arguments=FrozenList(
+            arguments=FrozenList.of(
                 argument.declared_type for argument in self.arguments
             ),
         )
@@ -72,7 +73,7 @@ class WireDeclaredType:
     def declared_type(self) -> DeclaredType:
         return DeclaredType(
             members=self.members,
-            elements=FrozenList(each.elements for each in self.elements),
+            elements=FrozenList.of(each.elements for each in self.elements),
             sources=self.sources,
         )
 
@@ -80,10 +81,12 @@ class WireDeclaredType:
 def _wire_declared_type(declared: DeclaredType) -> WireDeclaredType:
     return WireDeclaredType(
         members=declared.members,
-        elements=FrozenList(
+        elements=FrozenList.of(
             WireElements(
                 form=each.form,
-                arguments=FrozenList(map(_wire_declared_type, each.arguments)),
+                arguments=FrozenList.of(
+                    map(_wire_declared_type, each.arguments)
+                ),
             )
             for each in declared.elements
         ),
@@ -136,9 +139,9 @@ class WireDispatch:
     @property
     def dispatch(self) -> Dispatch:
         return Dispatch(
-            declared=FrozenList(each.found for each in self.declared),
-            returns=FrozenList(each.found for each in self.returns),
-            aliases=FrozenList(each.type_alias for each in self.aliases),
+            declared=FrozenList.of(each.found for each in self.declared),
+            returns=FrozenList.of(each.found for each in self.returns),
+            aliases=FrozenList.of(each.type_alias for each in self.aliases),
             iterations=self.iterations,
             accesses=self.accesses,
         )
@@ -146,9 +149,9 @@ class WireDispatch:
 
 def wire_dispatch(dispatch: Dispatch) -> WireDispatch:
     return WireDispatch(
-        declared=FrozenList(map(_wire_declared, dispatch.declared)),
-        returns=FrozenList(map(_wire_declared, dispatch.returns)),
-        aliases=FrozenList(
+        declared=FrozenList.of(map(_wire_declared, dispatch.declared)),
+        returns=FrozenList.of(map(_wire_declared, dispatch.returns)),
+        aliases=FrozenList.of(
             WireTypeAlias(
                 alias=each.alias,
                 aliased=_wire_declared_type(each.aliased),
@@ -185,8 +188,8 @@ class WireSnapshot:
     sites: str
 
     def resolution(self) -> Digest:
-        symbols = FrozenList(map(_binding, self.symbols))
-        inputs = replace(self, hash="", symbols=symbols)
+        symbols = FrozenList.of(map(_binding, self.symbols))
+        inputs = amend(self, to(WireSnapshot, hash="", symbols=symbols))
         return Object.encoded(inputs, codec=SNAPSHOT).id
 
     def definitions(self) -> Iterator[Symbol]:
@@ -198,7 +201,7 @@ class WireSnapshot:
         return Snapshot(
             path=self.path,
             hash=self.hash,
-            symbols=FrozenList(self.definitions()),
+            symbols=FrozenList.of(self.definitions()),
             imports=sites.imports,
             module_names=sites.module_names,
             macro_sites=sites.macro_sites,
@@ -211,8 +214,14 @@ class WireSnapshot:
 
 def _binding(symbol: WireSymbol) -> WireSymbol:
     match symbol:
-        case WireFunction() | WireClass() | WireConstant() | WireTopLevel():
-            return replace(symbol, body=NO_DIGEST)
+        case WireFunction():
+            return amend(symbol, to(WireFunction, body=NO_DIGEST))
+        case WireClass():
+            return amend(symbol, to(WireClass, body=NO_DIGEST))
+        case WireConstant():
+            return amend(symbol, to(WireConstant, body=NO_DIGEST))
+        case WireTopLevel():
+            return amend(symbol, to(WireTopLevel, body=NO_DIGEST))
         case _:
             return symbol
 
@@ -230,7 +239,7 @@ def _wire_snapshot(snapshot: Snapshot) -> WireSnapshot:
     return WireSnapshot(
         path=snapshot.path,
         hash=snapshot.hash,
-        symbols=FrozenList(map(wire_symbol, snapshot.symbols)),
+        symbols=FrozenList.of(map(wire_symbol, snapshot.symbols)),
         sites=raised(SITES.render(sites)),
     )
 
@@ -302,16 +311,16 @@ class EncodedMeta:
 
     @classmethod
     def of(cls, meta: IndexUpdate) -> EncodedMeta:
-        encoded = FrozenList(
+        encoded = FrozenList.of(
             _encoded(item) if isinstance(item, Snapshot) else (item, None)
             for item in meta.files
         )
-        manifest = meta.with_files(FrozenList(ref for ref, _ in encoded))
-        written = FrozenList(item for _, item in encoded if item is not None)
+        manifest = meta.with_files(FrozenList.of(ref for ref, _ in encoded))
+        written = FrozenList.of(item for _, item in encoded if item is not None)
         return cls(
             manifest=manifest,
-            additions=FrozenList(item.node for item in written),
-            snapshots=FrozenOrderedDict(
+            additions=FrozenList.of(item.node for item in written),
+            snapshots=FrozenOrderedDict.of_pairs(
                 (item.node.id, item.source) for item in written
             ),
         )
@@ -342,7 +351,7 @@ DEPENDENCIES: Final = Json(WireDependencies, tags=Tags.OMITTED)
 def _wire_dependencies(
     mounted: OrderedSequence[DependencyIndex],
 ) -> WireDependencies:
-    return FrozenList(_wire_dependency(index) for index in mounted)
+    return FrozenList.of(_wire_dependency(index) for index in mounted)
 
 
 def dependency_manifest(mounted: OrderedSequence[DependencyIndex]) -> bytes:
@@ -393,7 +402,7 @@ def analysis_bytes(
 ) -> bytes:
     analysis = WireAnalysis(
         identity=identity,
-        meta=replace(meta, commit=None),
+        meta=amend(meta, to(IndexMeta[SnapshotRef], commit=None)),
         dependencies=_wire_dependencies(dependencies),
     )
     return raised(ANALYSIS.render(analysis)).encode()

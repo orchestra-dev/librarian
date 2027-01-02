@@ -67,8 +67,8 @@ class Facts:
         return (
             self.holding == other.holding
             and self.symbols.implementations == other.symbols.implementations
-            and FrozenList(self.symbols.structural(shared))
-            == FrozenList(other.symbols.structural(shared))
+            and FrozenList.of(self.symbols.structural(shared))
+            == FrozenList.of(other.symbols.structural(shared))
         )
 
     def changes(self, other: Facts) -> Iterator[str]:
@@ -145,8 +145,8 @@ def _changed[K, V](
 
 
 def _bases(classes: Classes) -> OrderedMapping[str, FrozenList[str]]:
-    return FrozenOrderedDict(
-        (name, FrozenList(bases)) for name, bases in classes.bases.items()
+    return FrozenOrderedDict.of_pairs(
+        (name, FrozenList.of(bases)) for name, bases in classes.bases.items()
     )
 
 
@@ -163,15 +163,15 @@ def _changes(before: Scope, after: Scope) -> FrozenOrderedSet[str]:
         _changed(before.types.returns, after.types.returns),
         _changed(before.types.aliases, after.types.aliases),
     )
-    return FrozenOrderedSet(combined_changed)
+    return FrozenOrderedSet.of(combined_changed)
 
 
 def _relations(
     edges: OrderedSequence[Edge],
 ) -> OrderedMapping[str, FrozenList[Edge]]:
     grouped = ((str(edge.src.path), edge) for edge in edges) ^ related()
-    return FrozenOrderedDict(
-        (path, FrozenList(found)) for path, found in grouped.items()
+    return FrozenOrderedDict.of_pairs(
+        (path, FrozenList.of(found)) for path, found in grouped.items()
     )
 
 
@@ -182,8 +182,8 @@ def _holding(
 ) -> FrozenOrderedSet[str]:
     if source.snapshot is None or not source.snapshot.dispatch.aliases:
         return FrozenOrderedSet()
-    input_holders = holders(FrozenList((source.dispatch(),)), classes=classes)
-    return FrozenOrderedSet(input_holders)
+    input_holders = holders(FrozenList(source.dispatch()), classes=classes)
+    return FrozenOrderedSet.of(input_holders)
 
 
 def _shared(symbols: OrderedMapping[str, Bindings]) -> Iterator[str]:
@@ -216,7 +216,7 @@ class Context:
         dispatch, names = source.dispatch()
         return Facts(
             symbols=symbols,
-            holding=FrozenOrderedSet(holding),
+            holding=FrozenOrderedSet.of(holding),
             types=declarations_of(
                 dispatch,
                 resolver=Resolver(
@@ -229,9 +229,11 @@ class Context:
 def scope_for(facts: OrderedMapping[str, Facts]) -> Scope:
     return Scope(
         symbols=Referable.of(
-            FrozenList(fact.symbols for fact in facts.values())
+            FrozenList.of(fact.symbols for fact in facts.values())
         ),
-        types=combined_types(FrozenList(fact.types for fact in facts.values())),
+        types=combined_types(
+            FrozenList.of(fact.types for fact in facts.values())
+        ),
     )
 
 
@@ -252,7 +254,7 @@ class Resolution:
         previous: OrderedMapping[str, Facts],
         context: Context,
     ) -> Resolution | None:
-        facts = FrozenOrderedDict(
+        facts = FrozenOrderedDict.of_pairs(
             (
                 path,
                 context.facts(
@@ -263,7 +265,7 @@ class Resolution:
             )
             for path, source in documents.items()
         )
-        pairs = FrozenList(
+        pairs = FrozenList.of(
             (previous.get(path, EMPTY), facts.get(path, EMPTY))
             for path in previous.keys() | facts.keys()
         )
@@ -276,7 +278,7 @@ class Resolution:
             facts=facts,
             context=context,
             scope=scope_for(facts),
-            changed=FrozenOrderedSet(
+            changed=FrozenOrderedSet.of(
                 key for before, after in pairs for key in before.changes(after)
             ),
             relations=FrozenOrderedSet(),
@@ -303,7 +305,7 @@ def _held(
         (fact.holding for fact in cached.values()), edited.values()
     )
     flattened = chain.from_iterable(combined)
-    return FrozenOrderedSet(flattened)
+    return FrozenOrderedSet.of(flattened)
 
 
 @final
@@ -324,28 +326,28 @@ class SharedScope:
         previous: OrderedMapping[str, Facts],
         edited: OrderedMapping[str, Source],
     ) -> SharedScope:
-        cached = FrozenOrderedDict(
+        cached = FrozenOrderedDict.of_pairs(
             (path, fact)
             for path, fact in previous.items()
             if path in path_names and path not in edited
         )
-        defined = FrozenOrderedDict(
+        defined = FrozenOrderedDict.of_pairs(
             (path, fact.symbols) for path, fact in cached.items()
-        ) | FrozenOrderedDict(
+        ) | FrozenOrderedDict.of_pairs(
             (path, source.bindings()) for path, source in edited.items()
         )
-        symbols = FrozenOrderedDict(in_path_order(path_names, defined))
-        items_values = FrozenList(symbols.values())
+        symbols = FrozenOrderedDict.of_pairs(in_path_order(path_names, defined))
+        items_values = FrozenList.of(symbols.values())
         current = Referable.of(items_values)
         prior = scope_for(previous)
-        classes = FrozenOrderedSet(current.classes.names())
-        held = FrozenOrderedDict(
+        classes = FrozenOrderedSet.of(current.classes.names())
+        held = FrozenOrderedDict.of_pairs(
             (path, _holding(source, classes=classes))
             for path, source in edited.items()
         )
-        reusable = classes == FrozenOrderedSet(
+        reusable = classes == FrozenOrderedSet.of(
             prior.symbols.classes.names()
-        ) and _held(cached, edited=held) == FrozenOrderedSet(
+        ) and _held(cached, edited=held) == FrozenOrderedSet.of(
             key for fact in previous.values() for key in fact.holding
         )
         return cls(
@@ -361,29 +363,30 @@ class SharedScope:
         return self.symbols.keys() - self.cached.keys()
 
     def resolve(self, documents: OrderedMapping[str, Source]) -> Resolution:
-        held = self.edited_holding | FrozenOrderedDict(
+        held = self.edited_holding | FrozenOrderedDict.of_pairs(
             (path, _holding(source, classes=self.classes))
             for path, source in documents.items()
             if path not in self.edited_holding
         )
         context = Context(
             classes=self.classes,
-            other_shared=FrozenOrderedSet(_shared(self.symbols)) - self.classes,
+            other_shared=FrozenOrderedSet.of(_shared(self.symbols))
+            - self.classes,
             holding=_held(self.cached, edited=held),
             implementations=self.current.implementations,
         )
-        supplied = self.cached | FrozenOrderedDict(
+        supplied = self.cached | FrozenOrderedDict.of_pairs(
             (path, context.facts(source, symbols=symbols, holding=local))
             for path, source in documents.items()
             if (symbols := self.symbols.get(path)) is not None
             and (local := held.get(path)) is not None
         )
         input_in_path_order = in_path_order(self.symbols.keys(), supplied)
-        facts = FrozenOrderedDict(input_in_path_order)
+        facts = FrozenOrderedDict.of_pairs(input_in_path_order)
         scope = Scope(
             symbols=self.current,
             types=combined_types(
-                FrozenList(fact.types for fact in facts.values())
+                FrozenList.of(fact.types for fact in facts.values())
             ),
         )
         change = _changed(
@@ -395,7 +398,7 @@ class SharedScope:
             context=context,
             scope=scope,
             changed=_changes(self.prior, scope),
-            relations=FrozenOrderedSet(change),
+            relations=FrozenOrderedSet.of(change),
         )
 
 
@@ -411,12 +414,14 @@ class Answers:
 
     @classmethod
     def of(cls, keys: OrderedSet[Query], *, scope: Scope) -> Answers:
-        found = FrozenOrderedDict((key, scope.lookup(key)) for key in keys)
+        found = FrozenOrderedDict.of_pairs(
+            (key, scope.lookup(key)) for key in keys
+        )
         return cls(
-            reads=FrozenOrderedSet(
+            reads=FrozenOrderedSet.of(
                 key for search in found.values() for key in search.reads
             ),
-            rows=FrozenList(
+            rows=FrozenList.of(
                 (key, search.targets) for key, search in found.items()
             ),
             evidence=Evidence.NAME
@@ -432,7 +437,7 @@ class Answers:
         *,
         changed: OrderedSet[str],
     ) -> bool:
-        return self.reads.isdisjoint(changed) and keys == FrozenOrderedSet(
+        return self.reads.isdisjoint(changed) and keys == FrozenOrderedSet.of(
             key for key, _ in self.rows
         )
 
@@ -448,7 +453,7 @@ def answered(
     *,
     answers: OrderedMapping[Owners, Answers],
 ) -> Iterator[Edge]:
-    targets = FrozenOrderedDict(
+    targets = FrozenOrderedDict.of_pairs(
         ((owners, key), values)
         for owners, found in answers.items()
         for key, values in found.rows

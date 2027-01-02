@@ -116,7 +116,7 @@ class Log[T]:
         _noted_at_once(
             self.repository,
             ref=self.ref,
-            abouts=FrozenOrderedSet[str](values),
+            abouts=FrozenOrderedSet.of(values),
             notes=partial(self.appended, values=values, known=known),
         )
 
@@ -131,7 +131,7 @@ class Log[T]:
             (about, value, noted.get(about, b""))
             for about, value in values.items()
         )
-        return FrozenOrderedDict(
+        return FrozenOrderedDict.of_pairs(
             (about, encoded(self.wire, values=(*prior, value)))
             for about, value, data in records
             if not known(prior := lines(self.wire, data=data), value)
@@ -141,7 +141,7 @@ class Log[T]:
         tree = _noted_tree(
             self.repository, tip=_tip(self.repository, ref=self.ref)
         )
-        input_found_notes = found_notes(tree, abouts=FrozenList((about,)))
+        input_found_notes = found_notes(tree, abouts=FrozenList(about))
         found = _contents(input_found_notes)
         return lines(self.wire, data=found.get(about, b""))
 
@@ -155,7 +155,7 @@ def _noted_tree(repository: Repository, *, tip: Oid | None) -> Tree | None:
 def _contents(
     found: Iterable[tuple[str, Object]],
 ) -> OrderedMapping[str, bytes]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (about, entry.peel(Blob).data) for about, entry in found
     )
 
@@ -166,7 +166,7 @@ def _staged_ref(scope: OutcomeScope, revision: Oid) -> str:
 
 def source_refs(scope: OutcomeScope) -> OrderedSequence[str]:
     count = 1 + (1 if scope.number is not None else len(scope.included))
-    return FrozenList(
+    return FrozenList.of(
         f"{WORKTREE_OUTCOMES}/{scope.name}/source/{index}"
         for index in range(count)
     )
@@ -196,7 +196,7 @@ def clear_published_staging(
     if scope is None or not scope.writable:
         return False
     tree = _noted_tree(repository, tip=staged)
-    published = FrozenOrderedSet(about_key(key) for key in keys)
+    published = FrozenOrderedSet.of(about_key(key) for key in keys)
     if tree is None or any(
         about not in published for about, _ in _leaves(tree, prefix="")
     ):
@@ -269,7 +269,7 @@ class Outcomes:
             wire=WIRE_OBSERVATION,
         )
         log.add(
-            FrozenOrderedDict(
+            FrozenOrderedDict.of_pairs(
                 (about_key(key), wire_observed(seen))
                 for key, seen in observed.items()
             ),
@@ -283,7 +283,7 @@ class Outcomes:
             wire=READ_REJECTION,
         )
         rejected.add(
-            FrozenOrderedDict(
+            FrozenOrderedDict.of_pairs(
                 (about_key(key), "pytest-audit-rejected") for key in keys
             ),
         )
@@ -293,7 +293,9 @@ class Outcomes:
         return _noted_tree(self.repository, tip=tip)
 
     def rejected_reads(self, keys: Iterable[Key]) -> OrderedSet[Key]:
-        wanted = FrozenOrderedDict((key, about_key(key)) for key in keys)
+        wanted = FrozenOrderedDict.of_pairs(
+            (key, about_key(key)) for key in keys
+        )
         return rejected_reads(wanted, tree=self._rejections())
 
     def noted(self, keys: Iterable[Key]) -> OrderedMapping[Key, Noted | None]:
@@ -319,7 +321,7 @@ def _appended(
     *,
     lines: OrderedMapping[str, FrozenOrderedSet[str]],
 ) -> OrderedMapping[str, bytes]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (about, (text + extra).encode())
         for about, new in lines.items()
         for text in (noted.get(about, b"").decode(),)
@@ -392,7 +394,7 @@ def _noted_once(
         changed = notes(contents)
         if not changed:
             return
-        blobs = FrozenOrderedDict(
+        blobs = FrozenOrderedDict.of_pairs(
             (about, repository.create_blob(data))
             for about, data in changed.items()
         )
@@ -438,7 +440,7 @@ class RecordingNotes:
         _noted_at_once(
             self.repository,
             ref=note_ref(RUNS),
-            abouts=FrozenOrderedSet[str](lines),
+            abouts=FrozenOrderedSet.of(lines),
             notes=partial(_appended, lines=lines),
         )
 
@@ -473,7 +475,7 @@ def local_observations(repository: Repository) -> Iterator[Observed]:
 
 
 def _notes(tree: Tree) -> OrderedMapping[str, str]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (about, entry.peel(Blob).data.decode())
         for about, entry in _leaves(tree, prefix="")
     )
@@ -503,14 +505,14 @@ def _merged_once(repository: Repository, *, kind: Kind, incoming: Oid) -> None:
         _advanced(repository, ref=ref, at=local, to=incoming)
         return
     mine, other = _notes(ours), _notes(theirs)
-    blobs = FrozenOrderedDict(
+    blobs = FrozenOrderedDict.of_pairs(
         (
             about,
             repository.create_blob(
                 distinct_runs(note) if kind == RUNS else note
             ),
         )
-        for about in FrozenOrderedSet((*mine, *other))
+        for about in FrozenOrderedSet(*mine, *other)
         for note in (merged(mine.get(about, ""), theirs=other.get(about, "")),)
     )
     tree = notes_tree(repository, blobs=blobs)
@@ -541,7 +543,7 @@ def _local_heads(repository: Repository) -> OrderedSet[Oid]:
     head = (
         () if repository.head_is_unborn else (repository.head.peel(Commit).id,)
     )
-    return FrozenOrderedSet(chain(branches, head))
+    return FrozenOrderedSet.of(chain(branches, head))
 
 
 def _protected_trees(
@@ -564,7 +566,7 @@ def _versions(
     trees: OrderedSequence[Tree],
 ) -> Iterator[bytes]:
     name = str(path)
-    blobs = FrozenOrderedDict(
+    blobs = FrozenOrderedDict.of_pairs(
         (file.id, file)
         for tree in trees
         if name in tree and isinstance(file := tree / name, Blob)
@@ -579,14 +581,16 @@ def _pruned(
     heads: OrderedSet[Oid],
     before: int,
 ) -> Oid:
-    trees = FrozenList(_protected_trees(repository, heads=heads, before=before))
+    trees = FrozenList.of(
+        _protected_trees(repository, heads=heads, before=before)
+    )
     notes = _notes(repository.revparse_single(str(tip)).peel(Tree))
     keep = retained(
         notes, before=before, versions=partial(_versions, trees=trees)
     )
     if keep == notes:
         return tip
-    blobs = FrozenOrderedDict(
+    blobs = FrozenOrderedDict.of_pairs(
         (about, repository.create_blob(text)) for about, text in keep.items()
     )
     tree = notes_tree(repository, blobs=blobs)
@@ -594,7 +598,7 @@ def _pruned(
 
 
 def _remote_heads(at: OrderedMapping[str, Oid]) -> OrderedSet[Oid]:
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         oid for ref, oid in at.items() if ref.startswith("refs/heads/")
     )
 
@@ -631,7 +635,7 @@ def _prune_merged(
         case tip:
             local = _local_heads(repository)
             combined_local = chain(local, _remote_heads(at))
-            protected = FrozenOrderedSet(combined_local)
+            protected = FrozenOrderedSet.of(combined_local)
             pruned = _pruned(
                 repository, tip=tip, heads=protected, before=before
             )
@@ -675,7 +679,7 @@ def prune_runs(remote: SnapshotRemote, *, before: int) -> Synced | Refused:
             pass
     if not result.value:
         return Refused(kind=RUNS, reason="branches or run notes kept changing")
-    return Synced(kinds=FrozenList((RUNS,)))
+    return Synced(kinds=FrozenList(RUNS))
 
 
 def _publish_tip(
@@ -689,7 +693,7 @@ def _publish_tip(
         tip is None
         or tip == at.get(ref)
         or remote.replace_refs(
-            at=at, updates=FrozenOrderedDict[str, Oid | None](((ref, tip),))
+            at=at, updates=FrozenOrderedDict[str, Oid | None]((ref, tip))
         )
     )
 
@@ -769,7 +773,7 @@ def _communicated(
             return Refused(
                 kind=kind, reason=f"the remote {kind.name} ref kept changing"
             )
-    return Synced(kinds=FrozenList(kinds))
+    return Synced(kinds=FrozenList.of(kinds))
 
 
 def sync(
@@ -787,7 +791,7 @@ def sync(
             environment=environment,
             replacing=replacing,
         ),
-        kinds=FrozenList(kinds),
+        kinds=FrozenList.of(kinds),
         exchange=_Exchange.SYNC,
     )
 
@@ -803,6 +807,6 @@ def fetched(
         SnapshotRemote(
             repository=repository, remote=remote, environment=environment
         ),
-        kinds=FrozenList(kinds),
+        kinds=FrozenList.of(kinds),
         exchange=_Exchange.FETCH,
     )
