@@ -1,13 +1,15 @@
 from pathlib import Path
+from typing import Final
 lazy from collections.abc import Callable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import amend, to
 from std.result import raised
-lazy from std.collections import OrderedMapping, OrderedSequence
+lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core import execution, verification
 from librarian.core.execution import Completion, Program
+from librarian.core.hermetic import InputEffect, RunnerProfile, VersionedInput
 from librarian.core.holds import Commit
 from librarian.core.outcomes import Evidence, Observed, Passed
 from librarian.core.receipts import Coverage
@@ -18,13 +20,14 @@ from librarian.shell.interfaces.verification import Checks, Driver, Reply
 from librarian.shell.pytest_audit import PytestAudit, PytestRun
 from librarian.shell.pytest_audit_trail import (
     READ_TRAIL,
+    AuditGap,
     Case,
     CaseResult,
     ReadTrail,
 )
 from tests import unit_plans
 from tests.fakes import FakeApplication, FakeOutcomes
-from tests.support import entry, symbol
+from tests.support import entry, repo_path, symbol
 from tests.unit_plans import (
     CHECK_NAME,
     CHECK_PART,
@@ -410,6 +413,7 @@ def _trail(
     request: PytestAudit,
     *,
     result: CaseResult = CaseResult.PASSED,
+    gaps: OrderedSequence[AuditGap] = FrozenList[AuditGap](),
 ) -> bytes:
     trail = ReadTrail(
         version=1,
@@ -423,7 +427,7 @@ def _trail(
             )
         ),
         reads=FrozenList(),
-        gaps=FrozenList(),
+        gaps=FrozenList.of(gaps),
     )
     return raised(READ_TRAIL.render(trail)).encode()
 
@@ -434,6 +438,7 @@ def _audited(
     *,
     requests: OrderedMapping[str, verification.Request],
     directory: Path,
+    gaps: OrderedSequence[AuditGap] = FrozenList[AuditGap](),
 ) -> Driver[str, _Events]:
     audit_units = execution.audit_units(entry(program.plan.checks, CHECK_NAME))
     request = keys.pytest.prepare_audit(
@@ -441,7 +446,7 @@ def _audited(
         root=directory,
         directory=directory,
     )
-    _ = request.trail.write_bytes(_trail(request))
+    _ = request.trail.write_bytes(_trail(request, gaps=gaps))
     return _driver(
         requests=requests, audit=PytestRun(request=request, status=0)
     )
@@ -491,6 +496,59 @@ def test_a_rejected_audit_completes_the_run_without_a_reusable_pass(
     assert not rejected.refusals
     assert rejected.coverage == settled.coverage()
     assert rejected.coverage != program.plan.coverage()
+
+
+LOCK: Final = "uv.lock"
+INSTALLED_READS: Final = FrozenList(AuditGap.INSTALLED_READS)
+
+
+def _written(
+    keys: Keys, profile: RunnerProfile, *, directory: Path
+) -> OrderedSet[str]:
+    requests = unit_plans.pytest_requests(keys, profile)
+    session = Checks(keys=keys)
+    program = session.prepare(
+        _definitions(requests), part=CHECK_PART, enforced=(profile,)
+    )
+    directory.mkdir()
+    driver = _audited(
+        keys,
+        program,
+        requests=requests,
+        directory=directory,
+        gaps=INSTALLED_READS,
+    )
+    done = session.execute(
+        program,
+        initial=FrozenList[str](),
+        driver=driver,
+        store=FakeOutcomes(),
+    )
+    assert not done.refusals
+    return done.written
+
+
+def test_reads_of_installed_libraries_need_a_lock_file_in_the_profile(
+    tmp_path: Path,
+) -> None:
+    unlocked = unit_plans.runner_profile()
+    locked = amend(
+        unlocked,
+        to(
+            RunnerProfile,
+            inputs=unlocked.inputs
+            | FrozenOrderedDict((
+                InputEffect.NATIVE_INPUTS,
+                VersionedInput(files=FrozenOrderedSet(repo_path(LOCK))),
+            )),
+        ),
+    )
+    plain = unit_plans.profile_keys((LOCK, "version = 1\n"))
+    assert plain.index_plan is not None
+    application = FakeApplication(snapshot=plain.session, plan=plain.index_plan)
+    keys = amend(plain, to(Keys, application=application))
+    assert not _written(keys, unlocked, directory=tmp_path / "unlocked")
+    assert _written(keys, locked, directory=tmp_path / "locked")
 
 
 def test_a_test_with_a_rejected_audit_is_planned_to_run_every_time() -> None:
