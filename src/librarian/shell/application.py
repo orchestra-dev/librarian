@@ -13,11 +13,13 @@ from pathlib import Path, PurePath
 from typing import Final, Protocol, final, override
 lazy from collections.abc import Callable, Generator, Iterable, Iterator
 
+from std import stream
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.consumers import related
 from std.record import record, replace, stateful
-from std.result import Err, Ok, catching
+from std.result import Err, Ok, catching, value
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
+lazy from std.effect import Effect
 lazy from std.result import Result
 
 from librarian.core.agents import AgentName, Session, name_of
@@ -615,6 +617,8 @@ class IndexView(Protocol):
 
 class Index(Protocol):
     def status(self) -> IndexStatus: ...
+
+    def reading_status(self) -> Effect[IndexStatus, OSError]: ...
 
     def view(self) -> IndexView: ...
 
@@ -2140,13 +2144,21 @@ class _Edits:
             yield _proposed(name, old=file.old, new=file.new)
 
 
-def _claim_status(index: Index, *, worker: PrepareGraph | None) -> IndexStatus:
-    current = index.status()
+@stream.step
+def worker_status(
+    current: IndexStatus,
+    *,
+    worker: PrepareGraph | None,
+) -> IndexStatus:
     match worker:
         case ClaimWorker() if current.activity is None:
             return replace(current, activity=worker.activity)
         case _:
             return current
+
+
+def _claim_status(index: Index, *, worker: PrepareGraph | None) -> IndexStatus:
+    return value(index.status() >> worker_status(worker=worker))
 
 
 def _compiler_lock(indexer: Indexer, plan: IndexPlan) -> Path | None:
@@ -3053,8 +3065,10 @@ class Librarian(_Repository):
     ) -> Preparation:
         return _ClaimGraph(repo=self, trigger=trigger).prepare()
 
-    def index_status(self) -> IndexStatus:
-        return _claim_status(self.index, worker=self.claim_worker)
+    def index_status(self) -> Effect[IndexStatus, OSError]:
+        return self.index.reading_status() >> worker_status(
+            worker=self.claim_worker
+        )
 
     def symbols(self, path_text: str) -> FrozenList[Symbol]:
         match parse_path(path_text), self.checkout.read(path_text):

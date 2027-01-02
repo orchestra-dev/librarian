@@ -15,8 +15,11 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
+from std.effect import settled
 from std.record import field, record, replace, stateful
+from std.result import Ok
 lazy from std.collections import OrderedSet
+lazy from std.effect import Effect
 
 from librarian.core.affects import RecordedTest
 from librarian.core.claims import (
@@ -729,6 +732,10 @@ class FakeIndex:
     @staticmethod
     def status() -> IndexStatus:
         return IndexStatus()
+
+    @staticmethod
+    def reading_status() -> Effect[IndexStatus, OSError]:
+        return settled(Ok(IndexStatus()))
 
     def view(self) -> FakeView:
         self.views.add("view")

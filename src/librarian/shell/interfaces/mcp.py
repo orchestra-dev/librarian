@@ -20,10 +20,11 @@ from std.collections import (
     OrderedSequence,
 )
 from std.record import record, stateful
-from std.result import Err, Ok, catching
+from std.result import Err, Ok, catching, raised
 lazy from anyio import BrokenResourceError, ClosedResourceError, from_thread
 lazy from mcp.server.mcpserver import Context
 lazy from mcp_types import RequestParamsMeta
+lazy from std.effect import Effect
 
 from librarian.core.agents import Named, ToolUseId, name_of, session_of
 from librarian.core.claims import (
@@ -51,6 +52,7 @@ from librarian.core.symbols import (
 from librarian.core.tree import InvalidPath
 from librarian.core.writes import Caller
 from librarian.shell.index_progress import IndexProgress, observing
+from librarian.shell.runtime import run
 from librarian.shell.wire import (
     WireIntent,
     read_symbol_id,
@@ -291,7 +293,7 @@ class Coordination(Protocol):
 
 
 class Application(Coordination, Protocol):
-    def index_status(self) -> IndexStatus: ...
+    def index_status(self) -> Effect[IndexStatus, OSError]: ...
 
     def retry_index(self) -> IndexResult: ...
 
@@ -524,7 +526,7 @@ class IndexTools:
         context: Context | None = None,
     ) -> IndexStatus | OutsideRepository:
         def status(librarian: Application) -> IndexStatus:
-            return librarian.index_status()
+            return raised(librarian.index_status() > run)
 
         return self.request.answer(context, answer=status)
 
