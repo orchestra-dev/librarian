@@ -1404,6 +1404,14 @@ def test_linked_first_claims_can_read_one_graph_and_keep_separate_owners(
         assert two.release(AGENT_B) == 1
 
 
+def test_linked_worktrees_share_parses_when_they_refresh(
+    tmp_path: Path,
+) -> None:
+    with _linked_queues(tmp_path) as (one, two):
+        assert one.refresh().files.parsed
+        assert not two.refresh().files.parsed
+
+
 def _opened_graph(one: Librarian) -> Path:
     assert claim(one, "a", Aspect.BODY, TARGET).ok
     assert one.release(AGENT_A) == 1
