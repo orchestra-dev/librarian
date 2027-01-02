@@ -10,6 +10,7 @@ from librarian.shell.wire import WireId, WirePath
 
 TRAIL: Final = "LIBRARIAN_PYTEST_READS"
 SESSION: Final = "LIBRARIAN_PYTEST_READ_SESSION"
+REPOSITORY: Final = "LIBRARIAN_PYTEST_READ_REPOSITORY"
 TEST_RESULTS: Final = (0, 1)
 
 

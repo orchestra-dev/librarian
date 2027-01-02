@@ -168,7 +168,7 @@ def _sources(library: Path, *, scratch: Path) -> Iterator[Path]:
 @effect.effect
 async def _paths(sources: OrderedSequence[Path]) -> Ok[FrozenList[str]]:
     return Ok(
-        FrozenList([
+        FrozenList.of([
             str(source)
             for source in sources
             if await (source >> resolved_path) == Ok(source)
@@ -189,8 +189,8 @@ class _Bytecode:
     @catching(OSError, SubprocessError)
     def compile(self, start: Start) -> None:
         python = self.venv / "bin" / "python"
-        homes = FrozenOrderedSet((self.venv, resolved(python).parent.parent))
-        requested = FrozenList(
+        homes = FrozenOrderedSet(self.venv, resolved(python).parent.parent)
+        requested = FrozenList.of(
             path
             for home in homes
             for path in _sources(home / "lib", scratch=self.scratch)
@@ -200,7 +200,7 @@ class _Bytecode:
             return
         with scratch_directory(inside=self.directory.parent) as folder:
             target = folder / "bytecode"
-            arguments = FrozenList((
+            arguments = FrozenList(
                 str(python),
                 "-I",
                 "-S",
@@ -215,7 +215,7 @@ class _Bytecode:
                 "checked-hash",
                 "--",
                 *sources,
-            ))
+            )
             _ = start(
                 Process(
                     arguments=arguments,

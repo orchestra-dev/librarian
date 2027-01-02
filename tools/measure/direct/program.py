@@ -42,15 +42,15 @@ from tools.measure.paired_workload import (
     Edit,
 )
 
-RETAINED_COSTS: Final = FrozenList((
+RETAINED_COSTS: Final = FrozenList(
     "Process startup, pinned tool preflight, initial graph/index preparation and discovery",
     "Standards stage scheduling, worker allocation, rule and command execution, pytest audit, logs and local duration records",
-))
-OMITTED_COSTS: Final = FrozenList((
+)
+OMITTED_COSTS: Final = FrozenList(
     "Outcome lookup, post-run graph refresh and validation",
     "Outcome storage and synchronization, shared publication and receipt handling",
     "Raw Boolean observation runs separately after the timed process",
-))
+)
 
 
 @final
@@ -69,9 +69,9 @@ class Report:
     runner_revision: str = BASELINE_REVISION
     retained_costs: FrozenList[str] = RETAINED_COSTS
     omitted_costs: FrozenList[str] = OMITTED_COSTS
-    differing_costs: FrozenList[str] = FrozenList((
-        "Direct invocation tracing and a separately primed local cache",
-    ))
+    differing_costs: FrozenList[str] = FrozenList(
+        "Direct invocation tracing and a separately primed local cache"
+    )
 
 
 def check_label(row: Check) -> str:
@@ -81,7 +81,7 @@ def check_label(row: Check) -> str:
 def coverage_gaps(expected: Results, direct: Results) -> FrozenList[str]:
     wanted = map(check_label, expected.checks) ^ tallied()
     actual = map(check_label, direct.checks) ^ tallied()
-    return FrozenList((
+    return FrozenList(
         *(
             f"Missing direct result for {key}"
             for key, count in wanted.items()
@@ -92,7 +92,7 @@ def coverage_gaps(expected: Results, direct: Results) -> FrozenList[str]:
             for key, count in actual.items()
             for _ in range(count - wanted.get(key, 0))
         ),
-    ))
+    )
 
 
 def file_matches(reference: Path, actual: Path) -> bool:
@@ -112,16 +112,16 @@ def result_gaps(
     execution: Execution,
 ) -> FrozenList[str]:
     inventory = coverage_gaps(baseline.results, results)
-    missing = FrozenList(
+    missing = FrozenList.of(
         f"{arm} evidence missing: {item}"
         for arm, sample in (("Baseline", baseline), ("Candidate", candidate))
         for item in sample.missing
         if item != "receipt coverage"
     )
     verdict = (
-        FrozenList((
-            "Direct and paired check findings, stage results or verdicts differ",
-        ))
+        FrozenList(
+            "Direct and paired check findings, stage results or verdicts differ"
+        )
         if baseline.results != results
         or candidate.results != baseline.results
         or execution.status != baseline.status
@@ -161,9 +161,9 @@ def metadata_gaps(arm: Arm, paired: Path) -> FrozenList[str]:
     completion = (
         FrozenList()
         if pair_completed(paired)
-        else FrozenList(("Paired evaluation did not complete",))
+        else FrozenList("Paired evaluation did not complete")
     )
-    return completion + FrozenList(
+    return completion + FrozenList.of(
         f"{scope} {name} is missing or differs"
         for scope, folder, names in (
             (
@@ -210,25 +210,23 @@ def comparison_gaps(
         ):
             pass
         case _:
-            return FrozenList(("Incomplete paired check evidence",))
+            return FrozenList("Incomplete paired check evidence")
     if (
         execution.status not in {0, 1}
         or not results.stages
         or not results.checks
         or results.unrecognized_rows
     ):
-        return FrozenList(("Incomplete direct check evidence",))
+        return FrozenList("Incomplete direct check evidence")
     return result_gaps(
         baseline, candidate, results=results, execution=execution
     )
 
 
 def direct_command(python: Path) -> FrozenList[str]:
-    return FrozenList((
-        str(python),
-        "-I",
-        str(Path(__file__).with_name("pinned_runner")),
-    ))
+    return FrozenList(
+        str(python), "-I", str(Path(__file__).with_name("pinned_runner"))
+    )
 
 
 def invoke(arm: Arm, *, command: OrderedSequence[str], name: str) -> Execution:
@@ -245,12 +243,12 @@ def observer_gaps(
     error: str | None,
 ) -> FrozenList[str]:
     if error is not None:
-        return FrozenList((error,))
+        return FrozenList(error)
     name = Path("evidence/boolean.jsonl")
     if not file_matches(paired / "baseline" / name, arm.folder / name):
-        return FrozenList((
-            "Direct raw Boolean observation differs from the pinned baseline",
-        ))
+        return FrozenList(
+            "Direct raw Boolean observation differs from the pinned baseline"
+        )
     return FrozenList()
 
 
@@ -267,10 +265,10 @@ def outcome_refs(arm: Arm) -> str:
 
 def input_gaps(arm: Arm, *, refs: str) -> FrozenList[str]:
     changed = git(arm.root, arm.env, "status", "--porcelain")
-    evidence = FrozenList(
+    evidence = FrozenList.of(
         (arm.root / name) >> read(bytes) > run for name in (RECEIPT, CURRENT)
     )
-    return FrozenList((
+    return FrozenList(
         *(
             ("Direct QA changed the edited checkout",)
             if changed or checkout_identity(arm.root, arm.env) != arm.checkout
@@ -282,7 +280,7 @@ def input_gaps(arm: Arm, *, refs: str) -> FrozenList[str]:
             or outcome_refs(arm) != refs
             else ()
         ),
-    ))
+    )
 
 
 def replay(
@@ -349,7 +347,7 @@ def summary(report: Report) -> str:
         if saved is not None
         else "Candidate net savings were unavailable."
     )
-    lines = FrozenList((
+    lines = FrozenList(
         f"{report.edit} direct QA was {report.comparison} ({report.execution.seconds:.2f} s)",
         f"Project {report.project_revision} ran under Standards {report.runner_revision}.",
         observer_line,
@@ -358,7 +356,7 @@ def summary(report: Report) -> str:
         f"Omitted costs include {', '.join(report.omitted_costs)}.",
         f"Differing costs include {', '.join(report.differing_costs)}.",
         *(f"- {gap}" for gap in report.gaps),
-    ))
+    )
     return "\n".join(lines) + "\n"
 
 

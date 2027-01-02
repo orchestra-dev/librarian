@@ -9,7 +9,7 @@ from typing import Final, final
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import record, replace
+from std.record import amend, record, to
 lazy from std.collections import OrderedMapping
 
 from librarian.core.digests import Digest
@@ -35,6 +35,7 @@ from librarian.shell.infrastructure.index.store import (
     SNAPSHOTS,
     Detached,
     IndexFiles,
+    busy,
 )
 from tests import index_builds
 from tests.calls import CallLog, call
@@ -124,7 +125,7 @@ def test_a_catalog_cannot_select_an_analysis_from_another_parser(
     [entry] = catalog.recent
     assert entry.parser is not None
     for parser in (None, Digest("different")):
-        invalid = replace(entry, parser=parser)
+        invalid = amend(entry, to(type(entry), parser=parser))
         store.select(invalid, commit=catalog.commit)
         assert files.view().state.stamp == NO_INDEX
     store.select(entry, commit=catalog.commit)
@@ -226,7 +227,9 @@ def test_a_broken_catalog_counts_as_no_index(tmp_path: Path) -> None:
 
 def test_a_graph_reload_decodes_only_new_documents(tmp_path: Path) -> None:
     database = tmp_path / "documents.db"
-    files = replace(index_builds.files(tmp_path), documents_db=database)
+    files = amend(
+        index_builds.files(tmp_path), to(IndexFiles, documents_db=database)
+    )
     _ = index_builds.publish(files, ONE)
     log = CallLog()
 
@@ -238,24 +241,26 @@ def test_a_graph_reload_decodes_only_new_documents(tmp_path: Path) -> None:
     _ = index_builds.publish(files, ONE + TWO)
     assert (
         files.view(decode=decode).contents()
-        == replace(files, documents_db=None).view().contents()
+        == amend(files, to(IndexFiles, documents_db=None)).view().contents()
     )
     _ = index_builds.publish(files, TWO)
     _ = files.view(decode=decode).contents()
     _ = index_builds.publish(files, ONE)
     _ = files.view(decode=decode).contents()
-    assert log.calls == FrozenList((
+    assert log.calls == FrozenList(
         call("decode", field_bytes(1, b"one.py")),
         call("decode", field_bytes(1, b"two.py")),
         call("decode", field_bytes(1, b"one.py")),
-    ))
+    )
 
 
 def test_reloading_leaves_an_older_readers_documents_intact(
     tmp_path: Path,
 ) -> None:
     database = tmp_path / "documents.db"
-    files = replace(index_builds.files(tmp_path), documents_db=database)
+    files = amend(
+        index_builds.files(tmp_path), to(IndexFiles, documents_db=database)
+    )
     _ = index_builds.publish(files, ONE)
     with closing(connect(database, isolation_level=None)) as old:
         _ = old.executescript(
@@ -263,7 +268,7 @@ def test_reloading_leaves_an_older_readers_documents_intact(
         )
         assert (
             files.view().contents()
-            == replace(files, documents_db=None).view().contents()
+            == amend(files, to(IndexFiles, documents_db=None)).view().contents()
         )
         assert old.execute(
             "SELECT digest, payload FROM scip_documents_v1"
@@ -274,7 +279,7 @@ def test_an_override_view_keeps_the_input_that_identifies_it(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "supplied.scip"
-    files = replace(index_builds.files(tmp_path), supplied=path)
+    files = amend(index_builds.files(tmp_path), to(IndexFiles, supplied=path))
     log = CallLog()
 
     def decode(raw: bytes) -> Decoded[Document]:
@@ -288,10 +293,10 @@ def test_an_override_view_keeps_the_input_that_identifies_it(
     assert original.state.stamp != changed.state.stamp
     _ = original.contents()
     _ = changed.contents()
-    assert log.calls == FrozenList((
+    assert log.calls == FrozenList(
         call("decode", field_bytes(1, b"one.py")),
         call("decode", field_bytes(1, b"two.py")),
-    ))
+    )
     _ = path.write_bytes(ONE)
     assert files.view().state.stamp == original.state.stamp
 
@@ -305,7 +310,7 @@ def test_a_valid_scip_override_can_use_the_document_cache_filename(
     files = IndexFiles.beside(database, override=str(chosen), cache=tmp_path)
     assert (
         files.view().contents()
-        == replace(files, documents_db=None).view().contents()
+        == amend(files, to(IndexFiles, documents_db=None)).view().contents()
     )
     assert chosen.read_bytes() == billing_index()
 
@@ -318,18 +323,18 @@ def test_an_unreadable_document_cache_still_loads_the_index(
     database = tmp_path / "damaged.db"
     _ = database.write_bytes(b"invalid SQLite database")
     assert (
-        replace(files, documents_db=database).view().contents()
+        amend(files, to(IndexFiles, documents_db=database)).view().contents()
         == files.view().contents()
     )
 
 
 def test_a_held_lock_is_busy(tmp_path: Path) -> None:
     files = index_builds.files(tmp_path)
-    assert not files.busy()
+    assert not busy(files)
     with files.store.lock_path.open("ab") as other:
         flock(other, LOCK_EX)
-        assert files.busy()
-    assert not files.busy()
+        assert busy(files)
+    assert not busy(files)
 
 
 @final
@@ -346,7 +351,7 @@ class CountingIndex:
         **_options: object,
     ) -> FrozenList[bytes]:
         self.log.add("index")
-        return FrozenList((billing_index(),))
+        return FrozenList(billing_index())
 
     def index_dependency(
         self,
@@ -379,7 +384,7 @@ class ReportingIndex:
     ) -> FrozenList[bytes]:
         error = field_bytes(6, field_int(1, 1))
         encoded_index = index(doc(self.reporting, error), doc("unindexed.py"))
-        return FrozenList((encoded_index,))
+        return FrozenList(encoded_index)
 
     def index_dependency(
         self,
@@ -463,11 +468,11 @@ def test_a_build_with_no_indexed_source_changed_starts_no_indexer(
     indexer = CountingIndex()
     first = _rebuilt(files, root, indexer=indexer)
     contents = files.view().contents()
-    repeated = FrozenList(
+    repeated = FrozenList.of(
         _rebuilt(files, root, indexer=indexer) for _ in range(3)
     )
     assert indexer.starts() == 1
-    assert repeated == FrozenList((first, first, first))
+    assert repeated == FrozenList(first, first, first)
     assert files.view().contents() == contents
 
 
@@ -511,7 +516,11 @@ def test_a_revert_selects_the_retained_analysis_at_the_new_commit(
         root, files=reopened, indexer=indexer, commit="def"
     )
     assert len(indexer.log.calls) == REBUILT
-    assert restored == files.built() == replace(original, commit="def")
+    assert (
+        restored
+        == files.built()
+        == amend(original, to(IndexMeta, commit="def"))
+    )
     assert files.view().state.stamp == stamp
     fresh = index_builds.files(root)
     assert (
@@ -523,7 +532,7 @@ def test_a_revert_selects_the_retained_analysis_at_the_new_commit(
     assert reopened.view().contents() == fresh.view().contents()
 
 
-@pytest.mark.parametrize("suffix", FrozenList((".scip", ".json")))
+@pytest.mark.parametrize("suffix", FrozenList(".scip", ".json"))
 def test_a_damaged_retained_analysis_cannot_replace_the_current_one(
     tmp_path: Path,
     suffix: str,
@@ -534,7 +543,7 @@ def test_a_damaged_retained_analysis_cannot_replace_the_current_one(
     indexer = ShopIndex()
     original = index_builds.shop_build(root, files=files, indexer=indexer)
     path = index_builds.published(files).with_suffix(suffix)
-    other = replace(SHOP, project="other")
+    other = amend(SHOP, to(IndexPlan, project="other"))
     changed = index_builds.shop_build(
         root, files=files, indexer=indexer, chosen=other
     )
@@ -545,7 +554,7 @@ def test_a_damaged_retained_analysis_cannot_replace_the_current_one(
     )
     assert files.built() == original
     full = call("index", SHOP.python_files, SHOP.commands)
-    assert indexer.log.calls == FrozenList((full, full, full))
+    assert indexer.log.calls == FrozenList(full, full, full)
 
 
 def test_interrupted_publication_keeps_the_previous_selection(
@@ -556,7 +565,7 @@ def test_interrupted_publication_keeps_the_previous_selection(
     files = index_builds.files(tmp_path)
     indexer = ShopIndex()
     original = index_builds.shop_build(root, files=files, indexer=indexer)
-    other = replace(SHOP, project="other")
+    other = amend(SHOP, to(IndexPlan, project="other"))
     separate = index_builds.files(root)
     _ = index_builds.shop_build(
         root, files=separate, indexer=indexer, chosen=other
@@ -591,7 +600,7 @@ def test_an_unreported_python_source_prevents_an_exact_hit(
     files = index_builds.files(tmp_path)
     indexer = CountingIndex()
     _ = (root / "other.py").write_text("import billing\n")
-    paths = FrozenList(("billing.py", "other.py"))
+    paths = FrozenList("billing.py", "other.py")
     for _ in range(REBUILT):
         _ = files.build(
             root,
@@ -624,20 +633,21 @@ def test_inferred_javascript_support_changes_the_analysis(
     files = index_builds.files(tmp_path)
     indexer = ShopIndex()
     _ = index_builds.shop_build(root, files=files, indexer=indexer)
-    changed = replace(
-        SHOP, tsconfig=InferredTsconfig(allow_js=JavaScript.ALLOWED)
+    changed = amend(
+        SHOP,
+        to(IndexPlan, tsconfig=InferredTsconfig(allow_js=JavaScript.ALLOWED)),
     )
     _ = index_builds.shop_build(
         root, files=files, indexer=indexer, chosen=changed
     )
     full = call("index", SHOP.python_files, SHOP.commands)
-    assert indexer.log.calls == FrozenList((full, full))
+    assert indexer.log.calls == FrozenList(full, full)
 
 
 def _fingerprints(files: IndexFiles) -> OrderedMapping[str, str]:
     analysis = files.store.current()
     assert analysis is not None
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (str(ref.path), ref.digest) for ref in analysis.stored.meta.files
     )
 
@@ -654,7 +664,7 @@ def test_snapshot_fingerprints_survive_reopen_and_match_a_fresh_build(
     )
     before = _fingerprints(files)
     snapshots = files.store.directory / SNAPSHOTS
-    prior = FrozenOrderedDict(
+    prior = FrozenOrderedDict.of_pairs(
         (path, path.stat().st_ino) for path in snapshots.iterdir()
     )
     _ = (root / "item.py").write_text(DISCOUNTED)
@@ -665,10 +675,10 @@ def test_snapshot_fingerprints_survive_reopen_and_match_a_fresh_build(
         indexer=indexer,
     )
     after = _fingerprints(index_builds.files(tmp_path))
-    items_iterdir = FrozenList(snapshots.iterdir())
+    items_iterdir = FrozenList.of(snapshots.iterdir())
     assert len(items_iterdir) == len(prior) + 1
     assert all(path.stat().st_ino == inode for path, inode in prior.items())
-    assert FrozenList(
+    assert FrozenList.of(
         path for path, key in after.items() if key != before.get(path)
     ) == ("item.py",)
     fresh = index_builds.files(root)
@@ -687,7 +697,7 @@ UNPACK: Final = (
 
 @pytest.mark.parametrize(
     ("before", "edited"),
-    FrozenList((
+    FrozenList(
         (PRICE, DISCOUNTED),
         (ORDERED, UNORDERED),
         (UNPACK, UNPACK.replace("cost", "amount")),
@@ -698,7 +708,7 @@ UNPACK: Final = (
                 "return cost", "return price"
             ),
         ),
-    )),
+    ),
 )
 def test_a_typed_return_edit_only_reindexes_its_python_document(
     tmp_path: Path,
@@ -720,14 +730,14 @@ def test_a_typed_return_edit_only_reindexes_its_python_document(
         files=index_builds.files(tmp_path),
         indexer=indexer,
     )
-    assert indexer.log.calls == FrozenList((
+    assert indexer.log.calls == FrozenList(
         call("index", PYTHON_SHOP.python_files, PYTHON_SHOP.commands),
         call(
             "index",
-            FrozenList((PythonSourcePath("item.py"),)),
+            FrozenList(PythonSourcePath("item.py")),
             PYTHON_SHOP.commands,
         ),
-    ))
+    )
     assert first.files != second.files
     fresh = index_builds.files(root)
     assert (
@@ -745,7 +755,7 @@ def test_a_typed_return_edit_only_reindexes_its_python_document(
 
 @pytest.mark.parametrize(
     ("before", "edited"),
-    FrozenList((
+    FrozenList(
         (UNPACK, UNPACK.replace("cost, _", "item.cost, _")),
         (UNPACK, UNPACK.replace("cost, _", "cost[0], _")),
         (UNPACK, UNPACK.replace("cost, _", "cost")),
@@ -764,7 +774,7 @@ def test_a_typed_return_edit_only_reindexes_its_python_document(
         (ORDERED, UNORDERED.replace("len(", "(size := len)(")),
         (ORDERED, UNORDERED.replace("len(", "(lambda s: len(s))(")),
         (ORDERED, UNORDERED.replace("return sum", "yield sum")),
-    )),
+    ),
 )
 def test_a_changed_binding_or_return_contract_requires_a_full_index(
     tmp_path: Path,
@@ -781,12 +791,12 @@ def test_a_changed_binding_or_return_contract_requires_a_full_index(
             root, chosen=PYTHON_SHOP, files=files, indexer=indexer
         )
     full = call("index", PYTHON_SHOP.python_files, PYTHON_SHOP.commands)
-    assert indexer.log.calls == FrozenList((full, full))
+    assert indexer.log.calls == FrozenList(full, full)
 
 
 @pytest.mark.parametrize(
     "source",
-    FrozenList((
+    FrozenList(
         DISCOUNTED.replace("-> int", "-> float"),
         DISCOUNTED.replace("return", "yield"),
         DISCOUNTED.replace("return", "global default\n    return"),
@@ -795,7 +805,7 @@ def test_a_changed_binding_or_return_contract_requires_a_full_index(
         f"import tax\n{DISCOUNTED}",
         f"{DISCOUNTED}\nTAX = 1\n",
         DISCOUNTED.replace("x - 1", "cost(x)"),
-    )),
+    ),
 )
 def test_an_edit_that_can_change_resolution_rebuilds_the_whole_plan(
     tmp_path: Path,
@@ -813,7 +823,7 @@ def test_an_edit_that_can_change_resolution_rebuilds_the_whole_plan(
         root, chosen=PYTHON_SHOP, files=files, indexer=indexer
     )
     full = call("index", PYTHON_SHOP.python_files, PYTHON_SHOP.commands)
-    assert indexer.log.calls == FrozenList((full, full))
+    assert indexer.log.calls == FrozenList(full, full)
 
 
 def test_a_different_project_cannot_reuse_the_same_source_index(
@@ -828,10 +838,10 @@ def test_a_different_project_cannot_reuse_the_same_source_index(
         root,
         files=files,
         indexer=indexer,
-        chosen=replace(SHOP, project="store"),
+        chosen=amend(SHOP, to(IndexPlan, project="store")),
     )
     full = call("index", SHOP.python_files, SHOP.commands)
-    assert indexer.log.calls == FrozenList((full, full))
+    assert indexer.log.calls == FrozenList(full, full)
 
 
 def test_new_resolution_inputs_prevent_reusing_a_typed_body(
@@ -847,9 +857,12 @@ def test_new_resolution_inputs_prevent_reusing_a_typed_body(
     _ = (root / "item.py").write_text(DISCOUNTED)
     settings = b'[project]\nname = "shop"\n'
     _ = (root / "pyproject.toml").write_bytes(settings)
-    taken = replace(
+    taken = amend(
         index_builds.taken(root, "item.py", "use.py"),
-        settings=FrozenOrderedDict((("pyproject.toml", settings),)),
+        to(
+            BuildSources,
+            settings=FrozenOrderedDict(("pyproject.toml", settings)),
+        ),
     )
 
     def snapshot() -> BuildSources:
@@ -857,7 +870,7 @@ def test_new_resolution_inputs_prevent_reusing_a_typed_body(
 
     _ = files.build(root, plan=PYTHON_SHOP, indexer=indexer, snapshot=snapshot)
     full = call("index", PYTHON_SHOP.python_files, PYTHON_SHOP.commands)
-    assert indexer.log.calls == FrozenList((full, full))
+    assert indexer.log.calls == FrozenList(full, full)
 
 
 def test_a_body_edit_alone_cannot_keep_an_unisolated_typescript_output(
@@ -871,7 +884,7 @@ def test_a_body_edit_alone_cannot_keep_an_unisolated_typescript_output(
     _ = (root / "item.py").write_text(DISCOUNTED)
     _ = index_builds.shop_build(root, files=files, indexer=indexer)
     full = call("index", SHOP.python_files, SHOP.commands)
-    assert indexer.log.calls == FrozenList((full, full))
+    assert indexer.log.calls == FrozenList(full, full)
 
 
 def test_a_simultaneous_typescript_change_keeps_both_indexers(
@@ -886,7 +899,7 @@ def test_a_simultaneous_typescript_change_keeps_both_indexers(
     _ = (root / "ui.ts").write_text(sample("data/web/export-core.ts"))
     _ = index_builds.shop_build(root, files=files, indexer=indexer)
     full = call("index", SHOP.python_files, SHOP.commands)
-    assert indexer.log.calls == FrozenList((full, full))
+    assert indexer.log.calls == FrozenList(full, full)
 
 
 _DOCUMENT: Final = doc("use.py", field_int(3, 1))
@@ -903,7 +916,7 @@ INVALID_ENCODING: Final = doc("item.py", field_bytes(2, b"\xff"))
 
 @pytest.mark.parametrize(
     "partial_output",
-    FrozenList((
+    FrozenList(
         b"\x80",
         index(USE),
         index(doc("item.py"))[:-1],
@@ -912,7 +925,7 @@ INVALID_ENCODING: Final = doc("item.py", field_bytes(2, b"\xff"))
         index(doc("item.py"), _DOCUMENT),
         index(INVALID_OCCURRENCE),
         index(INVALID_ENCODING),
-    )),
+    ),
 )
 def test_an_unusable_partial_index_falls_back_to_a_full_build(
     tmp_path: Path,
@@ -930,15 +943,15 @@ def test_an_unusable_partial_index_falls_back_to_a_full_build(
         root, chosen=PYTHON_SHOP, files=files, indexer=indexer
     )
     full = call("index", PYTHON_SHOP.python_files, PYTHON_SHOP.commands)
-    assert indexer.log.calls == FrozenList((
+    assert indexer.log.calls == FrozenList(
         full,
         call(
             "index",
-            FrozenList((PythonSourcePath("item.py"),)),
+            FrozenList(PythonSourcePath("item.py")),
             PYTHON_SHOP.commands,
         ),
         full,
-    ))
+    )
     fresh = index_builds.files(root)
     assert (
         index_builds.shop_build(
@@ -952,7 +965,7 @@ def test_an_unusable_partial_index_falls_back_to_a_full_build(
     )
 
 
-@pytest.mark.parametrize("chosen", FrozenList((SHOP, PYTHON_SHOP)))
+@pytest.mark.parametrize("chosen", FrozenList(SHOP, PYTHON_SHOP))
 def test_a_replaced_index_cannot_supply_documents_for_a_body_edit(
     tmp_path: Path,
     chosen: IndexPlan,
@@ -971,7 +984,7 @@ def test_a_replaced_index_cannot_supply_documents_for_a_body_edit(
         root, files=files, indexer=indexer, chosen=chosen
     )
     full = call("index", chosen.python_files, chosen.commands)
-    assert indexer.log.calls == FrozenList((full, full))
+    assert indexer.log.calls == FrozenList(full, full)
     result = index_builds.published(files).read_bytes()
     assert result.startswith(index(USE))
     assert result.endswith(index(UI)) == (chosen == SHOP)
@@ -1046,7 +1059,7 @@ def test_a_kept_index_records_the_new_commit(tmp_path: Path) -> None:
     kept = index_builds.outcome(view)
     assert indexer.starts() == 1
     assert isinstance(first, IndexMeta)
-    assert kept == files.built() == replace(first, commit="def")
+    assert kept == files.built() == amend(first, to(IndexMeta, commit="def"))
 
 
 def test_a_rebuild_launches_the_rebuild_module_with_its_log(
@@ -1057,15 +1070,15 @@ def test_a_rebuild_launches_the_rebuild_module_with_its_log(
     marker = tmp_path / "launched"
     launcher = FakeLauncher(
         expected=Detached(
-            arguments=FrozenList((
+            arguments=FrozenList(
                 executable,
                 "-m",
                 "librarian.shell.interfaces.rebuild",
                 str(root),
-            )),
+            ),
             log=files.store.log_path,
         ),
         marker=marker,
     )
-    assert replace(files, launch=launcher).rebuild(root)
+    assert amend(files, to(IndexFiles, launch=launcher)).rebuild(root)
     assert marker.exists()

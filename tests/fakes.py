@@ -13,7 +13,10 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
+from std.effect import settled
 from std.record import field, stateful
+from std.result import Ok
+lazy from std.effect import Effect
 
 from librarian.core.affects import RecordedTest
 from librarian.core.agents import ToolUseId
@@ -54,7 +57,7 @@ lazy from librarian.core.writes import WriteRequest
 
 
 def configured(steps: Iterable[str]) -> Commands | Disabled:
-    commands = FrozenList(steps)
+    commands = FrozenList.of(steps)
     return Commands(steps=commands) if commands else Disabled()
 
 
@@ -94,12 +97,12 @@ def recorded_tests_for(
     *,
     symbol_ids: Iterable[SymbolId],
 ) -> OrderedSequence[RecordedTest]:
-    wanted = FrozenOrderedSet(symbol_ids)
-    return FrozenList(
+    wanted = FrozenOrderedSet.of(symbol_ids)
+    return FrozenList.of(
         RecordedTest(
             test=each.test,
             content=each.content,
-            ran=FrozenOrderedSet(
+            ran=FrozenOrderedSet.of(
                 ran
                 for part in (each.module, *each.cases)
                 for ran in part.symbols
@@ -120,14 +123,14 @@ class FakeRecordings:
     def shared_of(self, test: RepoPath, /) -> FrozenList[Recording]:
         self.log.add("recording", test)
         found = self.found.get(test)
-        return FrozenList((found,)) if found is not None else FrozenList()
+        return FrozenList(found) if found is not None else FrozenList()
 
     def recorded_tests(
         self,
         symbol_ids: Iterable[SymbolId],
         /,
     ) -> OrderedSequence[RecordedTest]:
-        wanted = FrozenList(symbol_ids)
+        wanted = FrozenList.of(symbol_ids)
         self.log.add("recorded_tests", wanted)
         return recorded_tests_for(self.found, symbol_ids=wanted)
 
@@ -148,7 +151,7 @@ class FakeNotes:
         return self._shared
 
     def put(self, recordings: Iterable[Recording]) -> None:
-        self._shared = FrozenList((*self._shared, *recordings))
+        self._shared = FrozenList(*self._shared, *recordings)
 
 
 @final
@@ -160,19 +163,19 @@ class FakeOutcomes:
         self._rejected = FrozenOrderedSet[Key]()
 
     def put(self, observed: OutcomeValues) -> None:
-        self._observed |= FrozenOrderedDict(
-            (key, FrozenList((*self._observed.get(key, ()), found)))
+        self._observed |= FrozenOrderedDict.of_pairs(
+            (key, FrozenList(*self._observed.get(key, ()), found))
             for key, found in observed.items()
         )
 
     def reject_reads(self, keys: Iterable[Key]) -> None:
-        self._rejected |= FrozenOrderedSet(keys)
+        self._rejected |= FrozenOrderedSet.of(keys)
 
     def rejected_reads(self, keys: Iterable[Key]) -> FrozenOrderedSet[Key]:
-        return self._rejected & FrozenOrderedSet(keys)
+        return self._rejected & FrozenOrderedSet.of(keys)
 
     def noted(self, keys: Iterable[Key]) -> OrderedMapping[Key, Noted | None]:
-        return FrozenOrderedDict(
+        return FrozenOrderedDict.of_pairs(
             (
                 key,
                 None
@@ -199,6 +202,10 @@ class FakeTree:
 
     def synced(self) -> TreeSync:
         return TreeSync(root=Path(self.root), copied=0, removed=0)
+
+    def syncing(self) -> Effect[TreeSync]:
+        found = self.synced()
+        return settled(Ok(found))
 
     def indexing(
         self,
@@ -236,8 +243,8 @@ class FakeTree:
         _ = arguments, profile
         return self.failed
 
-    def provenance(self) -> FrozenList[Installed]:
-        return self.tested
+    def provenance(self) -> Effect[FrozenList[Installed]]:
+        return settled(Ok(self.tested))
 
     def interpreter(self) -> Interpreter | None:
         return self.resolved
@@ -348,7 +355,7 @@ class _FakeCommands(ABC):
 
 
 def _measured(measures: Measures | None) -> FrozenList[str]:
-    return FrozenList(measures) if measures is not None else FrozenList()
+    return FrozenList.of(measures) if measures is not None else FrozenList()
 
 
 @final
@@ -386,9 +393,9 @@ class FakeApplication(_FakeCommands):
         self._called("build_index", policy)
         return self.plan
 
-    def index_status(self) -> IndexStatus:
+    def index_status(self) -> Effect[IndexStatus, OSError]:
         self._called("index_status")
-        return IndexStatus()
+        return settled(Ok(IndexStatus()))
 
     def retry_index(self) -> IndexPlan | EnvironmentFailed:
         self._called("retry_index")
@@ -403,7 +410,7 @@ class FakeApplication(_FakeCommands):
         return self.count
 
     def release(self, agent: AgentName, *, symbols: Iterable[SymbolId]) -> int:
-        self._called("release", agent, FrozenList(symbols))
+        self._called("release", agent, FrozenList.of(symbols))
         return self.count
 
     def held(self, agent: AgentName) -> FrozenList[Held]:
@@ -445,7 +452,7 @@ class FakeApplication(_FakeCommands):
         depth: int | None,
         inventory: str,
     ) -> Impact:
-        self._called("impact", FrozenList(symbols), depth, inventory)
+        self._called("impact", FrozenList.of(symbols), depth, inventory)
         return self.reached
 
 
@@ -488,11 +495,11 @@ class FakeCallers:
         self.pending = FrozenOrderedDict[ToolUseId, Caller]()
 
     def record_caller(self, caller: Caller) -> None:
-        self.pending |= FrozenOrderedDict(((caller.tool_use, caller),))
+        self.pending |= FrozenOrderedDict((caller.tool_use, caller))
 
     def caller(self, tool_use: ToolUseId) -> Caller | None:
         found = self.pending.get(tool_use)
-        self.pending = FrozenOrderedDict(
+        self.pending = FrozenOrderedDict.of_pairs(
             (key, caller)
             for key, caller in self.pending.items()
             if key != tool_use

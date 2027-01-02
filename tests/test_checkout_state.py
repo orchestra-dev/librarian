@@ -8,7 +8,7 @@ from std.collections import FrozenList
 
 from librarian.core.hermetic import Scratch, tree_run
 from librarian.shell.infrastructure.checkout import Checkout
-from librarian.shell.infrastructure.index.store import IndexFiles
+from librarian.shell.infrastructure.index.store import IndexFiles, busy
 from librarian.shell.infrastructure.trees import TrackedTree
 from tests import checkout_fixture
 from tests.support import add_worktree
@@ -35,7 +35,7 @@ def _remove_worktree(
     assert not state.exists()
 
 
-@pytest.mark.parametrize("removal", FrozenList(Removal))
+@pytest.mark.parametrize("removal", FrozenList.of(Removal))
 def test_delayed_writers_cannot_restore_a_removed_worktree(
     repo: Path,
     removal: Removal,
@@ -47,14 +47,14 @@ def test_delayed_writers_cannot_restore_a_removed_worktree(
     database = checkout.places(None).graph
     index = IndexFiles.beside(database, override=None, cache=repo / "cache")
     _ = tree.synced()
-    assert not index.busy()
+    assert not busy(index)
     _remove_worktree(repo, checkout=checkout, removal=removal)
     with pytest.raises(FileNotFoundError):
         _ = checkout.places(None).graph
     with pytest.raises(FileNotFoundError):
         _ = tree.synced()
     with pytest.raises(FileNotFoundError):
-        _ = index.busy()
+        _ = busy(index)
     assert not database.parent.exists()
     assert database.parent.parent.exists() == (removal is Removal.CHECKOUT)
     assert not linked.exists()
@@ -69,7 +69,7 @@ def test_explicit_state_paths_can_create_their_parents(repo: Path) -> None:
     index = IndexFiles.beside(
         custom, override=str(override), cache=repo / "cache"
     )
-    assert not index.busy()
+    assert not busy(index)
     assert override.parent.is_dir()
 
 

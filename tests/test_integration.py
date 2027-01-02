@@ -36,7 +36,7 @@ from librarian.shell.application import callers_at, committed_by, worktrees
 from librarian.shell.index_progress import IndexProgress, observing, tracking
 from librarian.shell.index_worker import INCOMPLETE, MESSAGES, PreparationReader
 from librarian.shell.infrastructure.callers import STATE_ENV, CallerStore
-from librarian.shell.infrastructure.graph import SCHEMA, GraphStore
+from librarian.shell.infrastructure.graph import SCHEMA, GraphStore, updating
 from librarian.shell.infrastructure.shared.database import connect, transaction
 from librarian.shell.interfaces import hook
 from librarian.shell.interfaces.cli import OK, main
@@ -150,7 +150,7 @@ def test_an_indexer_can_open_the_workspace_during_a_graph_update(
 ) -> None:
     found = librarian_at(make_repo(repo))
     assert isinstance(found.graph, GraphStore)
-    with transaction(holds_path(found)), found.graph.updating():
+    with transaction(holds_path(found)), updating(found.graph):
         other = librarian_at(repo)
         assert other.graph == found.graph
         assert holds_path(other) == holds_path(found)
@@ -280,7 +280,7 @@ def _shop(repo: Path, tmp_path: Path) -> tuple[Path, Path]:
 def test_a_cancelled_claim_keeps_completed_index_work_without_a_hold(
     repo: Path,
 ) -> None:
-    commands = FrozenList(("index",))
+    commands = FrozenList("index")
     completed = CallLog()
 
     def stage(message: str) -> None:
@@ -302,7 +302,7 @@ def test_a_cancelled_claim_keeps_completed_index_work_without_a_hold(
     ):
         _ = claim(first, "a", Aspect.BODY, TOTAL)
     assert not first.held(AS_A.name)
-    assert first.index_status().last_generation
+    assert raised(first.index_status() > runtime.run).last_generation
     other = InProcessLaunch(
         indexer=RecordedIndex(data=b"\xff"), commands=commands
     ).wired(librarian_at(repo))
@@ -316,7 +316,7 @@ def test_a_claim_reads_a_call_added_since_the_last_index(repo: Path) -> None:
     )
     stage(repo)
     commit(repo, "before the call")
-    commands = FrozenList(("index",))
+    commands = FrozenList("index")
     previous = index(
         doc("billing.py"), doc("shop/pricing.py"), doc("shop/report.py")
     )
@@ -347,7 +347,7 @@ def test_a_commit_in_another_worktree_notifies_the_holds_reading_it(
         "b",
         Aspect.BODY,
         LINE,
-        reads=FrozenList((PRICE,)),
+        reads=FrozenList(PRICE),
         read_as=Aspect.BODY,
     ).ok
     write_file(
@@ -373,7 +373,7 @@ def test_an_agents_own_commit_does_not_notify_its_holds(
         "b",
         Aspect.BODY,
         LINE,
-        reads=FrozenList((PRICE,)),
+        reads=FrozenList(PRICE),
         read_as=Aspect.BODY,
     ).ok
     write_file(wb, "shop/report.py", REPORT.replace("1.25", "1.5"))
@@ -393,7 +393,7 @@ class Outcome:
 
 
 def _state(tmp_path: Path) -> OrderedMapping[str, str]:
-    return FrozenOrderedDict(((STATE_ENV, str(tmp_path / "state")),))
+    return FrozenOrderedDict((STATE_ENV, str(tmp_path / "state")))
 
 
 def _hook(
@@ -426,13 +426,13 @@ def _subagent_claims(
     env = _state(session.parent)
     recorded = _hook(
         launch,
-        FrozenOrderedDict((
+        FrozenOrderedDict(
             ("session_id", "s"),
             ("agent_id", agent),
             ("cwd", str(cwd)),
             ("tool_name", "mcp__librarian__claim"),
             ("tool_use_id", tool_use),
-        )),
+        ),
         env=env,
     )
     assert recorded.code == ALLOWED
@@ -452,9 +452,9 @@ def _subagent_claims(
                 client,
                 "claim",
                 meta=RequestParamsMeta(
-                    **FrozenOrderedDict(((TOOL_USE, tool_use),))
+                    **FrozenOrderedDict((TOOL_USE, tool_use))
                 ),
-                writes=FrozenList((AspectView(symbol=write, aspect="body"),)),
+                writes=FrozenList(AspectView(symbol=write, aspect="body")),
             )
 
     run(scenario())
@@ -475,20 +475,20 @@ def test_subagents_hold_and_edit_in_the_worktrees_of_their_files(
     ] == [("s/x", str(wa.resolve())), ("s/y", str(wb.resolve()))]
     refused = _hook(
         launch,
-        FrozenOrderedDict((
+        FrozenOrderedDict(
             ("session_id", "s"),
             ("agent_id", "y"),
             ("cwd", str(repo)),
             ("tool_name", "Edit"),
             (
                 "tool_input",
-                FrozenOrderedDict((
+                FrozenOrderedDict(
                     ("file_path", str(wb / "shop/pricing.py")),
                     ("old_string", "amount * rate"),
                     ("new_string", "amount * rate * 1.0"),
-                )),
+                ),
             ),
-        )),
+        ),
         env=env,
     )
     assert refused.code == BLOCKED
@@ -543,16 +543,14 @@ class Lane:
         return await call_tool(
             self.client,
             name,
-            meta=RequestParamsMeta(
-                **FrozenOrderedDict(((TOOL_USE, tool_use),))
-            ),
+            meta=RequestParamsMeta(**FrozenOrderedDict((TOOL_USE, tool_use))),
             **arguments,
         )
 
     async def claim(self, symbol: SymbolId) -> ClaimView:
         call = self.call(
             "claim",
-            writes=FrozenList((AspectView(symbol=str(symbol), aspect="body"),)),
+            writes=FrozenList(AspectView(symbol=str(symbol), aspect="body")),
         )
         return answer(
             await call,
@@ -561,13 +559,13 @@ class Lane:
 
     async def holders(self) -> OrderedSequence[str]:
         found = answer(await self.call("my_holds"), schema=Holds)
-        return FrozenList(held.get("agent") for held in found)
+        return FrozenList.of(held.get("agent") for held in found)
 
     async def symbols(self, path_text: str) -> OrderedSequence[str]:
         found = answer(
             await self.call("symbols", path=path_text), schema=Symbols
         )
-        return FrozenList(listed.get("id") for listed in found)
+        return FrozenList.of(listed.get("id") for listed in found)
 
 
 def test_a_server_started_outside_any_repository_serves_one_below_it(
@@ -581,7 +579,7 @@ def test_a_server_started_outside_any_repository_serves_one_below_it(
         async with Client(server) as client:
             lane = Lane(callers=callers, client=client, cwd=repo / "sub")
             assert (await lane.claim(TOTAL)).get("ok")
-            assert await lane.holders() == FrozenList(("a",))
+            assert await lane.holders() == FrozenList("a")
             assert str(TOTAL) in await lane.symbols("billing.py")
 
     run(scenario())
@@ -599,11 +597,11 @@ def test_two_repositories_from_one_server_answer_for_themselves(
             here = Lane(callers=callers, client=client, cwd=repo)
             there = Lane(callers=callers, client=client, cwd=other)
             assert (await here.claim(TOTAL)).get("ok")
-            assert await here.holders() == FrozenList(("a",))
+            assert await here.holders() == FrozenList("a")
             assert not await there.holders()
-            assert await there.symbols("ledger.py") == FrozenList((
-                "ledger.py::balance",
-            ))
+            assert await there.symbols("ledger.py") == FrozenList(
+                "ledger.py::balance"
+            )
             assert not await here.symbols("ledger.py")
 
     run(scenario())
@@ -703,27 +701,28 @@ def test_gate_names_the_subagent_the_hook_saw_in_the_worktree(
     application = FakeApplication()
     assert (
         main(
-            FrozenList(("--repo", str(repo), "gate")),
+            FrozenList("--repo", str(repo), "gate"),
             environment=environment,
             open_application=FakeOpener(application=application),
         )
         == OK
     )
-    assert application.log.calls == FrozenList((call("gate", lane, NOTIFY),))
+    assert application.log.calls == FrozenList(call("gate", lane, NOTIFY))
 
 
 def test_hook_records_who_calls_a_librarian_tool(tmp_path: Path) -> None:
     state = FrozenOrderedDict[str, str]((
-        ("XDG_STATE_HOME", str(tmp_path / "state")),
+        "XDG_STATE_HOME",
+        str(tmp_path / "state"),
     ))
     opener = FakeOpener(application=FakeApplication())
     encoded = dumps(
-        FrozenOrderedDict((
+        FrozenOrderedDict(
             ("session_id", "s"),
             ("cwd", str(tmp_path)),
             ("tool_name", "mcp__librarian__claim"),
             ("tool_use_id", "toolu_1"),
-        )),
+        ),
         default=dict,
     )
     payload = StringIO(encoded)

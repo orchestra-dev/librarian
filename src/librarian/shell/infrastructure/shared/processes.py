@@ -7,7 +7,7 @@ lazy from collections.abc import Callable
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.command import CAPTURE, DISCARD, INHERIT, PARENT_STDERR, executed
+from std.command import CAPTURE, DISCARD, INHERIT, PARENT_STDERR, Argv, executed
 from std.effect import effect
 from std.record import record
 from std.result import Ok, raised, value
@@ -16,7 +16,7 @@ lazy from std.command import Exited
 from librarian.shell.runtime import run
 lazy from librarian.shell.process_environment import ProcessEnvironment
 
-TOOLCHAIN_VARIABLES: Final = FrozenOrderedSet((
+TOOLCHAIN_VARIABLES: Final = FrozenOrderedSet(
     "PATH",
     "HOME",
     "XDG_CACHE_HOME",
@@ -25,7 +25,7 @@ TOOLCHAIN_VARIABLES: Final = FrozenOrderedSet((
     "UV_PYTHON_INSTALL_DIR",
     "UV_PYTHON_DOWNLOADS",
     "UV_OFFLINE",
-))
+)
 
 
 @final
@@ -58,7 +58,7 @@ class Process:
         if self.inherit is Inherit.NONE:
             return self.environment
         return (
-            FrozenOrderedDict(
+            FrozenOrderedDict.of_pairs(
                 (name, value)
                 for name, value in caller.items()
                 if self.inherit is Inherit.CALLER or name in TOOLCHAIN_VARIABLES
@@ -96,8 +96,7 @@ type Start = Callable[[Process], str]
 @effect
 async def _start(process: Process, *, inherited: ProcessEnvironment) -> Ok[str]:
     exact = process.inherit is Inherit.NONE
-    launch = executed(
-        process.arguments,
+    launch = Argv.of(*process.arguments) >> executed(
         cwd=process.cwd,
         stdout=process.stdout,
         stderr=DISCARD if process.output is ProcessOutput.SILENT else INHERIT,

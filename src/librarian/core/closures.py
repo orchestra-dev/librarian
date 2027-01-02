@@ -1,5 +1,5 @@
 from functools import cache, reduce
-from itertools import accumulate, compress, pairwise, repeat, takewhile
+from itertools import accumulate, compress, count, pairwise, repeat, takewhile
 from typing import Final, final
 lazy from collections.abc import Callable, Iterable, Iterator
 
@@ -25,11 +25,11 @@ type Trace = Callable[[FrozenList[SymbolId]], int]
 @final
 class SymbolOrder:
     def __init__(self, symbols: Iterable[SymbolId]) -> None:
-        self.symbols = FrozenOrderedSet(symbols)
-        self.positions = FrozenOrderedDict(
+        self.symbols = FrozenOrderedSet.of(symbols)
+        self.positions = FrozenOrderedDict.of_pairs(
             (symbol, bit) for bit, symbol in enumerate(self.symbols)
         )
-        self.at = FrozenOrderedDict(enumerate(self.symbols))
+        self.at = FrozenOrderedDict.of_pairs(enumerate(self.symbols))
 
 
 def _mask(positions: Iterable[int]) -> int:
@@ -39,9 +39,14 @@ def _mask(positions: Iterable[int]) -> int:
     return reduce(include, positions, 0)
 
 
+def _bits(mask: int) -> Iterator[int]:
+    digits = format(mask, "b").encode().translate(BINARY_DIGITS)
+    return compress(count(), reversed(digits))
+
+
 def _traversal(order: SymbolOrder, *, links: Links) -> Trace:
     def targets(symbol: SymbolId) -> OrderedSequence[int]:
-        return FrozenList(
+        return FrozenList.of(
             target
             for linked in links(symbol)
             if (target := order.positions.get(linked)) is not None
@@ -62,26 +67,22 @@ def _traversal(order: SymbolOrder, *, links: Links) -> Trace:
             case position:
                 return (position,)
 
-    def advance(
-        layer: tuple[int, FrozenOrderedSet[int]],
-        _: None,
-    ) -> tuple[int, FrozenOrderedSet[int]]:
+    @cache
+    def reached(bit: int) -> int:
+        return _mask(following(bit))
+
+    def joined(mask: int, bit: int) -> int:
+        return mask | reached(bit)
+
+    def advance(layer: tuple[int, int], _: None) -> tuple[int, int]:
         seen, pending = layer
-        fresh = FrozenOrderedSet(
-            target
-            for bit in pending
-            for target in following(bit)
-            if not seen & (1 << target)
-        )
-        return seen | _mask(fresh), fresh
+        linked = reduce(joined, _bits(pending), 0)
+        return seen | linked, linked & ~seen
 
     @cache
     def trace(seeds: OrderedSequence[SymbolId]) -> int:
-        starts = FrozenOrderedSet(
-            root for seed in seeds for root in roots(seed)
-        )
-        first = _mask(starts), starts
-        layers = accumulate(repeat(None), advance, initial=first)
+        starts = _mask(root for seed in seeds for root in roots(seed))
+        layers = accumulate(repeat(None), advance, initial=(starts, starts))
         return next(seen for seen, pending in layers if not pending)
 
     return trace
@@ -100,7 +101,7 @@ def fixed_point[T](rounds: Iterable[T]) -> T:
 
 
 def closure(seeds: OrderedCollection[SymbolId], *, closures: Closures) -> int:
-    return closures.trace(FrozenList(seeds))
+    return closures.trace(FrozenList.of(seeds))
 
 
 def own(symbols: OrderedCollection[SymbolId], *, closures: Closures) -> int:
@@ -114,14 +115,14 @@ def own(symbols: OrderedCollection[SymbolId], *, closures: Closures) -> int:
 def members(mask: int, *, closures: Closures) -> FrozenList[SymbolId]:
     digits = format(mask, "b").encode().translate(BINARY_DIGITS)
     present = compress(closures.order, reversed(digits))
-    return FrozenList(present)
+    return FrozenList.of(present)
 
 
 def by_path(closures: Closures) -> OrderedMapping[RepoPath, int]:
     grouped = (
         (each.path, bit) for each, bit in closures.positions.items()
     ) ^ related()
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (path, _mask(bits)) for path, bits in sorted(grouped.items())
     )
 
@@ -137,7 +138,7 @@ class _Layer[K]:
 
 
 def _advance[K](layer: _Layer[K], links: Neighbors[K]) -> _Layer[K]:
-    new = FrozenOrderedSet(
+    new = FrozenOrderedSet.of(
         target
         for targets in layer.outgoing.values()
         for target in targets
@@ -145,7 +146,9 @@ def _advance[K](layer: _Layer[K], links: Neighbors[K]) -> _Layer[K]:
     )
     return _Layer(
         seen=layer.seen | new,
-        outgoing=FrozenOrderedDict((node, links(node)) for node in new),
+        outgoing=FrozenOrderedDict.of_pairs(
+            (node, links(node)) for node in new
+        ),
     )
 
 
@@ -159,8 +162,10 @@ def _layers[K](
     links: Neighbors[K],
 ) -> Iterator[_Layer[K]]:
     first = _Layer(
-        seen=FrozenOrderedSet(starts),
-        outgoing=FrozenOrderedDict((node, links(node)) for node in starts),
+        seen=FrozenOrderedSet.of(starts),
+        outgoing=FrozenOrderedDict.of_pairs(
+            (node, links(node)) for node in starts
+        ),
     )
     layers = accumulate(repeat(links), _advance, initial=first)
     return takewhile(_more, layers)
@@ -186,7 +191,7 @@ def connected[K](
     def following(node: K) -> FrozenOrderedSet[K]:
         return edges.get(node, FrozenOrderedSet[K]())
 
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         node for node, _ in reachable(starts, links=following)
     )
 
@@ -195,9 +200,9 @@ def _extended[K](
     frontier: OrderedMapping[K, FrozenList[K]],
     layer: _Layer[K],
 ) -> OrderedMapping[K, FrozenList[K]]:
-    reached = FrozenList(frontier.items())
-    return FrozenOrderedDict(
-        (target, FrozenList((*route, target)))
+    reached = FrozenList.of(frontier.items())
+    return FrozenOrderedDict.of_pairs(
+        (target, FrozenList(*route, target))
         for node, route in reversed(reached)
         for target in layer.outgoing.get(node, ())
         if target not in layer.seen
@@ -212,7 +217,7 @@ def routes[K](
     def following(node: K) -> FrozenOrderedSet[K]:
         return edges.get(node, FrozenOrderedSet[K]())
 
-    root = FrozenOrderedDict(((start, FrozenList((start,))),))
-    layers = _layers(FrozenOrderedSet((start,)), links=following)
+    root = FrozenOrderedDict((start, FrozenList(start)))
+    layers = _layers(FrozenOrderedSet(start), links=following)
     for frontier in accumulate(layers, _extended, initial=root):
         yield from frontier.items()

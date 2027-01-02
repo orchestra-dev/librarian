@@ -45,7 +45,7 @@ def build(
 
     def taken() -> BuildSources:
         return BuildSources(
-            commit=None, sources=FrozenOrderedDict(((PROBE, source),))
+            commit=None, sources=FrozenOrderedDict((PROBE, source))
         )
 
     files = IndexFiles.beside(root / "graph.db", override=None, cache=root)

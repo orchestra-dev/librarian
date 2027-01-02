@@ -22,7 +22,7 @@ lazy from librarian.core.recordings import Recording
 lazy from librarian.core.symbols import Symbol, SymbolId
 lazy from librarian.core.tree import RepoPath
 
-CALLS: Final = FrozenOrderedSet[EdgeKind]((EdgeKind.CALL,))
+CALLS: Final = FrozenOrderedSet[EdgeKind](EdgeKind.CALL)
 
 
 class CoverageEvidence(Enum):
@@ -110,10 +110,9 @@ class Codebase:
         )
         targets = selection.Reached(of=selection.Defines(of=own))
         query = selection.Union(
-            parts=FrozenList((
-                selection.Closure(step=imports),
-                selection.DefinedIn(of=targets),
-            ))
+            parts=FrozenList(
+                selection.Closure(step=imports), selection.DefinedIn(of=targets)
+            )
         )
         return selection.files_of(
             selection.select(query, tree=tree, graph=self.snapshot.graph)
@@ -139,16 +138,16 @@ class Codebase:
         part: Part,
     ) -> OrderedMapping[Symbol, FrozenList[TestCase | NamedTest]]:
         indexed = keying(Reach(self.snapshot))
-        return FrozenOrderedDict(
+        return FrozenOrderedDict.of_pairs(
             (
                 symbol,
-                FrozenList(
+                FrozenList.of(
                     test
                     for test in candidates(symbol, keying=indexed)
                     if _inside(subject_path(test), part=part)
                 ),
             )
-            for symbol in FrozenOrderedSet(symbols)
+            for symbol in FrozenOrderedSet.of(symbols)
         )
 
     def evidence(

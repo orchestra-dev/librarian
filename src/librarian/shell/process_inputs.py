@@ -17,7 +17,7 @@ from std.collections import (
 )
 from std.consumers import duplicated
 from std.effect import Steps, do, effect
-from std.record import record, replace
+from std.record import amend, record, to
 from std.result import catching
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 lazy from std.result import Result
@@ -77,8 +77,8 @@ class InputTree:
             (entry.path for entry in entries) ^ duplicated(at_most=1)
         ):
             return None
-        directories = FrozenOrderedSet(_directories(entries))
-        files = FrozenOrderedDict(
+        directories = FrozenOrderedSet.of(_directories(entries))
+        files = FrozenOrderedDict.of_pairs(
             (entry.path, data)
             for entry in sorted(entries, key=attrgetter("path"))
             if entry.path not in directories
@@ -114,7 +114,7 @@ class ProcessInputs:
             executable=self.program
             if self.executable_path is ExecutablePath.DECLARED
             else None,
-            readonly=FrozenOrderedDict(
+            readonly=FrozenOrderedDict.of_pairs(
                 (path, path) for path in sorted(self.readonly)
             ),
         )
@@ -131,9 +131,7 @@ class PreparedInputs:
         if self.namespace is None:
             return None
         prefix = self.namespace.prefix()
-        return (
-            FrozenList((*prefix, str(self.inputs.program))) if prefix else None
-        )
+        return FrozenList(*prefix, str(self.inputs.program)) if prefix else None
 
     def _source(
         self,
@@ -141,22 +139,22 @@ class PreparedInputs:
         path: PurePosixPath,
     ) -> InputTree | Path:
         if guest in self.evidence.directories:
-            trees = FrozenOrderedSet((PurePosixPath(),))
+            trees = FrozenOrderedSet(PurePosixPath())
             return InputTree(root=Path(path), trees=trees)
         return Path(path)
 
     def projected(self) -> ProcessInputs | None:
         if self.namespace is None:
             return None
-        mounted = FrozenOrderedDict(
+        mounted = FrozenOrderedDict.of_pairs(
             (guest, self._source(guest, path))
             for guest, path in self.namespace.readonly.items()
         )
-        return replace(self.inputs, readonly=mounted)
+        return amend(self.inputs, to(ProcessInputs, readonly=mounted))
 
     @do
     def intact(self) -> Steps[bool, Never]:
-        single = ProcessGroup(members=FrozenOrderedDict((("one", self),)))
+        single = ProcessGroup(members=FrozenOrderedDict(("one", self)))
         valid = yield from single.intact()
         return valid
 
@@ -171,7 +169,7 @@ class ProcessGroup:
 
     @do
     def intact(self) -> Steps[bool, Never]:
-        projected = FrozenOrderedDict(
+        projected = FrozenOrderedDict.of_pairs(
             (name, inputs)
             for name, item in self.members.items()
             if (inputs := item.projected()) is not None
@@ -180,7 +178,7 @@ class ProcessGroup:
             return False
         match (yield from process_group(projected).merged()):
             case ProcessGroup() as checked:
-                return FrozenList(checked.evidence()) == FrozenList(
+                return FrozenList.of(checked.evidence()) == FrozenList.of(
                     self.evidence()
                 )
             case _:
@@ -237,7 +235,7 @@ def _inventory(
                 or source.resolve(strict=True) != source
             ):
                 return None
-            return FrozenList((_Entry(path=destination, source=source),))
+            return FrozenList(_Entry(path=destination, source=source))
         case InputTree(root=root, files=files, trees=trees):
             pass
         case _:
@@ -248,21 +246,21 @@ def _inventory(
         or PurePosixPath() in files
     ):
         return None
-    parents = FrozenOrderedSet((
+    parents = FrozenOrderedSet(
         PurePosixPath(),
         *(parent for path in (*files, *trees) for parent in path.parents),
-    ))
+    )
     if any(
         not S_ISDIR((root / path).lstat().st_mode) for path in parents | trees
     ):
         return None
-    return FrozenList((
+    return FrozenList(
         *(
             _Entry(path=destination / path, source=root / path)
             for path in parents - trees
         ),
         *_entries(destination, tree=source),
-    ))
+    )
 
 
 def _hashed(
@@ -398,8 +396,8 @@ def _mounted(
     ):
         return None
     ordered = sorted(listed, key=attrgetter("path"))
-    entries = FrozenList(ordered)
-    folders = FrozenOrderedSet(_directories(entries))
+    entries = FrozenList.of(ordered)
+    folders = FrozenOrderedSet.of(_directories(entries))
     if folder is not None:
         mkdir = Path.mkdir
         placed = _place(destination, folder=folder)
@@ -409,7 +407,7 @@ def _mounted(
         host = PurePosixPath(placed)
     else:
         host = destination
-    files = FrozenOrderedDict(
+    files = FrozenOrderedDict.of_pairs(
         _material(entries, folders=folders, folder=folder, binary=binary)
     )
     if len(files) + len(folders) != len(entries):
@@ -436,17 +434,17 @@ def _prepared(
     layout = inputs.layout()
     if layout is None or (prefix := layout.prefix()) is None:
         return None
-    visible = FrozenOrderedDict(
+    visible = FrozenOrderedDict.of_pairs(
         (guest, mount)
         for guest, source in sorted(inputs.readonly.items())
         if (mount := mounts.get((guest, source))) is not None
     )
     if len(visible) != len(inputs.readonly):
         return None
-    folders = FrozenOrderedSet(
+    folders = FrozenOrderedSet.of(
         path for mount in visible.values() for path in mount.directories
     )
-    files = FrozenOrderedDict(
+    files = FrozenOrderedDict.of_pairs(
         entry for mount in visible.values() for entry in mount.files.items()
     )
     program = files.get(inputs.program)
@@ -456,15 +454,17 @@ def _prepared(
         or program.mode is not Mode.EXECUTABLE
     ):
         return None
-    readonly = FrozenOrderedDict(
+    readonly = FrozenOrderedDict.of_pairs(
         (guest, mount.source) for guest, mount in visible.items()
     )
     namespace = (
-        replace(layout, readonly=readonly) if folder is not None else None
+        amend(layout, to(Namespace, readonly=readonly))
+        if folder is not None
+        else None
     )
     evidence = ProcessEvidence(
         invocation=invocation_digest(
-            FrozenList((*prefix, str(inputs.program), *inputs.arguments)),
+            FrozenList(*prefix, str(inputs.program), *inputs.arguments),
             environment=inputs.environment,
         ),
         directories=folders,
@@ -500,10 +500,10 @@ def _capture(
             return None
         mkdir = folder.mkdir
         mkdir(mode=0o700)
-    declarations = FrozenOrderedSet(
+    declarations = FrozenOrderedSet.of(
         item for process in inputs.values() for item in process.readonly.items()
     )
-    mounts = FrozenOrderedDict(
+    mounts = FrozenOrderedDict.of_pairs(
         (item, mount)
         for slot, item in enumerate(declarations)
         if (
@@ -517,7 +517,7 @@ def _capture(
     )
     if len(mounts) != len(declarations):
         return None
-    members = FrozenOrderedDict(
+    members = FrozenOrderedDict.of_pairs(
         (name, prepared)
         for name, process in inputs.items()
         if (prepared := _prepared(process, mounts=mounts, folder=folder))
@@ -547,7 +547,7 @@ def process_inputs(
     folder: Path | None = None,
     binary: BinaryRead | None = None,
 ) -> Steps[PreparedInputs | None, OSError | ValueError | RuntimeError]:
-    selection = FrozenOrderedDict[str, ProcessInputs]((("one", inputs),))
+    selection = FrozenOrderedDict[str, ProcessInputs](("one", inputs))
     group = yield from process_group(selection, folder=folder, binary=binary)
     if group is None:
         return None

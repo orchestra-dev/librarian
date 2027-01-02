@@ -95,14 +95,14 @@ class AgentAt:
         )
 
     def since_base(self, live: Iterable[Held], *, snapshot: Snapshot) -> Drift:
-        considered = FrozenList(filter(self.behind, live))
+        considered = FrozenList.of(filter(self.behind, live))
         return Drift(
-            messages=FrozenList(
+            messages=FrozenList.of(
                 _message(moved(self.head), held=held)
                 for held in considered
                 if drifted(hold_of(held, tree=snapshot.tree), snapshot=snapshot)
             ),
-            rebased=FrozenList(
+            rebased=FrozenList.of(
                 _rebased(held, snapshot=snapshot, base=self.head)
                 for held in considered
             ),
@@ -147,15 +147,15 @@ def by_others(
         tree=tree,
     )
     writes = written(commit, tree=tree, graph=snapshot.graph)
-    listed = FrozenList(live)
+    listed = FrozenList.of(live)
     return Drift(
-        messages=FrozenList(
+        messages=FrozenList.of(
             _message(committed(author.agent, touched=found), held=held)
             for held in listed
             if not owns(author.owner, held=held)
             and (found := _touched_by(held, writes=writes, snapshot=snapshot))
         ),
-        rebased=FrozenList(
+        rebased=FrozenList.of(
             _rebased(held, snapshot=snapshot, base=author.base)
             for held in listed
             if held.worktree == author.worktree

@@ -6,7 +6,7 @@ from std.codec import Json, Tags
 from std.collections import FrozenList, FrozenOrderedSet
 from std.effect import do
 from std.files import file_stat, read, unlinked, write
-from std.record import record, replace
+from std.record import amend, record, to
 from std.result import Ok
 from std.schema import Malformed
 lazy from std.effect import Effect, Steps
@@ -19,7 +19,7 @@ from librarian.shell.infrastructure.index.proofs import GENERATION, PROOF_SUFFIX
 from librarian.shell.infrastructure.shared.files import directories_below
 
 RETAINED: Final = 4
-GENERATED: Final = FrozenOrderedSet((".json", ".scip", PROOF_SUFFIX))
+GENERATED: Final = FrozenOrderedSet(".json", ".scip", PROOF_SUFFIX)
 
 type Unsaved = OSError | Malformed
 
@@ -43,7 +43,7 @@ class Catalog:
         others = (ref for ref in self.recent if ref.identity != entry.identity)
         return Catalog(
             commit=commit,
-            recent=FrozenList((entry, *others))[:RETAINED],
+            recent=FrozenList(entry, *others)[:RETAINED],
         )
 
 
@@ -140,7 +140,7 @@ class CatalogFiles:
     ) -> Steps[None, Unsaved]:
         _ = yield from directories_below(self.directory.parent, self.directory)
         current = yield from self.catalog()
-        revised = replace(current, failed=failed)
+        revised = amend(current, to(Catalog, failed=failed))
         yield from self.save(revised)
         stamp = yield from self.failure_stamp(revised)
         if stamp is None:
@@ -173,7 +173,9 @@ class CatalogFiles:
         if catalog.failed is not None:
             yield from ((self.failure_path >> unlinked) | Ok(None))
             yield from ((self.inputs_path >> unlinked) | Ok(None))
-        retained = FrozenOrderedSet(ref.generation for ref in selected.recent)
+        retained = FrozenOrderedSet.of(
+            ref.generation for ref in selected.recent
+        )
         present = yield from glob_paths(self.directory, "*")
         for path in present:
             if (

@@ -49,17 +49,17 @@ class Program[T]:
             return problem(
                 "check definitions were prepared on a different snapshot"
             )
-        if FrozenList(self.plan.checks) != FrozenList(self.checks):
+        if FrozenList.of(self.plan.checks) != FrozenList.of(self.checks):
             return problem("check definitions differ from the plan")
         return self.plan.refusals
 
 
 def problem(reason: str) -> FrozenList[Refusal]:
-    return FrozenList((
+    return FrozenList(
         verification.Refusal(
             check=".", scope=verification.ScopeName("."), reason=reason
-        ),
-    ))
+        )
+    )
 
 
 @final
@@ -74,7 +74,7 @@ class Selection[T]:
 def audit_units(
     work: OrderedSequence[Planned],
 ) -> OrderedMapping[Unit, Key]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (item.unit, item.key)
         for item in work
         if item.key is not None and isinstance(item.unit.subject, TestCase)
@@ -91,12 +91,12 @@ def selected[T](
         yield Selection(
             name=name,
             check=check,
-            settled=FrozenList(
+            settled=FrozenList.of(
                 choice
                 for choice in choices
                 if not isinstance(choice.result, verification.Execute)
             ),
-            pending=FrozenList(
+            pending=FrozenList.of(
                 choice.item
                 for choice in choices
                 if isinstance(choice.result, verification.Execute)
@@ -120,10 +120,10 @@ class Report:
     completed: FrozenList[Completion]
 
     def problems(self) -> Iterator[Refusal]:
-        expected = FrozenOrderedSet(item.scope for item in self.pending)
-        given = FrozenList(item.scope for item in self.completed)
+        expected = FrozenOrderedSet.of(item.scope for item in self.pending)
+        given = FrozenList.of(item.scope for item in self.completed)
         repeated = given ^ duplicated(at_most=1)
-        received = FrozenOrderedSet(given)
+        received = FrozenOrderedSet.of(given)
         for reason, scopes in (
             ("scope was reported more than once", repeated),
             ("scope was not requested", received - expected),
@@ -151,7 +151,7 @@ class Report:
         )
 
     def unsuccessful(self) -> Iterator[Key]:
-        passed = FrozenOrderedSet(
+        passed = FrozenOrderedSet.of(
             done.scope
             for done in self.completed
             if isinstance(done.outcome, Passed)
@@ -168,11 +168,11 @@ class Report:
         current: Plan,
         commit: Commit,
     ) -> Iterator[tuple[Key, Observed]]:
-        after = FrozenOrderedDict(
+        after = FrozenOrderedDict.of_pairs(
             (item.scope, item)
             for item in current.checks.get(self.check, FrozenList())
         )
-        outcomes = FrozenOrderedDict(
+        outcomes = FrozenOrderedDict.of_pairs(
             (done.scope, done.outcome) for done in self.completed
         )
         for item in self.pending:
@@ -198,8 +198,8 @@ class Evidence:
 def _unambiguous(
     entries: OrderedSequence[tuple[Key, Observed]],
 ) -> Iterator[tuple[Key, Observed]]:
-    outcomes = FrozenOrderedDict(entries)
-    conflicts = FrozenOrderedSet(
+    outcomes = FrozenOrderedDict.of_pairs(entries)
+    conflicts = FrozenOrderedSet.of(
         key for key, outcome in entries if outcomes.get(key) != outcome
     )
     return (
@@ -233,7 +233,7 @@ def accepted[T, S](
     selections: OrderedSequence[Selection[T]],
     reports: OrderedSequence[Report],
 ) -> Evidence:
-    errors = FrozenList(
+    errors = FrozenList.of(
         problem for report in reports for problem in report.problems()
     )
     if plan.part != current.part:
@@ -246,7 +246,7 @@ def accepted[T, S](
         reports, plan=plan, local=rechecked.local
     ):
         return Evidence(refusals=problem(problem_found))
-    entries = FrozenList(
+    entries = FrozenList.of(
         entry
         for report in reports
         for entry in report.observed(current=current, commit=rechecked.commit)
@@ -254,18 +254,18 @@ def accepted[T, S](
     changed = (
         problem("the verification plan changed during execution")
         if plan != current
-        or FrozenList(plan.checks) != FrozenList(current.checks)
+        or FrozenList.of(plan.checks) != FrozenList.of(current.checks)
         else FrozenList[verification.Refusal]()
     )
-    refused = changed + FrozenList(
+    refused = changed + FrozenList.of(
         reason for report in reports for reason in report.declined()
     )
     complete = not refused and _passed(selections, reports=reports)
     return Evidence(
         auditable=FrozenOrderedSet()
         if changed
-        else FrozenOrderedSet(plan.audited_keys()),
-        observed=FrozenOrderedDict(_unambiguous(entries)),
+        else FrozenOrderedSet.of(plan.audited_keys()),
+        observed=FrozenOrderedDict.of_pairs(_unambiguous(entries)),
         coverage=plan.coverage(local=rechecked.local) if complete else None,
         refusals=refused,
     )
@@ -277,12 +277,12 @@ def _local_problem(
     plan: Plan,
     local: OrderedMapping[str, LocalBinding],
 ) -> str | None:
-    observed = FrozenOrderedSet(
+    observed = FrozenOrderedSet.of(
         report.check
         for report in reports
         if any(done.local is not None for done in report.completed)
     )
-    if observed != FrozenOrderedSet(local):
+    if observed != FrozenOrderedSet.of(local):
         return "checkout evidence changed during execution"
     for report in reports:
         match local.get(report.check):

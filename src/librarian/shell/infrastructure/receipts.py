@@ -64,9 +64,9 @@ class Journal:
         self,
         steps: Iterable[Step],
     ) -> Steps[Coverage | Refused, OSError]:
-        selected = FrozenList(steps)
+        selected = FrozenList.of(steps)
         found = yield from collected(self._read(step) for step in selected)
-        valid = FrozenList(group for group in found if group is not None)
+        valid = FrozenList.of(group for group in found if group is not None)
         if len(valid) == len(selected):
             return combined(valid)
         return Refused.INCOMPLETE

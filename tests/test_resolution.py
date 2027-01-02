@@ -4,18 +4,22 @@ from typing import Final
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 lazy from std.collections import OrderedSequence
 
 from librarian.core.indexers import RUST_ANALYZER
 from librarian.core.resync import SyncedFilePath
-from librarian.core.scip import IndexMeta, index_meta
+from librarian.core.scip import IndexMeta, Snapshot, SnapshotRef, index_meta
 from librarian.core.sync import read_files
 from librarian.shell.graph_nodes import index_for
 from librarian.shell.history_objects import restored
 from librarian.shell.index_inputs import IndexDocuments
 from librarian.shell.index_wire import EncodedMeta, StoredMeta
-from librarian.shell.infrastructure.graph import GraphStore, SQLiteHistory
+from librarian.shell.infrastructure.graph import (
+    GraphStore,
+    SQLiteHistory,
+    updating,
+)
 from librarian.shell.infrastructure.index.store import (
     IndexPart,
     index_documents,
@@ -67,7 +71,7 @@ def _part(
     meta = index_meta(
         None,
         commands=FrozenList(),
-        sources=FrozenOrderedDict(sources),
+        sources=FrozenOrderedDict.of_pairs(sources),
         data=data,
     )
     return IndexPart(data=data, stored=_stored(meta), prefix=prefix)
@@ -89,7 +93,7 @@ def _observed(source: IndexDocuments, *, log: CallLog) -> IndexDocuments:
         log.add("snapshot", str(found.path))
         return found
 
-    return replace(source, read=read, stored=snapshot)
+    return amend(source, to(IndexDocuments, read=read, stored=snapshot))
 
 
 def _refresh(
@@ -148,14 +152,14 @@ def test_an_unresolved_call_gains_a_target_and_loses_it_again(
     missing = _source(index(CALLER, OTHER), ("a.py", SOURCE), UNRELATED)
     present = _source(index(CALLER, PROVIDER, OTHER), *SOURCES)
     added = _refresh(tmp_path, missing, after=present, unread="other.py")
-    assert FrozenOrderedSet(added.loaded) == FrozenOrderedSet(("a.py", "b.py"))
-    assert FrozenList(edge.dst for edge in present.contents().edges) == (
+    assert FrozenOrderedSet.of(added.loaded) == FrozenOrderedSet("a.py", "b.py")
+    assert FrozenList.of(edge.dst for edge in present.contents().edges) == (
         symbol("b.py::base"),
     )
     removed = _refresh(
         tmp_path / "removed", present, after=missing, unread="other.py"
     )
-    assert FrozenList(removed.loaded) == ("a.py",)
+    assert FrozenList.of(removed.loaded) == ("a.py",)
     assert "b.py" not in removed.index.files
 
 
@@ -171,17 +175,16 @@ def test_a_changed_definition_owner_redirects_a_caller_with_the_same_scip_bytes(
     )
     log = CallLog()
     updated = _refresh(tmp_path, _source(data, *SOURCES), after=moved, log=log)
-    assert log.calls == FrozenList((
+    assert log.calls == FrozenList(
         call("document", "b.py"),
         call("snapshot", "b.py"),
         call("document", "a.py"),
         call("snapshot", "a.py"),
-    ))
-    assert FrozenOrderedSet(updated.loaded) == FrozenOrderedSet((
-        "a.py",
-        "b.py",
-    ))
-    assert FrozenList(edge.dst for edge in moved.contents().edges) == (
+    )
+    assert FrozenOrderedSet.of(updated.loaded) == FrozenOrderedSet(
+        "a.py", "b.py"
+    )
+    assert FrozenList.of(edge.dst for edge in moved.contents().edges) == (
         symbol("b.py::cost"),
     )
 
@@ -191,13 +194,16 @@ def test_new_parse_facts_invalidate_a_lookup_with_unchanged_source_and_scip(
 ) -> None:
     before = _source(index(CALLER, PROVIDER, OTHER), *SOURCES)
     original = before.contents().meta
-    meta = replace(
+    meta = amend(
         original,
-        files=FrozenList(
-            replace(snap, imports=FrozenList((5,)))
-            if str(snap.path) == "a.py"
-            else snap
-            for snap in original.files
+        to(
+            IndexMeta[Snapshot],
+            files=FrozenList.of(
+                amend(snap, to(Snapshot, imports=FrozenList(5)))
+                if str(snap.path) == "a.py"
+                else snap
+                for snap in original.files
+            ),
         ),
     )
     after = index_documents(
@@ -206,7 +212,7 @@ def test_new_parse_facts_invalidate_a_lookup_with_unchanged_source_and_scip(
     assert before.contents().edges
     assert not after.contents().edges
     updated = _refresh(tmp_path, before, after=after, unread="other.py")
-    assert FrozenList(updated.loaded) == ("a.py",)
+    assert FrozenList.of(updated.loaded) == ("a.py",)
 
 
 def test_a_scip_only_edit_keeps_dependencies_as_context_and_skips_their_other_users(
@@ -219,11 +225,10 @@ def test_a_scip_only_edit_keeps_dependencies_as_context_and_skips_their_other_us
     after = _source(index(CALLER, PROVIDER, sibling, OTHER), *sources)
     log = CallLog()
     updated = _refresh(tmp_path, before, after=after, log=log)
-    assert FrozenList(updated.loaded) == ("a.py",)
-    assert log.calls == FrozenList((
-        call("document", "a.py"),
-        call("snapshot", "a.py"),
-    ))
+    assert FrozenList.of(updated.loaded) == ("a.py",)
+    assert log.calls == FrozenList(
+        call("document", "a.py"), call("snapshot", "a.py")
+    )
 
 
 def test_a_body_edit_in_a_cycle_keeps_the_bindings_of_all_its_callers(
@@ -244,9 +249,9 @@ def test_a_body_edit_in_a_cycle_keeps_the_bindings_of_all_its_callers(
     )
     log = CallLog()
     updated = _refresh(tmp_path, original, after=after, unread="b.py", log=log)
-    assert FrozenList(updated.loaded) == ("b.py",)
+    assert FrozenList.of(updated.loaded) == ("b.py",)
     assert not updated.recomputed
-    assert log.calls == FrozenList((call("snapshot", "b.py"),))
+    assert log.calls == FrozenList(call("snapshot", "b.py"))
 
 
 def test_a_new_provider_still_reaches_a_caller_with_an_edited_body(
@@ -261,11 +266,10 @@ def test_a_new_provider_still_reaches_a_caller_with_an_edited_body(
         UNRELATED,
     )
     updated = _refresh(tmp_path, before, after=after)
-    assert FrozenOrderedSet(updated.loaded) == FrozenOrderedSet((
-        "a.py",
-        "b.py",
-    ))
-    assert FrozenList(updated.recomputed) == ("a.py::f",)
+    assert FrozenOrderedSet.of(updated.loaded) == FrozenOrderedSet(
+        "a.py", "b.py"
+    )
+    assert FrozenList.of(updated.recomputed) == ("a.py::f",)
 
 
 def _mixed_documents() -> bytes:
@@ -283,12 +287,12 @@ def _mixed_documents() -> bytes:
 
 
 def _mixed_sources() -> FrozenOrderedDict[str, bytes]:
-    return FrozenOrderedDict[str, bytes]((
+    return FrozenOrderedDict[str, bytes](
         ("a.py", SOURCE),
         ("b.py", BASE_SOURCE),
         ("lib.rs", RUST),
         ("main.ts", sample("data/web/family.ts").encode()),
-    ))
+    )
 
 
 def _mixed_build(
@@ -318,12 +322,15 @@ def _resolved_claim(
     stamp: str,
     log: CallLog,
 ) -> GraphStore:
-    graph = replace(
+    graph = amend(
         GraphStore.open(root / f"{stamp}.db"),
-        claim_cache=root / "claim-resolution.zst",
+        to(
+            GraphStore,
+            claim_cache=root / "claim-resolution.zst",
+        ),
     )
     observed = partial(_observed, source, log=log)
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         assert writer.load_index(stamp, contents=observed)
     _ = stored(graph, _mixed_sources())
     assert graph.synced().index == stamp
@@ -413,7 +420,15 @@ def test_same_compiler_documents_with_different_snapshot_inputs_resolve_again(
 ) -> None:
     source = _compiler_outputs(tmp_path)
     _ = _resolved_claim(tmp_path, source=source, stamp="first", log=CallLog())
-    changed = replace(source, meta=replace(source.meta, commit="a" * 40))
+    changed = amend(
+        source,
+        to(
+            IndexDocuments,
+            meta=amend(
+                source.meta, to(IndexMeta[SnapshotRef], commit="a" * 40)
+            ),
+        ),
+    )
     log = CallLog()
     _ = _resolved_claim(tmp_path, source=changed, stamp="second", log=log)
     assert log.calls
@@ -428,13 +443,13 @@ def test_a_changed_compiler_document_invalidates_the_saved_resolution(
     )
     data = index(document("a.py"), PROVIDER) + _mixed_documents()
     alternate = _source(data, *_mixed_sources().items())
-    changed = replace(source, versions=alternate.versions)
+    changed = amend(source, to(IndexDocuments, versions=alternate.versions))
     log = CallLog()
     current = _resolved_claim(tmp_path, source=changed, stamp="second", log=log)
     assert log.calls
     assert prior.symbol_edges() != current.symbol_edges()
     reference = GraphStore.open(tmp_path / "fresh.db")
-    with reference.updating() as writer:
+    with updating(reference) as writer:
         assert writer.load_index("independent", contents=changed.contents)
     _ = stored(reference, _mixed_sources())
     assert current.symbol_edges() == reference.symbol_edges()
@@ -444,12 +459,11 @@ def test_working_files_reuse_only_the_indexed_path_and_bytes(
     tmp_path: Path,
 ) -> None:
     built, inputs = _mixed_build(tmp_path)
-    current = inputs | FrozenOrderedDict[str, bytes]((
-        ("a.py", SOURCE.replace(b"def f(", b"def g(")),
-        ("copy.py", BASE_SOURCE),
-    ))
+    current = inputs | FrozenOrderedDict[str, bytes](
+        ("a.py", SOURCE.replace(b"def f(", b"def g(")), ("copy.py", BASE_SOURCE)
+    )
     graph = GraphStore.open(tmp_path / "working.db")
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         assert writer.load_index(built.state.stamp, contents=built.load)
         report = writer.store(
             present(current),
@@ -504,7 +518,7 @@ def test_a_rust_edit_rebuilds_bindings_without_reparsing_unchanged_sources(
     assert updated is not None
     fresh = updated.load()
     assert isinstance(fresh, IndexDocuments)
-    rebuilt = FrozenList(
+    rebuilt = FrozenList.of(
         str(snap.path) for snap in fresh.parsed.snapshots.values()
     )
     assert rebuilt == ("lib.rs",)
@@ -535,7 +549,7 @@ def test_a_partial_build_reads_only_the_retained_inputs(tmp_path: Path) -> None:
     assert updated is not None
     inputs = index_builds.taken(root, "item.py", "use.py")
     graph = GraphStore.open(tmp_path / "graph.db")
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         report = writer.store(
             present(inputs.sources),
             read=partial(read_files, contents=inputs.sources),
@@ -546,10 +560,9 @@ def test_a_partial_build_reads_only_the_retained_inputs(tmp_path: Path) -> None:
     assert isinstance(fresh, IndexDocuments)
     log = CallLog()
     assert _observed(fresh, log=log).contents() == files.view().contents()
-    assert log.calls == FrozenList((
-        call("document", "use.py"),
-        call("snapshot", "use.py"),
-    ))
+    assert log.calls == FrozenList(
+        call("document", "use.py"), call("snapshot", "use.py")
+    )
 
 
 def test_rust_and_typescript_body_changes_keep_their_compiler_bindings(
@@ -565,12 +578,11 @@ def test_rust_and_typescript_body_changes_keep_their_compiler_bindings(
     )
     log = CallLog()
     updated = _refresh(tmp_path, before, after=after, unread="lib.rs", log=log)
-    assert FrozenList(updated.loaded) == ("lib.rs", "main.ts")
+    assert FrozenList.of(updated.loaded) == ("lib.rs", "main.ts")
     assert not updated.recomputed
-    assert log.calls == FrozenList((
-        call("snapshot", "lib.rs"),
-        call("snapshot", "main.ts"),
-    ))
+    assert log.calls == FrozenList(
+        call("snapshot", "lib.rs"), call("snapshot", "main.ts")
+    )
     assert after.contents().edges == before.contents().edges
     assert after.contents().edges
 
@@ -598,13 +610,12 @@ def test_a_new_inherited_constructor_reaches_an_unchanged_call(
     input_encoded_index = index(document("base.py", top, method), *same)
     after = _source(input_encoded_index, *sources)
     updated = _refresh(tmp_path, before, after=after)
-    assert symbol("base.py::Base.__init__") in FrozenList(
+    assert symbol("base.py::Base.__init__") in FrozenList.of(
         edge.dst for edge in after.contents().edges
     )
-    assert FrozenOrderedSet(updated.loaded) == FrozenOrderedSet((
-        "base.py",
-        "main.py",
-    ))
+    assert FrozenOrderedSet.of(updated.loaded) == FrozenOrderedSet(
+        "base.py", "main.py"
+    )
 
 
 def test_a_new_call_follows_the_return_type_and_base_without_reading_unrelated_facts(
@@ -641,8 +652,8 @@ def test_a_new_call_follows_the_return_type_and_base_without_reading_unrelated_f
     call = document("main.py", occurrence(factory, 0, 4, 8))
     after = _source(index(call, *providers), *sources)
     refreshed = _refresh(tmp_path, before, after=after, unread="b.py")
-    assert FrozenList(refreshed.loaded) == ("main.py",)
-    assert FrozenList(
+    assert FrozenList.of(refreshed.loaded) == ("main.py",)
+    assert FrozenList.of(
         edge.dst
         for edge in after.contents().edges
         if str(edge.src.path) == "main.py"
@@ -665,10 +676,9 @@ def test_a_rust_trait_method_reaches_its_implementation_in_another_file(
     after = _source(index(trait, implementation, OTHER), *sources)
     updated = _refresh(tmp_path, before, after=after)
     assert after.contents().edges
-    assert FrozenOrderedSet(updated.loaded) == FrozenOrderedSet((
-        "trait.rs",
-        "lib.rs",
-    ))
+    assert FrozenOrderedSet.of(updated.loaded) == FrozenOrderedSet(
+        "trait.rs", "lib.rs"
+    )
 
 
 def test_reordered_competing_providers_rebind_the_caller(
@@ -681,16 +691,18 @@ def test_reordered_competing_providers_rebind_the_caller(
     assert first.contents().edges != second.contents().edges
     log = CallLog()
     _ = _refresh(tmp_path, first, after=second, log=log)
-    assert log.calls == FrozenList((
-        call("document", "a.py"),
-        call("snapshot", "a.py"),
-    ))
+    assert log.calls == FrozenList(
+        call("document", "a.py"), call("snapshot", "a.py")
+    )
 
 
 def _rust_source(data: bytes, *sources: tuple[str, bytes]) -> IndexDocuments:
     source = _source(data, *sources)
-    meta = replace(source.meta, indexers=FrozenList((RUST_ANALYZER,)))
-    return replace(source, meta=meta)
+    meta = amend(
+        source.meta,
+        to(IndexMeta[SnapshotRef], indexers=FrozenList(RUST_ANALYZER)),
+    )
+    return amend(source, to(IndexDocuments, meta=meta))
 
 
 def test_rust_collisions_only_invalidate_calls_without_local_evidence(
@@ -719,7 +731,7 @@ def test_rust_collisions_only_invalidate_calls_without_local_evidence(
     removed = _refresh(tmp_path / "removed", duplicate, after=original)
     assert "first.rs" not in removed.loaded
     recovered = entry(removed.loaded, SyncedFilePath("caller.rs"))
-    assert FrozenList(item.symbol for item in recovered.definitions) == (
+    assert FrozenList.of(item.symbol for item in recovered.definitions) == (
         "caller.rs::use_it",
     )
     assert len(recovered.references) == 1
@@ -757,7 +769,7 @@ def test_rust_self_does_not_require_a_separate_method_definition(
     updated = _rust_source(index(current), (path, source))
     resolved = _refresh(tmp_path, original, after=updated)
     loaded = entry(resolved.loaded, SyncedFilePath(path))
-    assert FrozenList(item.symbol for item in loaded.definitions) == (
+    assert FrozenList.of(item.symbol for item in loaded.definitions) == (
         "lib.rs::A.make",
     )
 
@@ -772,7 +784,7 @@ def test_only_missing_workspace_methods_reduce_rust_coverage(
     external = _rust_method_inputs()
     dropped = _refresh(tmp_path, known, after=missing)
     lost = entry(dropped.loaded, SyncedFilePath("use.rs"))
-    assert FrozenList(item.symbol for item in lost.definitions) == (
+    assert FrozenList.of(item.symbol for item in lost.definitions) == (
         "use.rs::read",
     )
     restored_index = _refresh(tmp_path / "regained", missing, after=known)
@@ -808,7 +820,7 @@ def test_a_new_call_uses_the_last_provider_even_when_an_earlier_one_was_edited(
         ("c.py", BASE_SOURCE),
         UNRELATED,
     )
-    assert FrozenList(edge.dst for edge in after.contents().edges) == (
+    assert FrozenList.of(edge.dst for edge in after.contents().edges) == (
         symbol("c.py::base"),
     )
     _ = _refresh(tmp_path, before, after=after, unread="other.py")
@@ -820,11 +832,11 @@ def test_an_identical_document_keeps_each_mount_distinct(
     data = index(PROVIDER)
     local = _part(data, ("b.py", BASE_SOURCE))
     mounted = _part(data, ("@deps/lib/b.py", BASE_SOURCE), prefix="@deps/lib/")
-    before = index_documents(local, mounted=FrozenList((mounted,)))
+    before = index_documents(local, mounted=FrozenList(mounted))
     after = index_documents(local)
     log = CallLog()
     updated = _refresh(tmp_path, before, after=after, log=log)
-    assert FrozenList(updated.index.files) == ("b.py",)
+    assert FrozenList.of(updated.index.files) == ("b.py",)
     assert not updated.loaded
     assert not log.calls
 
@@ -833,9 +845,9 @@ def test_duplicate_documents_resolve_together(tmp_path: Path) -> None:
     before = _source(index(CALLER, PROVIDER, OTHER), *SOURCES)
     encoded_index = index(CALLER, document("a.py"), PROVIDER, OTHER)
     after = _source(encoded_index, *SOURCES)
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         _refresh(tmp_path, before, after=after).loaded
-    ) == FrozenOrderedSet(("a.py", "b.py", "other.py"))
+    ) == FrozenOrderedSet("a.py", "b.py", "other.py")
 
 
 def test_an_unnamed_base_still_tracks_the_constructor_lookup(
@@ -863,7 +875,7 @@ def test_an_unnamed_base_still_tracks_the_constructor_lookup(
     after = _source(input_encoded_index, *sources)
     updated = _refresh(tmp_path, before, after=after)
     assert "main.py" in updated.loaded
-    assert symbol("base.py::__init__") in FrozenList(
+    assert symbol("base.py::__init__") in FrozenList.of(
         edge.dst for edge in after.contents().edges
     )
 
@@ -901,13 +913,12 @@ def test_a_type_alias_reaches_implicit_dispatch_by_qualified_module_name(
     alias = document("types.py", definition, occurrence(label, 0, 10, 15))
     after = _source(index(alias, *same), *sources)
     updated = _refresh(tmp_path, before, after=after)
-    assert symbol("event.py::Label.__str__") in FrozenList(
+    assert symbol("event.py::Label.__str__") in FrozenList.of(
         edge.dst for edge in after.contents().edges
     )
-    assert FrozenOrderedSet(updated.loaded) == FrozenOrderedSet((
-        "types.py",
-        "reader.py",
-    ))
+    assert FrozenOrderedSet.of(updated.loaded) == FrozenOrderedSet(
+        "types.py", "reader.py"
+    )
 
 
 def test_rebinding_one_of_two_functions_only_resolves_its_own_caller(
@@ -932,8 +943,8 @@ def test_rebinding_one_of_two_functions_only_resolves_its_own_caller(
         data, ("a.py", SOURCE), ("b.py", source.replace(b"base", b"cost"))
     )
     updated = _refresh(tmp_path, before, after=after)
-    assert FrozenList(updated.recomputed) == ("a.py::f",)
-    assert FrozenList(
+    assert FrozenList.of(updated.recomputed) == ("a.py::f",)
+    assert FrozenList.of(
         (str(edge.src), str(edge.dst)) for edge in after.contents().edges
     ) == (
         ("a.py::f", "b.py::cost"),
@@ -964,8 +975,8 @@ def test_a_new_call_reuses_its_sibling_even_when_the_lines_shift(
         ("b.py", BASE_SOURCE),
     )
     updated = _refresh(tmp_path, before, after=after)
-    assert FrozenList(updated.recomputed) == ("a.py::f",)
-    assert FrozenList(str(edge.src) for edge in after.contents().edges) == (
+    assert FrozenList.of(updated.recomputed) == ("a.py::f",)
+    assert FrozenList.of(str(edge.src) for edge in after.contents().edges) == (
         "a.py::ff",
         "a.py::f",
     )
@@ -1010,8 +1021,10 @@ def test_removing_a_generic_alias_drops_the_implicit_element_method(
     )
     after = _source(index(provider, reader), *sources)
     method = symbol("event.py::Label.__str__")
-    assert method in FrozenList(edge.dst for edge in before.contents().edges)
-    assert method not in FrozenList(edge.dst for edge in after.contents().edges)
-    assert FrozenList(_refresh(tmp_path, before, after=after).recomputed) == (
-        "reader.py::f",
+    assert method in FrozenList.of(edge.dst for edge in before.contents().edges)
+    assert method not in FrozenList.of(
+        edge.dst for edge in after.contents().edges
     )
+    assert FrozenList.of(
+        _refresh(tmp_path, before, after=after).recomputed
+    ) == ("reader.py::f",)

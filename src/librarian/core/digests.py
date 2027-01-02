@@ -63,7 +63,7 @@ def chunks_digest(chunks: Iterable[bytes]) -> Digest:
 def source_chunks(file_name: str, *, data: bytes | None) -> FrozenList[bytes]:
     name = file_name.encode()
     size = len(data) if data is not None else -1
-    return FrozenList((pack(">Qq", len(name), size), name, data or b""))
+    return FrozenList(pack(">Qq", len(name), size), name, data or b"")
 
 
 def blob_id(data: bytes) -> Digest:
@@ -116,12 +116,12 @@ def _trees(
     listing: _Listing,
 ) -> FrozenOrderedDict[RepoPath, TreeId]:
     children = listing.directories.get(directory, FrozenOrderedSet())
-    below = FrozenOrderedDict(
+    below = FrozenOrderedDict.of_pairs(
         found
         for child in children
         for found in _trees(child, listing=listing).items()
     )
-    subtrees = FrozenList(
+    subtrees = FrozenList.of(
         _Entry(
             order=TreeEntryOrder(f"{name}/"), mode=TREE_MODE, name=name, id=tree
         )
@@ -130,7 +130,7 @@ def _trees(
         and (tree := below.get(child)) is not None
     )
     own = _tree_id((*listing.files.get(directory, ()), *subtrees))
-    return below | FrozenOrderedDict(((directory, own),))
+    return below | FrozenOrderedDict((directory, own))
 
 
 @lru_cache(maxsize=SNAPSHOTS)
@@ -138,7 +138,7 @@ def tree_ids(
     files: OrderedMapping[RepoPath, FileDigest],
 ) -> FrozenOrderedDict[RepoPath, TreeId]:
     entries = (
-        FrozenList(
+        FrozenList.of(
             (
                 path.parent,
                 _Entry(
@@ -153,13 +153,13 @@ def tree_ids(
         )
         ^ related()
     )
-    directories = FrozenOrderedSet(
-        RepoPath(parts=FrozenList(path.parts[:depth]))
+    directories = FrozenOrderedSet.of(
+        RepoPath(parts=FrozenList.of(path.parts[:depth]))
         for path in (*entries, ROOT)
         for depth in range(len(path.parts) + 1)
     )
     grouped = (
-        FrozenList(
+        FrozenList.of(
             (directory.parent, directory)
             for directory in directories
             if directory.parts

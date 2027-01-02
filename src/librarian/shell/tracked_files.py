@@ -29,11 +29,14 @@ from librarian.core.digests import (
 )
 from librarian.core.index_view import ordered_files
 from librarian.core.indexers import IndexPlan
+from librarian.core.sync import FileStat
 from librarian.core.tree import RepoPath, parse_path
 from librarian.shell.file_reads import (
     FILE_BYTES,
     FILE_LSTAT,
+    FILE_STAT,
     file_stamp,
+    observed,
     observed_below,
     read_values,
 )
@@ -58,7 +61,7 @@ def _matching(
     indexed: OrderedMapping[str, Digest],
     stats: OrderedMapping[str, stat_result],
 ) -> OrderedMapping[str, Digest]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (name, digest)
         for name, digest in indexed.items()
         if (found := stats.get(name)) is not None
@@ -85,7 +88,7 @@ async def _verified_files(
 
 
 @do
-def _unchanged(
+def unchanged_files(
     root: Path,
     indexed: OrderedMapping[str, Digest],
 ) -> Steps[OrderedMapping[str, Digest], Never]:
@@ -98,7 +101,7 @@ def unchanged(
     root: Path,
     indexed: OrderedMapping[str, Digest],
 ) -> FrozenOrderedDict[str, Digest]:
-    return FrozenOrderedDict.of(value(_unchanged(root, indexed) > run))
+    return FrozenOrderedDict.of(value(unchanged_files(root, indexed) > run))
 
 
 def _mode(mode: int) -> Mode | None:
@@ -131,6 +134,28 @@ def mounted_digests(
     )
 
 
+@do
+def mounted_digested(
+    dependencies: Iterable[Dependency],
+) -> Steps[OrderedMapping[RepoPath, Digest], Never]:
+    located = FrozenOrderedDict.of_pairs(
+        (path, Path(dependency.location) / name)
+        for dependency in dependencies
+        for path, name in dependency.mounts().items()
+    )
+    digests = yield from observed(
+        FrozenOrderedDict.of_pairs(
+            (str(path), file) for path, file in located.items()
+        ),
+        read=_file,
+    )
+    return FrozenOrderedDict.of_pairs(
+        (path, content)
+        for path in located
+        if (content := digests.get(str(path))) is not None
+    )
+
+
 @final
 @record
 class _Attempt:
@@ -142,7 +167,7 @@ _ATTEMPT: Final = Json(_Attempt, tags=Tags.OMITTED)
 
 
 def attempted_inputs(taken: BuildSources, *, plan: IndexPlan) -> Digest | None:
-    installed = FrozenList(map(ordered_files, taken.dependencies))
+    installed = FrozenList.of(map(ordered_files, taken.dependencies))
     attempt = _Attempt(plan=plan, dependencies=installed)
     match _ATTEMPT.render(attempt):
         case Ok(encoded):
@@ -173,7 +198,7 @@ def _targets(
     targets = yield from observed_below(
         root, links, read=catching(OSError)(readlink)
     )
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (name, fsencode(target)) for name, target in targets.items()
     )
 
@@ -191,7 +216,7 @@ def _unindexed(
         return NO_BLOBS
     regular = yield from observed_below(root, _regular(modes), read=_file)
     targets = yield from _targets(root, modes)
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (name, blob_id(target)) for name, target in targets.items()
     ) | FrozenOrderedDict.of(regular)
 
@@ -202,7 +227,7 @@ def _modes(
     names: Iterable[str],
 ) -> Steps[OrderedMapping[str, Mode], Never]:
     stats = yield from observed_below(root, names, read=FILE_LSTAT)
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (name, mode)
         for name, found in stats.items()
         if (mode := _mode(found.st_mode)) is not None
@@ -214,7 +239,7 @@ def _sources(
     root: Path,
     names: OrderedMapping[str, RepoPath],
 ) -> Steps[FrozenList[SourceFile], HistoryError]:
-    directories = FrozenOrderedSet(
+    directories = FrozenOrderedSet.of(
         "/".join(path.parts[:end])
         for path in names.values()
         for end in range(1, len(path.parts))
@@ -236,7 +261,7 @@ def _sources(
         unreadable = HistoryError(reason="Missing or unreadable source")
         refused = yield from Err(unreadable)
         return refused
-    return FrozenList(
+    return FrozenList.of(
         SourceFile(path=path, mode=mode, data=content)
         for name, path in names.items()
         if (mode := modes.get(name)) is not None
@@ -245,7 +270,7 @@ def _sources(
 
 
 def source_files(root: Path, paths: Iterable[RepoPath]) -> Iterator[SourceFile]:
-    names = FrozenOrderedDict((str(path), path) for path in paths)
+    names = FrozenOrderedDict.of_pairs((str(path), path) for path in paths)
     if any(parse_path(name) != path for name, path in names.items()):
         raise HistoryError(reason="Invalid source path")
     return iter(raised(_sources(root, names) > run))
@@ -259,11 +284,11 @@ def _tracked(
     indexed: OrderedMapping[str, Digest],
 ) -> Steps[FrozenOrderedDict[RepoPath, FileDigest], Never]:
     modes = yield from _modes(root, names)
-    missing = FrozenOrderedDict(
+    missing = FrozenOrderedDict.of_pairs(
         (name, mode) for name, mode in modes.items() if name not in indexed
     )
     changed = yield from _unindexed(root, missing)
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         sorted(
             (path, FileDigest(content=content, mode=mode))
             for name, path in names.items()
@@ -279,7 +304,7 @@ def digests_of(
     *,
     indexed: OrderedMapping[str, Digest] = NO_BLOBS,
 ) -> Effect[FrozenOrderedDict[RepoPath, FileDigest]]:
-    names = FrozenOrderedDict((str(path), path) for path in paths)
+    names = FrozenOrderedDict.of_pairs((str(path), path) for path in paths)
     return _tracked(root, names, indexed=indexed)
 
 
@@ -290,3 +315,25 @@ def tracked_digests(
     indexed: OrderedMapping[str, Digest] = NO_BLOBS,
 ) -> FrozenOrderedDict[RepoPath, FileDigest]:
     return value(digests_of(root, paths, indexed=indexed) > run)
+
+
+def _file_stats(
+    found: OrderedMapping[str, stat_result],
+) -> OrderedMapping[str, FileStat]:
+    return FrozenOrderedDict.of_pairs(
+        (path, FileStat(mtime_ns=each.st_mtime_ns, size=each.st_size))
+        for path, each in found.items()
+    )
+
+
+def file_stats(
+    locations: OrderedMapping[str, Path],
+) -> Effect[OrderedMapping[str, FileStat]]:
+    return observed(locations, read=FILE_STAT) >> _file_stats
+
+
+def file_stats_below(
+    root: Path,
+    path_names: Iterable[str],
+) -> Effect[OrderedMapping[str, FileStat]]:
+    return observed_below(root, path_names, read=FILE_STAT) >> _file_stats

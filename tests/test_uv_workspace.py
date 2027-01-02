@@ -28,7 +28,7 @@ def test_python_index_links_calls_between_workspace_packages(
     calls = graph.edges_to(
         symbol(f"{ALPHA_INIT}::total"), kinds=(EdgeKind.CALL,)
     )
-    assert symbol(f"{BETA_INIT}::report") in FrozenOrderedSet(
+    assert symbol(f"{BETA_INIT}::report") in FrozenOrderedSet.of(
         edge.src for edge in calls
     )
 
@@ -43,12 +43,12 @@ def test_a_module_imported_from_its_package_links_it_and_its_packages(
             within=Under(directory=tree.root),
         )
     )
-    assert FrozenOrderedSet(str(file.path) for file in selected) == (
-        FrozenOrderedSet((
+    assert FrozenOrderedSet.of(str(file.path) for file in selected) == (
+        FrozenOrderedSet(
             "src/pkg/__init__.py",
             "src/pkg/sub/__init__.py",
             "src/pkg/sub/mod.py",
-        ))
+        )
     )
 
 
@@ -62,6 +62,6 @@ def test_a_module_imported_under_an_alias_links_it(
             within=Under(directory=tree.root),
         )
     )
-    assert "src/pkg/mod.py" in FrozenOrderedSet(
+    assert "src/pkg/mod.py" in FrozenOrderedSet.of(
         str(file.path) for file in selected
     )

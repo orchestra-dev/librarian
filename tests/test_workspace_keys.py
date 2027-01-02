@@ -5,15 +5,17 @@ from typing import Final
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 
 from librarian.core import units, verification
 from librarian.core.declarations import AlwaysRuns
 from librarian.core.digests import blob_id, chunks_digest
+from librarian.core.edges import Edge
 from librarian.core.keys import AnalysisScope, GraphChanged, Key, Snapshot
 from librarian.core.resync import IndexPolicy, Since, resync_paths
+from librarian.core.scip import IndexContents
 from librarian.core.selection import tree_files
-from librarian.core.units import Unit
+from librarian.core.units import Check, Unit
 from librarian.shell.application import Librarian, affected
 from librarian.shell.history import Advance, History, RevisionInfo
 from librarian.shell.infrastructure.graph import GraphStore
@@ -72,7 +74,7 @@ def test_parser_inputs_require_the_same_files_within_a_command(
     shared = CommandGraph(policy=IndexPolicy.LOCAL, marker=marker).directories
     assert shared is not None
     parser = ParserEnvironment(
-        settings="strict", files=FrozenOrderedSet((binary,))
+        settings="strict", files=FrozenOrderedSet(binary)
     )
     original = chunks_digest(parser.chunks(reads=shared))
     assert original == chunks_digest(parser.chunks(reads=None))
@@ -93,7 +95,8 @@ def _workspace_plan(keys: Keys, *, check: units.Check) -> verification.Plan:
         scope=verification.ScopeName("."),
     )
     requests = FrozenOrderedDict[str, verification.Request]((
-        ("scan", FrozenList((target,))),
+        "scan",
+        FrozenList(target),
     ))
     return keys.plan(requests, part=unit_plans.CHECK_PART)
 
@@ -126,8 +129,8 @@ def test_a_projected_check_has_the_same_plan_and_no_reusable_key() -> None:
     check = _scan(projected)
     plan = _workspace_plan(projected, check=check)
     assert not plan.refusals
-    assert not FrozenList(plan.keys())
-    expected = FrozenList(plan.expected())
+    assert not FrozenList.of(plan.keys())
+    expected = FrozenList.of(plan.expected())
     assert len(expected) == 1
     complete = Keys.opened(repo, command=command)
     assert isinstance(complete, Keys)
@@ -160,20 +163,25 @@ def test_projected_snapshots_refuse_semantic_and_reusable_units() -> None:
     plan = _workspace_plan(projected, check=check)
     profile = unit_plans.runner_profile()
     assert _workspace_plan(
-        projected, check=replace(check, reach=units.Interface())
+        projected, check=amend(check, to(Check, reach=units.Interface()))
     ).refusals
     assert _workspace_plan(
-        projected, check=replace(check, execution=profile)
+        projected, check=amend(check, to(Check, execution=profile))
     ).refusals
     assert _workspace_plan(
-        projected, check=replace(check, reach=units.Local())
+        projected, check=amend(check, to(Check, reach=units.Local()))
     ).refusals
     assert (
         _workspace_plan(
             projected,
-            check=replace(
+            check=amend(
                 check,
-                reach=units.Local(inputs=units.Projection(digest=Key("other"))),
+                to(
+                    Check,
+                    reach=units.Local(
+                        inputs=units.Projection(digest=Key("other"))
+                    ),
+                ),
             ),
         )
         != plan
@@ -205,12 +213,13 @@ def test_a_command_shares_the_graph_but_rechecks_inputs_and_rebinds_outcomes(
 ) -> None:
     worktree, application = billing_workspace.billing()
     path = tmp_path / "graph.db"
-    first = replace(application, graph=GraphStore.open(path))
+    first = amend(application, to(Librarian, graph=GraphStore.open(path)))
     command = CommandGraph()
     before = Keys.opened(first, command=command)
     assert isinstance(before, Keys)
-    second = replace(
-        first, graph=GraphStore.open(path), outcomes=FakeOutcomes()
+    second = amend(
+        first,
+        to(Librarian, graph=GraphStore.open(path), outcomes=FakeOutcomes()),
     )
     repeated = Keys.opened(second, command=command)
     assert isinstance(repeated, Keys)
@@ -232,10 +241,13 @@ def _indexed_workspace(tmp_path: Path) -> Librarian:
     files = index_builds.files(tmp_path)
     first = index_builds.publication(files, billing_index())
     files.store.select(first.entry, commit="0")
-    return replace(
+    return amend(
         application,
-        index=files,
-        graph=GraphStore.open(tmp_path / "graph.db"),
+        to(
+            Librarian,
+            index=files,
+            graph=GraphStore.open(tmp_path / "graph.db"),
+        ),
     )
 
 
@@ -246,8 +258,13 @@ def test_local_stages_share_only_the_same_indexes_and_bind_the_latest_outcomes(
     command = CommandGraph(policy=IndexPolicy.LOCAL)
     before = Keys.opened(first, command=command)
     assert isinstance(before, Keys)
-    other = replace(
-        first, index=index_builds.files(tmp_path), outcomes=FakeOutcomes()
+    other = amend(
+        first,
+        to(
+            Librarian,
+            index=index_builds.files(tmp_path),
+            outcomes=FakeOutcomes(),
+        ),
     )
     repeated = Keys.opened(other, command=command)
     assert isinstance(repeated, Keys)
@@ -256,11 +273,17 @@ def test_local_stages_share_only_the_same_indexes_and_bind_the_latest_outcomes(
     assert repeated.application.outcomes is other.outcomes
     assert repeated.session == before.session
     assert CommandGraph(policy=IndexPolicy.LOCAL).reopened(other) is other
-    another = replace(other, checkout=FakeWorktree(tmp_path, FILES))
+    another = amend(
+        other, to(Librarian, checkout=FakeWorktree(tmp_path, FILES))
+    )
     assert command.reopened(another) is another
-    separate = replace(other, graph=GraphStore.open(tmp_path / "second.db"))
+    separate = amend(
+        other, to(Librarian, graph=GraphStore.open(tmp_path / "second.db"))
+    )
     assert command.reopened(separate) is separate
-    different = replace(other, index=index_builds.files(tmp_path / "out"))
+    different = amend(
+        other, to(Librarian, index=index_builds.files(tmp_path / "out"))
+    )
     assert command.reopened(different) is different
 
 
@@ -268,15 +291,19 @@ def test_a_command_does_not_share_graphs_between_roots_or_stores(
     tmp_path: Path,
 ) -> None:
     _, application = billing_workspace.billing()
-    first = replace(application, graph=GraphStore.open(tmp_path / "first.db"))
+    first = amend(
+        application, to(Librarian, graph=GraphStore.open(tmp_path / "first.db"))
+    )
     command = CommandGraph()
     before = Keys.opened(first, command=command)
     assert isinstance(before, Keys)
-    other = replace(first, checkout=FakeWorktree(tmp_path, FILES))
+    other = amend(first, to(Librarian, checkout=FakeWorktree(tmp_path, FILES)))
     opened = Keys.opened(other, command=command)
     assert isinstance(opened, Keys)
     assert opened.session.graph is not before.session.graph
-    separate = replace(other, graph=GraphStore.open(tmp_path / "second.db"))
+    separate = amend(
+        other, to(Librarian, graph=GraphStore.open(tmp_path / "second.db"))
+    )
     after = Keys.opened(separate, command=command)
     assert isinstance(after, Keys)
     assert after.session.graph is not opened.session.graph
@@ -286,27 +313,31 @@ def test_full_and_incremental_keys_read_the_same_root_across_a_revert(
     tmp_path: Path,
 ) -> None:
     _, application = billing_workspace.billing()
-    original = replace(
-        application, graph=GraphStore.open(tmp_path / "graph.db")
+    original = amend(
+        application, to(Librarian, graph=GraphStore.open(tmp_path / "graph.db"))
     )
     before = Keys.opened(original)
     assert isinstance(before, Keys)
     contents = billing_workspace.billing_contents()
-    redirected = replace(
+    redirected = amend(
         contents,
-        edges=FrozenList(
-            replace(edge, dst=AMOUNT)
-            if edge.src == REPORT and edge.dst == TOTAL
-            else edge
-            for edge in contents.edges
+        to(
+            IndexContents,
+            edges=FrozenList.of(
+                amend(edge, to(Edge, dst=AMOUNT))
+                if edge.src == REPORT and edge.dst == TOTAL
+                else edge
+                for edge in contents.edges
+            ),
         ),
     )
-    edited = replace(
-        original, index=FakeIndex(stored=redirected, stamped="edited")
+    edited = amend(
+        original,
+        to(Librarian, index=FakeIndex(stored=redirected, stamped="edited")),
     )
     with edited.verification() as current:
         changed = resync_paths(before.synced, after=current.synced)
-        assert changed == FrozenOrderedSet((REPORT.path,))
+        assert changed == FrozenOrderedSet(REPORT.path)
         assert isinstance(changed, FrozenOrderedSet)
         _ = original.refresh()
         assert original.graph.synced() == before.synced
@@ -325,7 +356,9 @@ def test_an_edit_between_graph_refresh_and_keying_cannot_mix_file_versions(
     tmp_path: Path,
 ) -> None:
     worktree, application = billing_workspace.billing()
-    found = replace(application, graph=GraphStore.open(tmp_path / "graph.db"))
+    found = amend(
+        application, to(Librarian, graph=GraphStore.open(tmp_path / "graph.db"))
+    )
     with found.verification() as current:
         billing_workspace.staged(worktree, BODY_EDIT)
         assert current.snapshot(None) == GraphChanged()
@@ -336,7 +369,7 @@ def test_an_edit_between_graph_refresh_and_keying_cannot_mix_file_versions(
 
 def _project_keys(text: str) -> Keys:
     fake_worktree = FakeWorktree(
-        ROOT, FrozenOrderedDict((*FILES.items(), (PYPROJECT, text)))
+        ROOT, FrozenOrderedDict(*FILES.items(), (PYPROJECT, text))
     )
     librarian = billing_workspace.librarian(fake_worktree)
     clean = Keys.opened(librarian)
@@ -346,14 +379,14 @@ def _project_keys(text: str) -> Keys:
 
 @pytest.mark.parametrize(
     ("before", "after"),
-    FrozenList(((MANDATORY, OPTIONAL), (OPTIONAL, MANDATORY))),
+    FrozenList((MANDATORY, OPTIONAL), (OPTIONAL, MANDATORY)),
 )
 def test_verification_keeps_the_declared_reuse_of_the_digested_project(
     before: str,
     after: str,
 ) -> None:
     worktree = FakeWorktree(
-        ROOT, FrozenOrderedDict((*FILES.items(), (PYPROJECT, before)))
+        ROOT, FrozenOrderedDict(*FILES.items(), (PYPROJECT, before))
     )
     found = billing_workspace.librarian(worktree)
     baseline = Keys.opened(found)
@@ -371,7 +404,7 @@ def test_verification_keeps_the_declared_reuse_of_the_digested_project(
     )
     item_unit_keys = entry(unit_keys((unit,), snapshot=snapshot), unit)
     assert isinstance(item_unit_keys, AlwaysRuns) == (before == MANDATORY)
-    held = replace(baseline, session=snapshot)
+    held = amend(baseline, to(Keys, session=snapshot))
     assert held.analysis.explain((unit,)) == baseline.analysis.explain((unit,))
     clean = _project_keys(after)
     worktree.after_digests = None
@@ -383,17 +416,16 @@ def test_verification_keeps_the_declared_reuse_of_the_digested_project(
 def test_refresh_drops_the_settings_and_manifest_of_a_missing_project() -> None:
     worktree = FakeWorktree(
         ROOT,
-        FrozenOrderedDict((
-            *FILES.items(),
-            (PYPROJECT, '[project]\nname = "billing"\n'),
-        )),
+        FrozenOrderedDict(
+            *FILES.items(), (PYPROJECT, '[project]\nname = "billing"\n')
+        ),
     )
     baseline = Keys.opened(billing_workspace.librarian(worktree))
     assert isinstance(baseline, Keys)
     worktree.write(PYPROJECT, None)
     refreshed = baseline.refreshed()
     clean_tree = FakeWorktree(
-        ROOT, FrozenOrderedDict((*FILES.items(), (PYPROJECT, MANDATORY)))
+        ROOT, FrozenOrderedDict(*FILES.items(), (PYPROJECT, MANDATORY))
     )
     clean_tree.write(PYPROJECT, None)
     clean = Keys.opened(billing_workspace.librarian(clean_tree))
@@ -418,7 +450,7 @@ def test_verification_uses_the_pytest_settings_of_the_digested_config() -> None:
     config = "pytest.ini"
     before = "[pytest]\npython_files = other_*.py\n"
     worktree = FakeWorktree(
-        ROOT, FrozenOrderedDict((*FILES.items(), (config, before)))
+        ROOT, FrozenOrderedDict(*FILES.items(), (config, before))
     )
     found = billing_workspace.librarian(worktree)
     worktree.after_digests = partial(worktree.write, config, b"[pytest]\n")
@@ -442,7 +474,7 @@ def test_verification_uses_the_pytest_settings_of_the_digested_config() -> None:
 def test_revision_records_the_declarations_of_its_source(
     tmp_path: Path,
 ) -> None:
-    sources = FrozenOrderedDict((*FILES.items(), (PYPROJECT, MANDATORY)))
+    sources = FrozenOrderedDict(*FILES.items(), (PYPROJECT, MANDATORY))
     for path, source in sources.items():
         write_file(tmp_path, path, source)
     checkout = FakeWorktree(tmp_path, sources)
@@ -468,7 +500,7 @@ def test_revision_records_the_declarations_of_its_source(
         )
         view = history.view(recorded, context="python")
     assert view is not None
-    assert view.session.declarations.always == FrozenOrderedSet((TEST_AMOUNT,))
+    assert view.session.declarations.always == FrozenOrderedSet(TEST_AMOUNT)
 
 
 TWO_HOPS: Final = 2
@@ -492,6 +524,6 @@ def test_impact_is_transitive_and_finds_tests(tmp_path: Path) -> None:
     assert entry(reach, AMOUNT) == 1
     assert entry(reach, symbol("billing.py::Invoice.vat")) == TWO_HOPS
     assert entry(reach, TEST_AMOUNT) == TWO_HOPS
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         affected((TOTAL,), users=graph.edges_to, depth=1).reach
-    ) == (FrozenOrderedSet((AMOUNT, REPORT)))
+    ) == (FrozenOrderedSet(AMOUNT, REPORT))

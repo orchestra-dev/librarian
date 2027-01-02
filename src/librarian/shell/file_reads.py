@@ -53,7 +53,7 @@ def predates(found: stat_result, *, marker: stat_result | None) -> bool:
 def directory_names(path: Path) -> FrozenList[str]:
     match _LIST(path):
         case Ok(names):
-            return FrozenList(sorted(names))
+            return FrozenList.of(sorted(names))
         case _:
             return FrozenList()
 
@@ -89,7 +89,7 @@ class OpenDirectory:
 
     def files[T: str](self, names: OrderedSequence[T]) -> OrderedSequence[T]:
         if self.reads is None:
-            return FrozenList(name for name in names if self.present(name))
+            return FrozenList.of(name for name in names if self.present(name))
         return self.reads.files(self, names=names)
 
     def kind(self, name: str) -> FileKind:
@@ -101,7 +101,7 @@ class OpenDirectory:
         omit: OrderedSet[str],
     ) -> OrderedMapping[str, FileKind]:
         names = sorted(self.listing())
-        return FrozenOrderedDict(
+        return FrozenOrderedDict.of_pairs(
             (name, self.kind(name)) for name in names if name not in omit
         )
 
@@ -119,10 +119,10 @@ def _external(name: str) -> bool:
 
 
 def _parents(names: OrderedSequence[str]) -> OrderedSet[str]:
-    folders = FrozenOrderedSet(
+    folders = FrozenOrderedSet.of(
         dirname(name) for name in names if not _external(name)
     )
-    return FrozenOrderedSet((
+    return FrozenOrderedSet(
         ".",
         *(
             parent
@@ -130,7 +130,7 @@ def _parents(names: OrderedSequence[str]) -> OrderedSet[str]:
             if folder
             for parent in accumulate(folder.split("/"), join)
         ),
-    ))
+    )
 
 
 @final
@@ -161,7 +161,7 @@ class _Query[T]:
         *,
         marker: stat_result,
     ) -> FrozenList[str] | None:
-        versions = FrozenList(
+        versions = FrozenList.of(
             file_stamp(found)
             for parent in self.parents
             if S_ISDIR((found := opened.inspect(parent)).st_mode)
@@ -196,7 +196,7 @@ def _listing(
 ) -> _Query[OrderedMapping[str, FileKind]]:
     return _Query(
         path,
-        parents=FrozenOrderedSet((".",)),
+        parents=FrozenOrderedSet("."),
         capture=partial(OpenDirectory.entries, omit=omit),
     )
 
@@ -208,7 +208,7 @@ def _selection(
     def exceptions(
         opened: OpenDirectory,
     ) -> OrderedMapping[str, FileKind | None]:
-        return FrozenOrderedDict(
+        return FrozenOrderedDict.of_pairs(
             (name, kind)
             for name in names
             if (kind := opened.member(name)) is not FileKind.REGULAR
@@ -261,7 +261,7 @@ class DirectoryReads:
         *,
         omit: OrderedSet[str],
     ) -> OrderedMapping[str, FileKind]:
-        query = self._listings(opened.path, FrozenOrderedSet(omit))
+        query = self._listings(opened.path, FrozenOrderedSet.of(omit))
         return query.read(opened, marker=self._marker)
 
     def files[T: str](
@@ -270,16 +270,16 @@ class DirectoryReads:
         *,
         names: OrderedSequence[T],
     ) -> OrderedSequence[T]:
-        query = self._selections(opened.path, FrozenList(names))
+        query = self._selections(opened.path, FrozenList.of(names))
         exceptions = query.read(opened, marker=self._marker)
-        missing = FrozenOrderedSet(
+        missing = FrozenOrderedSet.of(
             name
             for name, kind in exceptions.items()
             if kind is None or not opened.present(name)
         )
         if not missing:
             return names
-        return FrozenList(name for name in names if name not in missing)
+        return FrozenList.of(name for name in names if name not in missing)
 
 
 def _directory(
@@ -334,23 +334,28 @@ async def view_entries(path: Path) -> OrderedMapping[str, FileKind]:
 
 
 @effect.catching(OSError)
-async def in_directory[T](
+async def in_directory[T, E = Never](
     path: Path,
     *,
-    read: Callable[[OpenDirectory], T],
+    read: Callable[[OpenDirectory], Result[T, E] | T],
     reads: DirectoryReads | None = None,
-) -> T:
+) -> Result[T, E | OSError]:
     descriptor = os.open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
     try:
         initial = fstat(descriptor)
         opened = _directory(path, descriptor=descriptor, reads=reads)
         capture = partial(read, opened)
-        reading: Effect[T, OSError] = blocking.call(capture, catching=OSError)
-        result = raised(await reading)
-        current = raised(FILE_LSTAT(path))
-        if file_stamp(initial) != file_stamp(current):
-            raise OSError(path)
-        return result
+        reading: Effect[T, E | OSError] = blocking.call(
+            capture, catching=OSError
+        )
+        match await reading:
+            case Ok() as found:
+                current = raised(FILE_LSTAT(path))
+                if file_stamp(initial) != file_stamp(current):
+                    raise OSError(path)
+                return found
+            case failed:
+                return failed
     finally:
         close(descriptor)
 
@@ -379,7 +384,7 @@ async def glob_paths(
     pattern: str,
 ) -> Result[FrozenList[Path], Never]:
     def listing(glob: Callable[[str], Iterable[Path]]) -> FrozenList[Path]:
-        return FrozenList(glob(pattern))
+        return FrozenList.of(glob(pattern))
 
     return await blocking.call(partial(listing, path.glob))
 
@@ -391,7 +396,7 @@ async def observed[T](
     read: Callable[[Path], Result[T, OSError]],
 ) -> Result[OrderedMapping[str, T], Never]:
     def batch() -> OrderedMapping[str, T]:
-        return FrozenOrderedDict(
+        return FrozenOrderedDict.of_pairs(
             (name, found.value)
             for name, path in locations.items()
             if isinstance(found := read(path), Ok)
@@ -401,7 +406,9 @@ async def observed[T](
 
 
 def _paths(root: Path, path_names: Iterable[str]) -> OrderedMapping[str, Path]:
-    return FrozenOrderedDict((name, root / name) for name in path_names)
+    return FrozenOrderedDict.of_pairs(
+        (name, root / name) for name in path_names
+    )
 
 
 def observed_below[T](
@@ -501,7 +508,7 @@ async def tree_modes(
                 yield path.relative_to(root).as_posix(), _entry_mode(path)
 
     def inspect() -> FrozenOrderedDict[str, int]:
-        return FrozenOrderedDict(entries())
+        return FrozenOrderedDict.of_pairs(entries())
 
     return value(await blocking.call(inspect))
 

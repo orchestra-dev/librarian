@@ -87,10 +87,10 @@ def test_a_numeric_range_of_loose_ints() -> None:
 
 @pytest.mark.parametrize(
     "data",
-    FrozenList((
+    FrozenList(
         field_bytes(1, varint(4) + varint(2)) + field_int(1, 9),
         field_int(1, 4) + field_bytes(1, varint(2) + varint(9)),
-    )),
+    ),
 )
 def test_a_numeric_range_keeps_packed_and_loose_values_in_order(
     data: bytes,
@@ -245,24 +245,24 @@ def test_a_document_reads_path_occurrences_and_implementations() -> None:
     empty = Position(line=1, column=0)
     assert unwrapped(document(data)) == Document(
         relative_path=ScipPath("a.py"),
-        occurrences=FrozenList((
+        occurrences=FrozenList(
             Occurrence(symbol="x", roles=0, start=empty, end=empty),
             Occurrence(symbol="y", roles=0, start=empty, end=empty),
-        )),
-        implementations=FrozenList((
+        ),
+        implementations=FrozenList(
             Implementation(implementer="impl", implemented="base"),
             Implementation(implementer="impl", implemented="other"),
             Implementation(implementer="second", implemented="third"),
-        )),
+        ),
     )
 
 
 def test_an_implementation_of_an_empty_symbol_is_kept() -> None:
     details = info(b"impl", relationship(b"", 1))
     data = field_bytes(3, details)
-    assert unwrapped(document(data)).implementations == FrozenList((
-        Implementation(implementer="impl", implemented=""),
-    ))
+    assert unwrapped(document(data)).implementations == FrozenList(
+        Implementation(implementer="impl", implemented="")
+    )
 
 
 def test_an_index_reads_only_its_documents() -> None:
@@ -307,7 +307,7 @@ def test_syntax_errors_name_the_documents_that_report_an_error() -> None:
 
 
 def test_indexable_keeps_documents_in_known_languages() -> None:
-    documents = FrozenList(
+    documents = FrozenList.of(
         Document(
             relative_path=ScipPath(path),
             occurrences=FrozenList(),
@@ -315,18 +315,18 @@ def test_indexable_keeps_documents_in_known_languages() -> None:
         )
         for path in ("a.py", "notes.txt", "b.rs")
     )
-    assert indexable(documents) == FrozenList(("a.py", "b.rs"))
+    assert indexable(documents) == FrozenList("a.py", "b.rs")
 
 
 @pytest.mark.parametrize(
     "data",
-    FrozenList((
+    FrozenList(
         doc("file.py")[:-1],
         field_int(2, 1),
         doc("file.py", field_bytes(1, b"\x80")),
         doc("file.py", field_bytes(2, b"\xff")),
         field_bytes(2, field_bytes(1, b"\xff")),
-    )),
+    ),
 )
 def test_invalid_scip_cannot_be_published_as_an_empty_index(
     data: bytes,
@@ -343,12 +343,12 @@ def test_a_patch_decodes_only_the_changed_documents() -> None:
     after = field_bytes(2, field_int(6, 1) + path + field_bytes(15, b"extra"))
     taken = BuildSources(
         commit=None,
-        sources=FrozenOrderedDict((("changed.py", b"x = 1"),)),
+        sources=FrozenOrderedDict(("changed.py", b"x = 1")),
     )
     patch = refreshed_index(
         prefix + untouched + before + suffix,
         output=index(after),
-        files=FrozenList((PythonSourcePath("changed.py"),)),
+        files=FrozenList(PythonSourcePath("changed.py")),
         taken=taken,
     )
     assert patch is not None
@@ -358,15 +358,14 @@ def test_a_patch_decodes_only_the_changed_documents() -> None:
 
 
 def test_a_patch_requires_source_bytes_for_every_requested_file() -> None:
-    files = FrozenList((
-        PythonSourcePath("changed.py"),
-        PythonSourcePath("missing.py"),
-    ))
+    files = FrozenList(
+        PythonSourcePath("changed.py"), PythonSourcePath("missing.py")
+    )
     original = index(doc("changed.py"), doc("missing.py"))
     output = index(doc("changed.py"))
     taken = BuildSources(
         commit=None,
-        sources=FrozenOrderedDict((("changed.py", b"x = 1"),)),
+        sources=FrozenOrderedDict(("changed.py", b"x = 1")),
     )
     assert (
         refreshed_index(

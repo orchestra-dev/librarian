@@ -32,7 +32,7 @@ class Snapshot:
 
     @property
     def versions(self) -> OrderedMapping[str, str]:
-        return FrozenOrderedDict(
+        return FrozenOrderedDict.of_pairs(
             (name, str(tip))
             for name, tip in sorted(self.refs.items())
             if name != self.ref
@@ -71,7 +71,7 @@ class Snapshot:
 
     def _exact_sources(self) -> bool:
         scope = outcome_scope(self.remote.environment)
-        if scope is None or scope.included != FrozenOrderedSet((self.number,)):
+        if scope is None or scope.included != FrozenOrderedSet(self.number):
             return False
         main, pull = source_refs(scope)
         expected = ((main, MAIN_REF), (pull, pr_ref(self.number)))

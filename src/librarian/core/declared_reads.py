@@ -22,6 +22,7 @@ from librarian.core.closures import (
     own,
 )
 from librarian.core.declarations import AlwaysRuns, Misdeclared
+from librarian.core.indexers import expected_index_input
 from librarian.core.symbols import NO_CODE, TOPLEVEL, SymbolId, TopLevel
 from librarian.core.tree import (
     SEPARATOR,
@@ -41,6 +42,7 @@ lazy from librarian.core.probes import (
     config_probe,
 )
 lazy from librarian.core.selection import (
+    Closure,
     Defines,
     Exactly,
     Followed,
@@ -49,10 +51,13 @@ lazy from librarian.core.selection import (
     Selection,
     Under,
     Union,
+    Uses,
     preceding,
     relation_links,
     seeded,
+    select,
     stored_ids,
+    symbols_of,
 )
 lazy from librarian.core.units import NamedTest, Subject, TestCase
 
@@ -115,12 +120,14 @@ def _seeds(target: Target, *, snapshot: Snapshot) -> FrozenList[Selection]:
     match target:
         case SymbolId():
             found = graph.by_id.get(target)
-            return FrozenList((One(symbol=found),) if found is not None else ())
+            return FrozenList.of(
+                (One(symbol=found),) if found is not None else ()
+            )
         case _:
             node = snapshot.tree.nodes.get(target)
             match node:
                 case File() if target in graph.defines:
-                    return FrozenList((Defines(of=Exactly(file=node)),))
+                    return FrozenList(Defines(of=Exactly(file=node)))
                 case _:
                     pass
             return FrozenList()
@@ -143,7 +150,7 @@ def _paths(target: Target, *, snapshot: Snapshot) -> FrozenList[RepoPath]:
         case _ if _seeds(target, snapshot=snapshot):
             return FrozenList()
         case _:
-            return FrozenList((target,))
+            return FrozenList(target)
 
 
 def _declared_targets(
@@ -152,7 +159,7 @@ def _declared_targets(
     snapshot: Snapshot,
 ) -> OrderedSet[Target]:
     declared = snapshot.declarations.reads
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         target for symbol in reached for target in declared.get(symbol, ())
     )
 
@@ -193,8 +200,9 @@ def _resolved(anchor: RepoPath, *, literal: str) -> RepoPath | None:
 
 def _anchors(directory: RepoPath) -> OrderedSequence[RepoPath]:
     parts = directory.parts
-    return FrozenList(
-        RepoPath(parts=FrozenList(parts[:end])) for end in range(len(parts) + 1)
+    return FrozenList.of(
+        RepoPath(parts=FrozenList.of(parts[:end]))
+        for end in range(len(parts) + 1)
     )
 
 
@@ -204,7 +212,7 @@ def declared_data_paths(
     roots = snapshot.declarations.data
     if not roots:
         return FrozenOrderedDict()
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (symbol, paths)
         for symbol, literals in snapshot.literals.items()
         if (
@@ -219,7 +227,7 @@ def _probed(
     literals: OrderedSet[str],
     roots: OrderedSet[RepoPath],
 ) -> OrderedSet[RepoPath]:
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         path
         for anchor in _anchors(directory)
         for literal in literals
@@ -234,14 +242,26 @@ class Reach:
         self.snapshot = snapshot
         self.closed = cache(self._closed)
         self.closure_paths = cache(self._closure_paths)
+        self.unindexed = cache(self._unindexed)
 
     def _closed(self, seeds: Selection) -> int:
         snapshot = self.snapshot
         found = seeded(seeds, tree=snapshot.tree, graph=snapshot.graph)
         return closure(found, closures=self.forward)
 
+    def _unindexed(self, selection: Selection) -> RepoPath | None:
+        sources = self.snapshot.indexed_sources
+        return next(
+            (
+                path
+                for path in stepped_paths(selection, reach=self)
+                if not expected_index_input(str(path)) and path not in sources
+            ),
+            None,
+        )
+
     def _closure_paths(self, mask: int) -> OrderedSet[RepoPath]:
-        return FrozenOrderedSet(
+        return FrozenOrderedSet.of(
             path for path, symbols in self.paths.items() if symbols & mask
         )
 
@@ -268,7 +288,7 @@ class Reach:
     @cached_property
     def modules(self) -> int:
         return own(
-            FrozenList(
+            FrozenList.of(
                 each
                 for each in self._order.symbols
                 if each.qualname == TOPLEVEL
@@ -278,10 +298,10 @@ class Reach:
 
     @cached_property
     def to_readers(self) -> OrderedSequence[_Link]:
-        return FrozenList(
+        return FrozenList.of(
             _Link(
                 trigger=_covered(target, closures=self.forward),
-                includes=closure(FrozenList((reader,)), closures=self.backward),
+                includes=closure(FrozenList(reader), closures=self.backward),
             )
             for reader, targets in self.snapshot.declarations.reads.items()
             for target in targets
@@ -301,23 +321,23 @@ class _TestInputs:
         self.data = declared_data_paths(snapshot)
         declared = snapshot.declarations.reads
         self.importers = own(
-            FrozenList((*graph.files.owners(), *snapshot.uncertain_imports)),
+            FrozenList(*graph.files.owners(), *snapshot.uncertain_imports),
             closures=forward,
         )
-        self.locks = FrozenOrderedDict(
+        self.locks = FrozenOrderedDict.of_pairs(
             (path, config_probe(path.parent, names=LOCK_NAMES))
             for path in graph.configs.imports
         )
-        self.to_targets = FrozenList(
+        self.to_targets = FrozenList.of(
             _Link(
-                trigger=own(FrozenList((reader,)), closures=forward),
+                trigger=own(FrozenList(reader), closures=forward),
                 includes=closed(seed, reach=reach),
             )
             for reader, targets in declared.items()
             for seed in _target_seeds(targets, snapshot=snapshot)
         )
         self.running = own(
-            FrozenList(
+            FrozenList.of(
                 each.id
                 for each in graph.by_id.values()
                 if isinstance(each, TopLevel) and each.body != NO_CODE
@@ -331,16 +351,49 @@ class _TestInputs:
 def _covered(target: Target, *, closures: Closures) -> int:
     match target:
         case SymbolId():
-            return own(FrozenList((target,)), closures=closures)
+            return own(FrozenList(target), closures=closures)
         case _:
             parts = target.parts
             return own(
-                FrozenList(
+                FrozenList.of(
                     symbol
                     for symbol in closures.order
                     if symbol.path.parts[: len(parts)] == parts
                 ),
                 closures=closures,
+            )
+
+
+def _stepped(selection: Selection) -> OrderedSequence[Selection]:
+    match selection:
+        case Uses(of=of):
+            return FrozenList(of, *_stepped(of))
+        case Closure(step=Uses() as step):
+            return _stepped(step)
+        case Union(parts=parts):
+            return FrozenList.of(
+                each for part in parts for each in _stepped(part)
+            )
+        case _:
+            return FrozenList()
+
+
+def stepped_paths(
+    selection: Selection,
+    *,
+    reach: Reach,
+) -> OrderedSet[RepoPath]:
+    snapshot = reach.snapshot
+    match selection:
+        case Reached(of=of):
+            return closure_paths(closed(of, reach=reach), reach=reach)
+        case _:
+            return FrozenOrderedSet.of(
+                symbol.id.path
+                for each in _stepped(selection)
+                for symbol in symbols_of(
+                    select(each, tree=snapshot.tree, graph=snapshot.graph)
+                )
             )
 
 
@@ -354,56 +407,56 @@ def test_reads(
     reach: Reach,
 ) -> FrozenList[Read | ImportProbes | Probe]:
     snapshot = reach.snapshot
-    initial = closed(Union(parts=FrozenList(seeds)), reach=reach)
+    initial = closed(Union(parts=FrozenList.of(seeds)), reach=reach)
     tests = reach.tests
     mask = _expanded(initial, links=tests.to_targets)
     declaring = members(mask & tests.declaring, closures=reach.forward)
     targets = _declared_targets(declaring, snapshot=snapshot)
-    grown = FrozenOrderedSet(seeds) | FrozenOrderedSet(
+    grown = FrozenOrderedSet.of(seeds) | FrozenOrderedSet.of(
         _target_seeds(targets, snapshot=snapshot)
     )
     declared = (
         path for target in targets for path in _paths(target, snapshot=snapshot)
     )
-    named = FrozenOrderedSet(
+    named = FrozenOrderedSet.of(
         path
         for symbol in members(mask & tests.quoting, closures=reach.forward)
         for path in tests.data.get(symbol, ())
     )
     nodes = snapshot.tree.nodes
     by_id = snapshot.graph.by_id
-    modules = FrozenList(
+    modules = FrozenList.of(
         One(symbol=found)
         for each in members(mask & tests.running, closures=reach.forward)
         if (found := by_id.get(each)) is not None
     )
     silent = reach.modules & ~tests.running
     observed = closure_paths(mask & ~silent, reach=reach)
-    return FrozenList((
+    return FrozenList(
         Read(
-            selection=Reached(of=Union(parts=FrozenList((*grown, *modules)))),
+            selection=Reached(of=Union(parts=FrozenList(*grown, *modules))),
             aspect=Aspect.BODY,
         ),
         ImportProbes(
-            importers=FrozenOrderedSet(
+            importers=FrozenOrderedSet.of(
                 members(mask & tests.importers, closures=reach.forward)
             ),
-            observed=FrozenOrderedSet(observed),
+            observed=FrozenOrderedSet.of(observed),
         ),
         Probe(paths=named),
-        *FrozenOrderedSet(
+        *FrozenOrderedSet.of(
             probe
             for path in observed
             if (probe := tests.locks.get(path)) is not None
         ),
         *(
             _node_read(node)
-            for path in FrozenOrderedSet((*named, *declared))
+            for path in FrozenOrderedSet(*named, *declared)
             if (node := nodes.get(path)) is not None
         ),
-    ))
+    )
 
 
 def declared_reaching(symbol: SymbolId, *, reach: Reach) -> int:
-    initial = closure(FrozenList((symbol,)), closures=reach.backward)
+    initial = closure(FrozenList(symbol), closures=reach.backward)
     return _expanded(initial, links=reach.to_readers)

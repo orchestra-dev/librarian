@@ -37,7 +37,6 @@ from librarian.core.holds import (
     unit_keyer,
     versioned_reads,
 )
-from librarian.core.indexers import expected_index_input
 from librarian.core.keys import AnalysisScope
 from librarian.core.probes import (
     LOCK_NAMES,
@@ -58,7 +57,6 @@ from librarian.core.selection import (
     Reached,
     Settings,
     Under,
-    Union,
     UnknownName,
     Unparsed,
     Uses,
@@ -69,7 +67,6 @@ from librarian.core.selection import (
     package_inits,
     probed_inits,
     select,
-    symbols_of,
     unknown_names,
     unparsed_in,
 )
@@ -114,7 +111,7 @@ lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.tree import FileTree
 lazy from librarian.core.units import Rule, Subject, Tool
 
-SIGNATURES: Final = FrozenOrderedSet[Site]((Site.SIGNATURE,))
+SIGNATURES: Final = FrozenOrderedSet[Site](Site.SIGNATURE)
 PYTEST_SECTION: Final = ROOT_KEY.child(Named(name=ConfigKey("tool"))).child(
     Named(name=ConfigKey("pytest"))
 )
@@ -124,20 +121,20 @@ WHOLE_FILE: Final = ""
 def _rule_reads(rule: Rule, *, tree: FileTree) -> OrderedSequence[Read]:
     match rule:
         case RuleFile(file=file):
-            return FrozenList((
-                Read(selection=Exactly(file=file), aspect=Aspect.BODY),
-            ))
+            return FrozenList(
+                Read(selection=Exactly(file=file), aspect=Aspect.BODY)
+            )
         case RuleCode(symbol=symbol):
             own = One(symbol=symbol)
             uses = Uses(kinds=ALL_KINDS, of=own, within=all_symbols(tree))
-            return FrozenList((
+            return FrozenList(
                 Read(selection=own, aspect=Aspect.BODY),
                 Read(selection=Closure(step=uses), aspect=Aspect.BODY),
-            ))
+            )
         case RuleTool():
             return FrozenList()
         case RuleGroup(rules=rules):
-            return FrozenList(
+            return FrozenList.of(
                 read for each in rules for read in _rule_reads(each, tree=tree)
             )
         case _:
@@ -145,13 +142,13 @@ def _rule_reads(rule: Rule, *, tree: FileTree) -> OrderedSequence[Read]:
 
 
 def _check_reads(check: Check, *, tree: FileTree) -> FrozenList[Read]:
-    return FrozenList((
+    return FrozenList(
         *_rule_reads(check.rule, tree=tree),
         *(
             Read(selection=settings, aspect=Aspect.BODY)
             for settings in check.config
         ),
-    ))
+    )
 
 
 def _under(
@@ -159,9 +156,9 @@ def _under(
 ) -> FrozenList[Read] | Untracked | NotADirectory:
     match found:
         case Directory():
-            return FrozenList((
-                Read(selection=Under(directory=found), aspect=Aspect.BODY),
-            ))
+            return FrozenList(
+                Read(selection=Under(directory=found), aspect=Aspect.BODY)
+            )
         case _:
             return found
 
@@ -172,7 +169,7 @@ def _included(
     snapshot: Snapshot,
 ) -> OrderedSequence[Read] | Untracked:
     tree = snapshot.tree
-    files = FrozenOrderedSet(
+    files = FrozenOrderedSet.of(
         file
         for path in inputs.paths
         if (node := tree.nodes.get(path)) is not None
@@ -194,7 +191,7 @@ def _included(
         (file.path for file in files if file.path not in snapshot.files), None
     ):
         return Untracked(path=absent)
-    return FrozenList(
+    return FrozenList.of(
         Read(selection=Exactly(file=file), aspect=Aspect.BODY) for file in files
     )
 
@@ -236,9 +233,9 @@ def _subject_reads(
 ) -> FrozenList[Read] | Unsupported | Untracked | NotADirectory:
     match subject:
         case InFile(file=file):
-            return FrozenList((
-                Read(selection=Exactly(file=file), aspect=Aspect.BODY),
-            ))
+            return FrozenList(
+                Read(selection=Exactly(file=file), aspect=Aspect.BODY)
+            )
         case Whole():
             return _under(tree.root)
         case InPart(part=part):
@@ -256,9 +253,9 @@ def _composed(
 ) -> FrozenList[Read] | Unsupported:
     match subject:
         case Mutant(symbol=symbol):
-            return FrozenList((
-                Read(selection=One(symbol=symbol), aspect=Aspect.BODY),
-            ))
+            return FrozenList(
+                Read(selection=One(symbol=symbol), aspect=Aspect.BODY)
+            )
         case Whole() | InPart() | InFile() | TestCase() | NamedTest():
             return Unsupported(reach=reach, subject=subject)
         case _:
@@ -280,7 +277,7 @@ def _interface(
                     kinds=ALL_KINDS, of=used, within=within, sites=SIGNATURES
                 )
             )
-            return FrozenList((
+            return FrozenList(
                 Read(selection=own, aspect=Aspect.BODY),
                 Read(selection=Locked(of=own), aspect=Aspect.BODY),
                 config_probe(file.path.parent, names=LOCK_NAMES),
@@ -289,7 +286,7 @@ def _interface(
                     for aspect in (Aspect.SIGNATURE, Aspect.MEMBERS)
                     for selection in (used, closed)
                 ),
-            ))
+            )
         case Whole() | InPart() | TestCase() | NamedTest() | Mutant():
             return Unsupported(reach=Interface(), subject=subject)
         case _:
@@ -297,7 +294,7 @@ def _interface(
 
 
 def _setup_symbols(path: RepoPath, *, graph: Graph) -> OrderedSequence[Symbol]:
-    return FrozenList(
+    return FrozenList.of(
         each
         for each in graph.defines.get(path, ())
         if isinstance(each, TopLevel | Constant)
@@ -317,7 +314,7 @@ def _config_read(file: File) -> Read:
 
 def _pytest_setup(file: File, *, snapshot: Snapshot) -> OrderedSequence[Read]:
     tree = snapshot.tree
-    return FrozenList(
+    return FrozenList.of(
         _config_read(found)
         for path in enclosing(file.path, names=PYTEST_CONFIGS, tree=tree)
         if isinstance(found := tree.file(path), File)
@@ -326,7 +323,7 @@ def _pytest_setup(file: File, *, snapshot: Snapshot) -> OrderedSequence[Read]:
 
 def _runner(file: File, *, snapshot: Snapshot) -> OrderedSequence[Read]:
     tree = snapshot.tree
-    return FrozenList(
+    return FrozenList.of(
         Read(
             selection=Settings(of=Exactly(file=lock), under=key),
             aspect=Aspect.BODY,
@@ -342,7 +339,7 @@ def _setup_probe(file: File, *, tree: FileTree) -> Probe:
     )
     return Probe(
         paths=configs.paths
-        | FrozenOrderedSet(probed_inits(file.path, tree=tree))
+        | FrozenOrderedSet.of(probed_inits(file.path, tree=tree))
     )
 
 
@@ -359,15 +356,15 @@ def _test_reads(
         if file is not None
         else FrozenOrderedSet[RepoPath]()
     )
-    seeds = FrozenList((
+    seeds = FrozenList(
         seed,
         *(
             One(symbol=each)
             for path in setup
             for each in _setup_symbols(path, graph=graph)
         ),
-    ))
-    return FrozenList((
+    )
+    return FrozenList(
         *test_reads(seeds, reach=reach),
         *(
             (
@@ -378,7 +375,7 @@ def _test_reads(
             if file is not None
             else ()
         ),
-    ))
+    )
 
 
 def _tested(
@@ -445,10 +442,9 @@ def _declared(tool: Tool, *, subject: Subject) -> FrozenList[Lookup]:
     configs = (
         (config_probe(directory, names=tool.configs),) if tool.configs else ()
     )
-    return FrozenList((
-        *configs,
-        *(scanned(scan, directory=directory) for scan in tool.scans),
-    ))
+    return FrozenList(
+        *configs, *(scanned(scan, directory=directory) for scan in tool.scans)
+    )
 
 
 def _probes(
@@ -458,7 +454,7 @@ def _probes(
 ) -> OrderedSet[Lookup]:
     match unit.check.reach:
         case Local(inputs=Included()):
-            return FrozenOrderedSet(
+            return FrozenOrderedSet.of(
                 lookup
                 for item in reached
                 if isinstance(item, Read)
@@ -468,7 +464,7 @@ def _probes(
                 )
             )
         case _:
-            return FrozenOrderedSet(
+            return FrozenOrderedSet.of(
                 _declared(unit.check.tool, subject=unit.subject)
             )
 
@@ -497,18 +493,17 @@ def unit_reads(
         case Unsupported() | Untracked() | NotADirectory() as unreached:
             return unreached
         case reached:
-            return FrozenList((
+            return FrozenList(
                 *_check_reads(unit.check, tree=snapshot.tree),
                 *reached,
                 *_probes(unit, reached=reached),
-            ))
+            )
 
 
 def _setup_paths(file: File, *, tree: FileTree) -> FrozenOrderedSet[RepoPath]:
-    return FrozenOrderedSet((
-        *conftests(file, tree=tree),
-        *package_inits(file.path, tree=tree),
-    ))
+    return FrozenOrderedSet(
+        *conftests(file, tree=tree), *package_inits(file.path, tree=tree)
+    )
 
 
 @final
@@ -535,7 +530,9 @@ def _case_ids(file: File, *, snapshot: Snapshot) -> FrozenList[SymbolId] | None:
         collection=snapshot.collection.for_path(file.path),
     )
     return (
-        FrozenList(name.test for name in names) if names is not None else None
+        FrozenList.of(name.test for name in names)
+        if names is not None
+        else None
     )
 
 
@@ -571,14 +568,14 @@ def _test_file(file: File, *, reach: Reach) -> _TestFile:
     return _TestFile(
         file=file,
         setup=_setup_paths(file, tree=reach.snapshot.tree),
-        cases=FrozenOrderedDict(
-            (name, own(FrozenList((name,)), closures=reach.forward))
+        cases=FrozenOrderedDict.of_pairs(
+            (name, own(FrozenList(name), closures=reach.forward))
             for name in names
         )
         if names is not None
         else None,
         defined=own(
-            FrozenList(each.id for each in graph.defines.get(file.path, ())),
+            FrozenList.of(each.id for each in graph.defines.get(file.path, ())),
             closures=reach.forward,
         ),
     )
@@ -587,18 +584,18 @@ def _test_file(file: File, *, reach: Reach) -> _TestFile:
 def keying(reach: Reach) -> Keying:
     snapshot = reach.snapshot
     forward = reach.forward
-    tests = FrozenList(
+    tests = FrozenList.of(
         _test_file(node, reach=reach)
         for node in snapshot.tree.nodes.values()
         if isinstance(node, File) and snapshot.collection.includes(node)
     )
-    setup = FrozenOrderedSet(path for test in tests for path in test.setup)
+    setup = FrozenOrderedSet.of(path for test in tests for path in test.setup)
     return Keying(
         reach=reach,
         tests=tests,
         toplevels=reach.modules
         | own(
-            FrozenList(
+            FrozenList.of(
                 each.id
                 for path in setup
                 for each in _setup_symbols(path, graph=snapshot.graph)
@@ -631,7 +628,9 @@ def _reached_tests(
                 for each, bit in cases.items()
                 if include is TestScope.WHOLE_FILE or bit & reached
             )
-    return FrozenList(_subjects(test.file, ids=hits, snapshot=reach.snapshot))
+    return FrozenList.of(
+        _subjects(test.file, ids=hits, snapshot=reach.snapshot)
+    )
 
 
 def candidates(
@@ -641,11 +640,11 @@ def candidates(
 ) -> OrderedSequence[TestCase | NamedTest]:
     reach = keying.reach
     reached = declared_reaching(symbol.id, reach=reach)
-    setup = FrozenOrderedSet(
+    setup = FrozenOrderedSet.of(
         each.path
         for each in members(reached & keying.toplevels, closures=reach.backward)
     )
-    return FrozenList(
+    return FrozenList.of(
         subject
         for test in keying.tests
         for subject in _reached_tests(
@@ -698,15 +697,15 @@ def _profile_reads(
     *,
     snapshot: Snapshot,
 ) -> OrderedSequence[Read] | AlwaysRuns:
-    files = FrozenOrderedDict(
+    files = FrozenOrderedDict.of_pairs(
         (path, _profile_file(path, snapshot=snapshot))
-        for path in FrozenOrderedSet(check.profile_files())
+        for path in FrozenOrderedSet.of(check.profile_files())
     )
     if missing := next(
         (path for path, file in files.items() if file is None), None
     ):
         return AlwaysRuns(execution=ProfileInputUnavailable(path=missing))
-    return FrozenList(
+    return FrozenList.of(
         Read(selection=Exactly(file=file), aspect=Aspect.BODY)
         for file in files.values()
         if file is not None
@@ -745,44 +744,11 @@ def _unparsed(reads: Iterable[Read], *, reach: Reach) -> Unparsed | None:
     return next((found for found in unparsed if found is not None), None)
 
 
-def _stepped(selection: Selection) -> OrderedSequence[Selection]:
-    match selection:
-        case Uses(of=of):
-            return FrozenList((of, *_stepped(of)))
-        case Closure(step=Uses() as step):
-            return _stepped(step)
-        case Union(parts=parts):
-            return FrozenList(each for part in parts for each in _stepped(part))
-        case _:
-            return FrozenList()
-
-
-def _stepped_paths(
-    selection: Selection,
-    *,
-    reach: Reach,
-) -> OrderedSet[RepoPath]:
-    snapshot = reach.snapshot
-    match selection:
-        case Reached(of=of):
-            return closure_paths(closed(of, reach=reach), reach=reach)
-        case _:
-            return FrozenOrderedSet(
-                symbol.id.path
-                for each in _stepped(selection)
-                for symbol in symbols_of(
-                    select(each, tree=snapshot.tree, graph=snapshot.graph)
-                )
-            )
-
-
 def _unindexed(reads: Iterable[Read], *, reach: Reach) -> Unindexed | None:
     found = (
         Unindexed(path=path)
         for read in reads
-        for path in _stepped_paths(read.selection, reach=reach)
-        if not expected_index_input(str(path))
-        and path not in reach.snapshot.indexed_sources
+        if (path := reach.unindexed(read.selection)) is not None
     )
     return next(found, None)
 
@@ -802,9 +768,7 @@ def _missing_input(
         case SymbolId() if target not in snapshot.graph.by_id:
             if path in snapshot.syntax_errors:
                 return Unparsed(path=path)
-            return AlwaysRuns(
-                limits=FrozenOrderedSet((Limit.MISSING_DEFINITION,))
-            )
+            return AlwaysRuns(limits=FrozenOrderedSet(Limit.MISSING_DEFINITION))
         case _:
             pass
     return None
@@ -893,8 +857,8 @@ def _checked_reads(
         case Unsupported() | Untracked() | NotADirectory() as unreached:
             return unreached
         case found:
-            selected = FrozenList((*found, *profile))
-            reads = FrozenList(
+            selected = FrozenList(*found, *profile)
+            reads = FrozenList.of(
                 each for each in selected if isinstance(each, Read)
             )
             missing = (
@@ -931,15 +895,15 @@ def _keyed(
                 return blocked
             if not (scope := inputs.scopes.get(unit)):
                 return AlwaysRuns(
-                    limits=FrozenOrderedSet((Limit.SOURCE_COVERAGE,))
+                    limits=FrozenOrderedSet(Limit.SOURCE_COVERAGE)
                 )
             return key_for(
                 unit,
                 analyzers=scope.inputs,
-                reads=FrozenList((
+                reads=FrozenList(
                     *digested(reads, digests=inputs.digests),
                     *(each for each in covering if isinstance(each, str)),
-                )),
+                ),
             )
         case refused:
             return refused
@@ -960,7 +924,7 @@ class ReadPlan:
         static = FrozenOrderedDict.of(fingerprints)
         if not self.declared:
             return static
-        withheld = FrozenOrderedDict(
+        withheld = FrozenOrderedDict.of_pairs(
             (unit, reason)
             for unit, reason in self.declared.items()
             if isinstance(fingerprints.get(unit), str)
@@ -1000,7 +964,7 @@ def _analyzer_scopes(
             unit,
             scope(
                 unit,
-                FrozenList(read for read in reads if isinstance(read, Read)),
+                FrozenList.of(read for read in reads if isinstance(read, Read)),
             ),
         )
         for unit, reads in found.items()
@@ -1014,7 +978,7 @@ def _covering(
     reach: Reach,
 ) -> Iterator[tuple[Unit, FrozenList[Unit]]]:
     if not (
-        composed := FrozenList(
+        composed := FrozenList.of(
             (unit, kind.by, subject.symbol)
             for unit in wanted
             if isinstance(kind := unit.check.reach, Composed)
@@ -1026,7 +990,7 @@ def _covering(
     yield from (
         (
             unit,
-            FrozenList(
+            FrozenList.of(
                 Unit(check=by, subject=each)
                 for each in candidates(symbol, keying=tests)
             ),
@@ -1073,13 +1037,13 @@ class ReadAnalysis:
 
     def plan(self, wanted: OrderedSet[Unit]) -> ReadPlan:
         reach = self.reach
-        covered = FrozenOrderedDict(_covering(wanted, reach=reach))
+        covered = FrozenOrderedDict.of_pairs(_covering(wanted, reach=reach))
         tests = chain.from_iterable(covered.values())
-        found = FrozenOrderedDict(
+        found = FrozenOrderedDict.of_pairs(
             (unit, _checked_reads(unit, reach=reach))
-            for unit in FrozenOrderedSet((*wanted, *tests))
+            for unit in FrozenOrderedSet(*wanted, *tests)
         )
-        declared = FrozenOrderedDict(
+        declared = FrozenOrderedDict.of_pairs(
             (unit, reason)
             for unit in found
             if (
@@ -1089,7 +1053,7 @@ class ReadAnalysis:
             )
             is not None
         )
-        parents = FrozenOrderedDict(
+        parents = FrozenOrderedDict.of_pairs(
             (unit, reason)
             for unit, children in covered.items()
             for child in children
@@ -1099,14 +1063,14 @@ class ReadAnalysis:
             declared=declared | parents,
             found=found,
             covered=covered,
-            scopes=FrozenOrderedDict(
+            scopes=FrozenOrderedDict.of_pairs(
                 _analyzer_scopes(found, scope=self._scope)
             ),
         )
 
     def _digests(self, plan: ReadPlan) -> FrozenOrderedDict[Read | Lookup, Key]:
-        unique = FrozenOrderedSet(plan.reads())
-        reads = FrozenList(unique)
+        unique = FrozenOrderedSet.of(plan.reads())
+        reads = FrozenList.of(unique)
         last = self._last
         if last.reads == reads:
             return last.digests
@@ -1120,23 +1084,22 @@ class ReadAnalysis:
             (read for read in reads if not isinstance(read, Read)),
             snapshot=snapshot,
         )
-        digests = FrozenOrderedDict[Read | Lookup, Key]((
-            *versioned.digests.items(),
-            *lookups.items(),
-        ))
+        digests = FrozenOrderedDict[Read | Lookup, Key](
+            *versioned.digests.items(), *lookups.items()
+        )
         self._last = _ReadBatch(
             reads=reads, digests=digests, versions=versioned.versions
         )
         return digests
 
     def key(self, units: Iterable[Unit]) -> Keyed:
-        wanted = FrozenOrderedSet(units)
+        wanted = FrozenOrderedSet.of(units)
         plan = self.plan(wanted)
         key_for = unit_keyer(self.reach.snapshot.pins)
         inputs = _KeyInputs(digests=self._digests(plan), scopes=plan.scopes)
         flattened_values = chain.from_iterable(plan.covered.values())
-        tests = FrozenOrderedSet(flattened_values)
-        tested = FrozenOrderedDict(
+        tests = FrozenOrderedSet.of(flattened_values)
+        tested = FrozenOrderedDict.of_pairs(
             (
                 test,
                 _keyed(
@@ -1150,13 +1113,13 @@ class ReadAnalysis:
             for test, reads in plan.found.items()
             if test in tests
         )
-        fingerprints = FrozenOrderedDict(
+        fingerprints = FrozenOrderedDict.of_pairs(
             (
                 unit,
                 _keyed(
                     unit,
                     found=reads,
-                    covering=FrozenList(
+                    covering=FrozenList.of(
                         key
                         for each in plan.covered.get(unit, FrozenList())
                         if (key := tested.get(each)) is not None

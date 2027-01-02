@@ -25,7 +25,7 @@ from librarian.core.selection import Graph, files_of, import_graph, select
 from librarian.core.settings import NO_SETTINGS
 from librarian.core.sync import FileStat, SyncReport, graphed, read_files
 from librarian.core.tree import File, FileTree, RepoPath, file_tree, parse_path
-from librarian.shell.infrastructure.graph import GraphStore
+from librarian.shell.infrastructure.graph import GraphStore, updating
 from tools.recordings import RecordingFiles, recorded, sources_of
 lazy from librarian.core.selection import Selection
 lazy from librarian.shell.infrastructure.graph import GraphUpdate
@@ -46,7 +46,7 @@ def recorded_contents(
     meta = index_meta(
         None,
         commands=recording.commands,
-        sources=FrozenOrderedDict(
+        sources=FrozenOrderedDict.of_pairs(
             (path, data)
             for path in indexable(documents)
             if (data := sources.get(path)) is not None
@@ -59,9 +59,9 @@ def present(
     sources: OrderedMapping[str, bytes],
     mtime_ns: int = 0,
 ) -> OrderedMapping[str, FileStat]:
-    input_graphed = graphed(FrozenList(sources))
-    kept = FrozenOrderedSet(input_graphed)
-    return FrozenOrderedDict(
+    input_graphed = graphed(FrozenList.of(sources))
+    kept = FrozenOrderedSet.of(input_graphed)
+    return FrozenOrderedDict.of_pairs(
         (path, FileStat(mtime_ns=mtime_ns, size=len(data)))
         for path, data in sources.items()
         if path in kept
@@ -73,7 +73,7 @@ def stored(
     sources: OrderedMapping[str, bytes],
     mtime_ns: int = 0,
 ) -> SyncReport:
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         return _stored(writer, sources, mtime_ns)
 
 
@@ -108,7 +108,7 @@ class RecordedRepo:
     def selected(self, selection: Selection) -> FrozenList[File]:
         input_select = select(selection, tree=self.tree, graph=self.graph_of())
         input_files_of = files_of(input_select)
-        return FrozenList(input_files_of)
+        return FrozenList.of(input_files_of)
 
 
 class RecordedIndexState(Enum):
@@ -124,7 +124,7 @@ def recorded_repo(
 ) -> RecordedRepo:
     sources = repo_sources(files)
     graph = GraphStore.open(db)
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         if index is RecordedIndexState.INCLUDED:
             _ = writer.load_index(
                 RECORDED_STAMP,
@@ -134,7 +134,7 @@ def recorded_repo(
     return RecordedRepo(
         graph=graph,
         tree=file_tree(
-            FrozenList(
+            FrozenList.of(
                 path
                 for text in sources
                 if isinstance(path := parse_path(text), RepoPath)

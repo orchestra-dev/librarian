@@ -65,7 +65,7 @@ class Suite:
 
     @property
     def by_node(self) -> OrderedMapping[str, Outcome | None]:
-        return FrozenOrderedDict(
+        return FrozenOrderedDict.of_pairs(
             (case.node, case.outcome) for case in self.cases
         )
 
@@ -110,7 +110,7 @@ def grouped_cases(
     for function, group in groupby(
         sorted(cases, key=_case_function), key=_case_function
     ):
-        yield function, FrozenList(group)
+        yield function, FrozenList.of(group)
 
 
 FINISHED: Final = (
@@ -118,7 +118,7 @@ FINISHED: Final = (
     pytest.ExitCode.TESTS_FAILED,
     pytest.ExitCode.NO_TESTS_COLLECTED,
 )
-OUTCOMES: Final = FrozenOrderedDict(
+OUTCOMES: Final = FrozenOrderedDict.of_pairs(
     (outcome.value, outcome)
     for outcome in (
         Outcome.PASSED,
@@ -156,8 +156,8 @@ class Results:
         if not category and report.passed and report.when != "call":
             return
         previous = self.reports.get(report.nodeid, FrozenList())
-        reports = FrozenList((*previous, OUTCOMES.get(category)))
-        self.reports |= FrozenOrderedDict(((report.nodeid, reports),))
+        reports = FrozenList(*previous, OUTCOMES.get(category))
+        self.reports |= FrozenOrderedDict((report.nodeid, reports))
 
     def pytest_sessionfinish(
         self,
@@ -165,7 +165,7 @@ class Results:
         exitstatus: int,
     ) -> None:
         suite = Suite(
-            cases=FrozenList(
+            cases=FrozenList.of(
                 CaseResult(
                     node=item.nodeid,
                     function=_item_function(item),

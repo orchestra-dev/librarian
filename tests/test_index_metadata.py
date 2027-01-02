@@ -28,8 +28,8 @@ def _stored_meta() -> bytes:
 def test_meta_is_written_in_its_stored_format() -> None:
     meta = index_meta(
         "abc",
-        commands=FrozenList(("index",)),
-        sources=FrozenOrderedDict((("billing.py", META_SOURCE),)),
+        commands=FrozenList("index"),
+        sources=FrozenOrderedDict(("billing.py", META_SOURCE)),
         data=billing_index(),
     )
     encoded = EncodedMeta.of(meta)

@@ -1,8 +1,8 @@
 from abc import ABC, abstractmethod
 from os import fspath
 from pathlib import Path, PurePosixPath
-from typing import Final, final, override
-lazy from collections.abc import Iterable, Iterator
+from typing import Final, Never, final, override
+lazy from collections.abc import Callable, Iterable, Iterator
 lazy from pathlib import PurePath
 
 from pygit2 import (
@@ -23,6 +23,7 @@ from pygit2 import (
     Tree,
     discover_repository,
 )
+from std import blocking
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -32,8 +33,8 @@ from std.collections import (
 from std.effect import do
 from std.files import resolved_path
 from std.record import record, stateful
-from std.result import Err, Ok, catching, raised
-lazy from std.effect import Steps
+from std.result import Err, Ok, catching, raised, value
+lazy from std.effect import Effect, Steps
 
 from librarian.core.diff import StagedFile
 from librarian.core.digests import Digest, FileDigest, blob_id
@@ -45,7 +46,11 @@ from librarian.core.tree import (
     RepoPath,
     mounted_tree,
 )
-from librarian.shell.file_reads import read_all, stat_all
+from librarian.shell.file_reads import (
+    FILE_BYTES,
+    observed_below,
+    read_all,
+)
 from librarian.shell.infrastructure.shared.files import (
     common_git_dir,
     read_optional,
@@ -54,7 +59,11 @@ from librarian.shell.infrastructure.shared.files import (
     state_file,
 )
 from librarian.shell.runtime import run
-from librarian.shell.tracked_files import tracked_digests, unchanged
+from librarian.shell.tracked_files import (
+    digests_of,
+    file_stats_below,
+    unchanged_files,
+)
 lazy from librarian.core.codemap import NoMergeBase
 lazy from librarian.shell.process_environment import EnvironmentVariables
 
@@ -72,7 +81,7 @@ WORKTREE_CHANGES: Final = (
 
 
 def _blob_ids(entries: Iterable[object]) -> OrderedMapping[str, Oid]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (fspath(entry.path), entry.id)
         for entry in entries
         if isinstance(entry, IndexEntry)
@@ -114,6 +123,73 @@ def _shared_ancestor(repository: Repository, *, base: Oid) -> Oid | None:
     return repository.merge_base(base, repository.head.target)
 
 
+@final
+@stateful
+class WorkingReads:
+    root: Path
+    repository: Repository
+    entries: Callable[[], OrderedMapping[str, Oid]]
+
+    def contents(
+        self,
+        path_names: Iterable[str],
+    ) -> Effect[OrderedMapping[str, bytes]]:
+        return observed_below(self.root, path_names, read=FILE_BYTES)
+
+    def stats(
+        self,
+        path_names: Iterable[str],
+    ) -> Effect[OrderedMapping[str, FileStat]]:
+        return file_stats_below(self.root, path_names)
+
+    def _indexed(
+        self,
+    ) -> tuple[OrderedMapping[str, int], OrderedMapping[str, Oid]]:
+        return FrozenOrderedDict.of_pairs(
+            self.repository.status().items()
+        ), self.entries()
+
+    @do
+    def status(self) -> Steps[WorktreeStatus, Never]:
+        found, entries = yield from blocking.call(self._indexed)
+        edited = FrozenOrderedSet.of(
+            path for path, flags in found.items() if flags & WORKTREE_CHANGES
+        )
+        unchanged = yield from unchanged_files(
+            self.root,
+            FrozenOrderedDict.of_pairs(
+                (path, Digest(str(oid)))
+                for path, oid in entries.items()
+                if path not in edited
+            ),
+        )
+        return WorktreeStatus(
+            tracked=FrozenOrderedSet.of(entries),
+            untracked=FrozenOrderedSet.of(
+                path
+                for path, flags in found.items()
+                if flags & GIT_STATUS_WT_NEW
+            ),
+            unchanged=FrozenOrderedDict.of(unchanged),
+        )
+
+    def digests(
+        self,
+        tree: FileTree,
+        *,
+        status: WorktreeStatus,
+    ) -> Effect[OrderedMapping[RepoPath, FileDigest]]:
+        return digests_of(
+            self.root,
+            (
+                file.path
+                for file in tree.nodes.values()
+                if isinstance(file, File) and str(file.path) in status.tracked
+            ),
+            indexed=status.unchanged,
+        )
+
+
 class _WorkingFiles(ABC):
     repository: Repository
     root: Path
@@ -128,28 +204,14 @@ class _WorkingFiles(ABC):
     def contents(self, path_names: Iterable[str]) -> OrderedMapping[str, bytes]:
         return read_all(self.root, path_names)
 
+    @property
+    def reads(self) -> WorkingReads:
+        return WorkingReads(
+            root=self.root, repository=self.repository, entries=self._entries
+        )
+
     def status(self) -> WorktreeStatus:
-        found = self.repository.status()
-        entries = self._entries()
-        edited = FrozenOrderedSet(
-            path for path, flags in found.items() if flags & WORKTREE_CHANGES
-        )
-        return WorktreeStatus(
-            tracked=FrozenOrderedSet(entries),
-            untracked=FrozenOrderedSet(
-                path
-                for path, flags in found.items()
-                if flags & GIT_STATUS_WT_NEW
-            ),
-            unchanged=unchanged(
-                self.root,
-                FrozenOrderedDict(
-                    (path, Digest(str(oid)))
-                    for path, oid in entries.items()
-                    if path not in edited
-                ),
-            ),
-        )
+        return value(self.reads.status() > run)
 
     def digests(
         self,
@@ -157,25 +219,12 @@ class _WorkingFiles(ABC):
         *,
         status: WorktreeStatus,
     ) -> FrozenOrderedDict[RepoPath, FileDigest]:
-        return tracked_digests(
-            self.root,
-            (
-                file.path
-                for file in tree.nodes.values()
-                if isinstance(file, File) and str(file.path) in status.tracked
-            ),
-            indexed=status.unchanged,
-        )
+        reading = self.reads.digests(tree, status=status)
+        return FrozenOrderedDict.of(value(reading > run))
 
     def digest(self, path_text: str) -> Digest | None:
         data = self.read(path_text)
         return blob_id(data) if data is not None else None
-
-    def stats(self, path_names: Iterable[str]) -> OrderedMapping[str, FileStat]:
-        return FrozenOrderedDict(
-            (path, FileStat(mtime_ns=found.st_mtime_ns, size=found.st_size))
-            for path, found in stat_all(self.root, path_names).items()
-        )
 
     def read_revision(
         self,
@@ -190,7 +239,7 @@ class _WorkingFiles(ABC):
         return _blob_ids(self._index())
 
     def _indexed(self) -> FrozenList[str]:
-        return FrozenList(self._entries())
+        return FrozenList.of(self._entries())
 
     def tree(
         self,
@@ -206,8 +255,8 @@ class _WorkingFiles(ABC):
     ) -> FrozenList[str]:
         if status is None:
             ordered_indexed = sorted(self._indexed())
-            return FrozenList(ordered_indexed)
-        return FrozenList(sorted(status.tracked | status.untracked))
+            return FrozenList.of(ordered_indexed)
+        return FrozenList.of(sorted(status.tracked | status.untracked))
 
     @abstractmethod
     def _index(self) -> Index: ...
@@ -324,13 +373,13 @@ class Checkout(_WorkingFiles):
             .deltas
         )
         ordered = sorted(
-            FrozenOrderedSet(
+            FrozenOrderedSet.of(
                 path
                 for delta in deltas
                 for path in (delta.old_file.path, delta.new_file.path)
             )
         )
-        return FrozenList(ordered)
+        return FrozenList.of(ordered)
 
     def changed_since(self, commit: str | None) -> FrozenList[str] | None:
         if commit is None:

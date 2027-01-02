@@ -48,7 +48,7 @@ class Timings:
 
     @property
     def phases(self) -> OrderedMapping[str, float]:
-        return FrozenOrderedDict((
+        return FrozenOrderedDict(
             ("open_checkout", self.open_checkout),
             ("inventory", self.inventory),
             ("index", self.index),
@@ -58,7 +58,7 @@ class Timings:
             ("retrieval", self.retrieval),
             ("execution", self.execution),
             ("publication", self.publication),
-        ))
+        )
 
     @property
     def unattributed(self) -> float:
@@ -142,7 +142,7 @@ class Summary:
 
 
 def summarize(samples: OrderedSequence[Sample]) -> Summary:
-    units = FrozenList(unit for sample in samples for unit in sample.units)
+    units = FrozenList.of(unit for sample in samples for unit in sample.units)
     executed = sum(
         any(case in outcomes for case in unit.cases)
         for sample in samples
@@ -154,10 +154,10 @@ def summarize(samples: OrderedSequence[Sample]) -> Summary:
     invalid = sum(not sample.comparison.agrees for sample in samples)
     return Summary(
         incremental=distribution(
-            FrozenList(sample.incremental.wall for sample in samples)
+            FrozenList.of(sample.incremental.wall for sample in samples)
         ),
         full=distribution(
-            FrozenList(sample.full_seconds for sample in samples)
+            FrozenList.of(sample.full_seconds for sample in samples)
         ),
         total=len(units),
         eligible=len(units) - unkeyable,
@@ -186,7 +186,7 @@ def _slower(row: Summary, *, than: Summary) -> bool:
 def slower_with_more_reuse(
     rows: OrderedMapping[Scenario, Summary],
 ) -> OrderedSequence[tuple[Scenario, Scenario]]:
-    return FrozenList(
+    return FrozenList.of(
         (slower, faster)
         for slower, first in rows.items()
         for faster, second in rows.items()
@@ -250,10 +250,10 @@ def _slower_than_full(row: Summary) -> bool:
 
 
 def table(report: Report) -> str:
-    by_scenario = FrozenOrderedDict(
+    by_scenario = FrozenOrderedDict.of_pairs(
         (
             scenario,
-            FrozenList(
+            FrozenList.of(
                 sample
                 for sample in report.samples
                 if sample.scenario is scenario
@@ -261,11 +261,11 @@ def table(report: Report) -> str:
         )
         for scenario in Scenario
     )
-    summaries = FrozenOrderedDict(
+    summaries = FrozenOrderedDict.of_pairs(
         (scenario, summarize(samples))
         for scenario, samples in by_scenario.items()
     )
-    inversions = FrozenList(
+    inversions = FrozenList.of(
         f"{slower} had higher reuse and took longer than {faster}."
         for slower, faster in slower_with_more_reuse(summaries)
     )

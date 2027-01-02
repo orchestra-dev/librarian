@@ -38,11 +38,11 @@ class TypescriptTools:
             return None
         node = resolved(Path(executable))
         modules = Packages.installed(self.program, reads=reads)
-        files = FrozenOrderedDict((
+        files = FrozenOrderedDict(
             (PurePosixPath(node), node),
             *shared_libraries(node, start=self.start),
             *((PurePosixPath(path), path) for path in modules.files),
-        ))
+        )
         return NodeRuntime(
             node=node,
             program=modules.program,

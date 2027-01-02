@@ -12,7 +12,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from librarian.shell.execution import Output, Staging, Workers
 lazy from librarian.shell.execution import Task
 
-STAGES: Final = FrozenList(("fast", "slow"))
+STAGES: Final = FrozenList("fast", "slow")
 
 
 def _say(stage: str, output: Output, *, name: str, status: int = 0) -> int:
@@ -42,18 +42,22 @@ def test_an_error_finishes_the_stage_before_stopping_later_work(
     tmp_path: Path,
 ) -> None:
     lines = StringIO()
-    tasks = FrozenOrderedDict[str, Task[str]]((
+    tasks = FrozenOrderedDict[str, Task[str]](
         ("root", partial(_say, name="root")),
         ("one", partial(_say, name="one", status=3)),
         ("two", partial(_say, name="two")),
-    ))
+    )
     statuses = Workers(folder=tmp_path, size=2).run(
         tasks,
         stages=STAGES,
         output=_collected(lines),
-        last=FrozenOrderedSet(("root",)),
+        last=FrozenOrderedSet("root"),
     )
-    assert FrozenList(statuses.items()) == (("root", 0), ("one", 3), ("two", 0))
+    assert FrozenList.of(statuses.items()) == (
+        ("root", 0),
+        ("one", 3),
+        ("two", 0),
+    )
     assert lines.getvalue().splitlines() == [
         "fast one start",
         "fast one end",
@@ -78,7 +82,7 @@ def test_a_single_job_runs_here_once_per_stage(tmp_path: Path) -> None:
     statuses = Workers(folder=tmp_path).run(
         tasks, stages=STAGES, output=_collected(lines)
     )
-    assert FrozenList(statuses.items()) == (("a", 0),)
+    assert FrozenList.of(statuses.items()) == (("a", 0),)
     assert lines.getvalue() == f"fast {getpid()}\nslow {getpid()}\n"
 
 
@@ -86,15 +90,15 @@ def test_a_child_exception_signal_or_invalid_exit_cannot_pass(
     tmp_path: Path,
 ) -> None:
     lines = StringIO()
-    tasks = FrozenOrderedDict[str, Task[str]]((
+    tasks = FrozenOrderedDict[str, Task[str]](
         ("err", _crash),
         ("signal", _killed),
         ("range", partial(_say, name="range", status=256)),
-    ))
+    )
     statuses = Workers(folder=tmp_path, size=2).run(
         tasks, stages=STAGES, output=_collected(lines)
     )
-    assert FrozenList(statuses.values()) == (2, 2, 2)
+    assert FrozenList.of(statuses.values()) == (2, 2, 2)
     assert "ValueError: worker stopped" in lines.getvalue()
     assert "fast stopped" in lines.getvalue()
     assert f"signal {SIGTERM.value}" in lines.getvalue()
@@ -120,7 +124,7 @@ def test_nested_jobs_never_wait_for_a_sibling_to_release_a_slot(
         assert count == 2
         tasks = FrozenOrderedDict.of({"only": run_child})
         statuses = pool.run(
-            tasks, stages=FrozenList(("first",)), output=_collected(lines)
+            tasks, stages=FrozenList("first"), output=_collected(lines)
         )
     assert not any(statuses.values())
     assert lines.getvalue() == "first 1"
@@ -140,10 +144,11 @@ def test_a_waiter_can_take_the_first_slot_after_another_run_finishes(
         active = Workers(folder=tmp_path, size=2, pause=_unexpected)
         assert first.enter_context(active.expand()) == 2
         tasks = FrozenOrderedDict[str, Task[str]]((
-            ("after", partial(_say, name="after")),
+            "after",
+            partial(_say, name="after"),
         ))
         statuses = pool.run(
-            tasks, stages=FrozenList(("go",)), output=_collected(lines)
+            tasks, stages=FrozenList("go"), output=_collected(lines)
         )
         assert not any(statuses.values())
     assert lines.getvalue().startswith("wait\ngo after start")
@@ -167,7 +172,7 @@ def test_a_failed_output_sink_still_reaps_every_child(tmp_path: Path) -> None:
         message = "closed sink"
         raise OSError(message)
 
-    tasks = FrozenOrderedDict[str, Task[str]](
+    tasks: FrozenOrderedDict[str, Task[str]] = FrozenOrderedDict.of_pairs(
         (name, partial(_say, name=name)) for name in ("a", "b")
     )
     with pytest.raises(OSError, match="closed sink"):
@@ -182,7 +187,7 @@ def test_forked_parts_retain_their_slot_while_another_run_owns_the_rest(
     tmp_path: Path,
 ) -> None:
     output = StringIO()
-    stages = FrozenList(("only",))
+    stages = FrozenList("only")
     pool = Workers(folder=tmp_path, size=2)
 
     def child(stage: str, sink: Output) -> int:
@@ -202,17 +207,16 @@ def test_one_failed_task_keeps_its_cause_and_the_last_group(
     tmp_path: Path,
 ) -> None:
     output = StringIO()
-    tasks = FrozenOrderedDict[str, Task[str]]((
-        ("first", _crash),
-        ("root", partial(_say, name="last")),
-    ))
+    tasks = FrozenOrderedDict[str, Task[str]](
+        ("first", _crash), ("root", partial(_say, name="last"))
+    )
     statuses = Workers(folder=tmp_path, size=1).run(
         tasks,
         stages=STAGES,
         output=_collected(output),
-        last=FrozenOrderedSet(("root",)),
+        last=FrozenOrderedSet("root"),
     )
-    assert FrozenList(statuses.items()) == (("first", 2), ("root", 0))
+    assert FrozenList.of(statuses.items()) == (("first", 2), ("root", 0))
     assert "ValueError: worker stopped" in output.getvalue()
     assert "fast last end" in output.getvalue()
     assert "slow" not in output.getvalue()
@@ -226,17 +230,16 @@ def test_a_task_cannot_exit_the_coordinator_with_success(
         raise SystemExit(0)
 
     lines = StringIO()
-    tasks = FrozenOrderedDict[str, Task[str]]((
-        ("early", abort),
-        ("last", partial(_say, name="last")),
-    ))
+    tasks = FrozenOrderedDict[str, Task[str]](
+        ("early", abort), ("last", partial(_say, name="last"))
+    )
     statuses = Workers(folder=tmp_path, size=1).run(
         tasks,
         stages=STAGES,
         output=_collected(lines),
-        last=FrozenOrderedSet(("last",)),
+        last=FrozenOrderedSet("last"),
     )
-    assert FrozenList(statuses.values()) == (2, 0)
+    assert FrozenList.of(statuses.values()) == (2, 0)
     assert "SystemExit: 0" in lines.getvalue()
     assert "fast last end" in lines.getvalue()
     assert "slow" not in lines.getvalue()
@@ -246,21 +249,25 @@ def test_stages_together_run_every_stage_and_keep_the_worst_status(
     tmp_path: Path,
 ) -> None:
     lines = StringIO()
-    tasks = FrozenOrderedDict[str, Task[str]]((
+    tasks = FrozenOrderedDict[str, Task[str]](
         ("root", partial(_say, name="root")),
         ("one", partial(_say, name="one", status=3)),
         ("two", partial(_say, name="two")),
-    ))
+    )
     statuses = Workers(folder=tmp_path, size=2).run(
         tasks,
         stages=STAGES,
         output=_collected(lines),
-        last=FrozenOrderedSet(("root",)),
+        last=FrozenOrderedSet("root"),
         staging=Staging.TOGETHER,
     )
-    assert FrozenList(statuses.items()) == (("root", 0), ("one", 3), ("two", 0))
+    assert FrozenList.of(statuses.items()) == (
+        ("root", 0),
+        ("one", 3),
+        ("two", 0),
+    )
     told = lines.getvalue().splitlines()
-    starts = FrozenList(line for line in told if line.endswith(" start"))
+    starts = FrozenList.of(line for line in told if line.endswith(" start"))
     assert starts == (
         "fast one start",
         "fast two start",

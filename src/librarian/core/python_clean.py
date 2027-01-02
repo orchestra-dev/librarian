@@ -53,21 +53,21 @@ def _declaration(node: stmt) -> bytes:
         node.end_lineno,
         node.end_col_offset,
         _dump(node.args),
-        FrozenList(map(_dump, node.decorator_list)),
+        FrozenList.of(map(_dump, node.decorator_list)),
         _dump(node.returns) if node.returns is not None else None,
         node.type_comment,
-        FrozenList(map(_dump, node.type_params)),
+        FrozenList.of(map(_dump, node.type_params)),
     )
     return repr(signature).encode()
 
 
 def module_interface(tree: Module) -> ModuleInterface | None:
-    declarations = FrozenList(
+    declarations = FrozenList.of(
         node
         for node in tree.body
         if isinstance(node, FunctionDef | AsyncFunctionDef)
     )
-    functions = FrozenList(
+    functions = FrozenList.of(
         (node.lineno, node.end_lineno)
         for node in declarations
         if node.end_lineno is not None

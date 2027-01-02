@@ -4,7 +4,7 @@ lazy from pathlib import Path
 from pygit2 import Repository, init_repository
 from pygit2.enums import ResetMode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 lazy from std.collections import OrderedSequence
 
 from librarian.core import units
@@ -44,15 +44,15 @@ MUTMUT: Final = Check(
     config=FrozenList(),
     reach=Composed(by=PYTEST),
 )
-IMPORTED: Final = FrozenList((
+IMPORTED: Final = FrozenList(
     Code(co_filename="billing.py", co_name="<module>", co_firstlineno=1),
     Code(co_filename=TEST_FILE, co_name="<module>", co_firstlineno=1),
-))
-RAN: Final = FrozenList((
+)
+RAN: Final = FrozenList(
     Code(co_filename="billing.py", co_name="total", co_firstlineno=6),
     Code(co_filename="billing.py", co_name="amount", co_firstlineno=15),
     Code(co_filename=TEST_FILE, co_name="test_amount", co_firstlineno=4),
-))
+)
 
 SHARED_REMOTE: Final = "shared"
 
@@ -61,8 +61,9 @@ def _codes(
     repo: Path,
     ran: OrderedSequence[Code],
 ) -> OrderedSequence[Code]:
-    return FrozenList(
-        replace(code, co_filename=str(repo / code.co_filename)) for code in ran
+    return FrozenList.of(
+        amend(code, to(Code, co_filename=str(repo / code.co_filename)))
+        for code in ran
     )
 
 
@@ -71,22 +72,22 @@ def _record(repo: Path, ran: OrderedSequence[Code] = RAN) -> None:
     found = recorded(
         librarian,
         runs=SessionRuns(
-            modules=FrozenList((
+            modules=FrozenList(
                 ModuleRun(
                     path=repo / TEST_FILE,
-                    codes=FrozenList(_codes(repo, IMPORTED)),
+                    codes=FrozenList.of(_codes(repo, IMPORTED)),
                     opened=FrozenOrderedSet(),
-                ),
-            )),
-            cases=FrozenList((
+                )
+            ),
+            cases=FrozenList(
                 CaseRun(
                     path=repo / TEST_FILE,
                     test="test_amount",
                     case=None,
-                    codes=FrozenList(_codes(repo, ran)),
+                    codes=FrozenList.of(_codes(repo, ran)),
                     opened=FrozenOrderedSet(),
-                ),
-            )),
+                )
+            ),
         ),
     )
     assert found.unrecorded == FrozenList()

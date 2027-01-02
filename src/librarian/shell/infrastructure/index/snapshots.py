@@ -73,13 +73,13 @@ class SnapshotFiles:
         self,
         meta: IndexManifest,
     ) -> Steps[StoredMeta, InvalidAnalysisError]:
-        keys = FrozenOrderedSet(ref.digest for ref in meta.files)
+        keys = FrozenOrderedSet.of(ref.digest for ref in meta.files)
         if not all(fullmatch(GENERATION, key) for key in keys):
             refused = yield from Err(InvalidAnalysisError(self.root))
             return refused
         found = yield from self._observed(keys)
         self.previous = found
-        snapshots = FrozenList(
+        snapshots = FrozenList.of(
             file.node
             for ref in meta.files
             if (file := found.get(ref.digest)) is not None
@@ -99,9 +99,11 @@ class SnapshotFiles:
         parent = self.root.parent
         _ = yield from directories_below(parent.parent, parent)
         _ = yield from directories_below(parent, self.root)
-        additions = FrozenOrderedSet(item.id for item in items)
+        additions = FrozenOrderedSet.of(item.id for item in items)
         found = yield from self._observed(additions)
-        for item in FrozenList(each for each in items if each.id not in found):
+        for item in FrozenList.of(
+            each for each in items if each.id not in found
+        ):
             path = self.root / item.id
             yield from (item.data >> write(bytes, mode="replace") >> path)
         if found:

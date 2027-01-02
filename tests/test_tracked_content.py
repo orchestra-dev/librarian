@@ -11,7 +11,7 @@ def test_an_edit_hidden_by_git_status_cannot_use_the_staged_blob(
     repo: Path,
 ) -> None:
     path = "rates.json"
-    staged = FrozenOrderedDict[str, Digest](((path, blob_id(b"1.25\n")),))
+    staged = FrozenOrderedDict[str, Digest]((path, blob_id(b"1.25\n")))
     write_file(repo, path, "1.25\n")
     assert unchanged(repo, staged) == staged
     write_file(repo, path, "1.50\n")

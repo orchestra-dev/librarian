@@ -51,10 +51,10 @@ def test_a_single_edit_replaces_one_match_or_every_match() -> None:
 
 
 def test_multi_edit_replaces_one_match_or_every_match() -> None:
-    edits = FrozenList((
+    edits = FrozenList(
         EditInput(old_string="x", new_string="y"),
         EditInput(old_string="x", new_string="z", replacement=REPLACE_ALL),
-    ))
+    )
     assert (
         new_content(
             "MultiEdit", tool_input=ToolInput(edits=edits), current=TEXT
@@ -64,10 +64,10 @@ def test_multi_edit_replaces_one_match_or_every_match() -> None:
 
 
 def test_a_failed_edit_in_a_multi_edit_gives_nothing() -> None:
-    edits = FrozenList((
+    edits = FrozenList(
         EditInput(old_string="q", new_string="y"),
         EditInput(old_string="x", new_string="z"),
-    ))
+    )
     assert (
         new_content(
             "MultiEdit", tool_input=ToolInput(edits=edits), current=TEXT
@@ -77,7 +77,7 @@ def test_a_failed_edit_in_a_multi_edit_gives_nothing() -> None:
 
 
 def test_an_edit_ignores_a_list_of_edits() -> None:
-    edits = FrozenList((EditInput(old_string="x", new_string="y"),))
+    edits = FrozenList(EditInput(old_string="x", new_string="y"))
     tool_input = ToolInput(old_string="x", new_string="z", edits=edits)
     assert (
         new_content("Edit", tool_input=tool_input, current=TEXT) == b"z x x\n"

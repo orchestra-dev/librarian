@@ -10,7 +10,7 @@ from typing import Final, final
 
 from std.codec import Json, Tags
 from std.collections import FrozenOrderedDict
-from std.command import INHERIT, executed
+from std.command import INHERIT, Argv, executed
 from std.effect import effect
 from std.record import record
 from std.result import Ok, raised, value
@@ -91,10 +91,9 @@ async def git(
     data: bytes | None = None,
 ) -> bytes:
     result = raised(
-        await executed(
-            ("git", "-C", str(folder), *arguments),
-            stdin=data,
-            stderr=INHERIT,
+        await (
+            Argv.of("git", "-C", str(folder), *arguments)
+            >> executed(stdin=data, stderr=INHERIT)
         )
     )
     if result.status:

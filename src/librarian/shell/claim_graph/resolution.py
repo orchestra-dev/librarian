@@ -4,11 +4,16 @@ lazy from pathlib import Path
 
 from std.codec import Json, Tags
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import record, replace, stateful
+from std.record import amend, record, stateful, to
 from std.result import FailureError, Ok, catching
 
 from librarian.core.digests import Digest
-from librarian.core.scip import IndexManifest, IndexMeta, IndexRevision
+from librarian.core.scip import (
+    IndexManifest,
+    IndexMeta,
+    IndexRevision,
+    SnapshotRef,
+)
 from librarian.shell.claim_graph.object_archive import ObjectArchive
 from librarian.shell.graph_nodes import index_for
 from librarian.shell.history_objects import Object, Roots, Update
@@ -33,12 +38,12 @@ class _Inputs:
 
 _INPUTS: Final = Json(_Inputs, tags=Tags.OMITTED)
 _INDEX_AND_ANALYSIS: Final = 2
-_MODULES: Final = FrozenList((
+_MODULES: Final = FrozenList(
     __name__,
     ObjectArchive.__module__,
     "librarian.shell.history_objects",
     "librarian.shell.infrastructure.graph",
-))
+)
 
 
 @final
@@ -63,17 +68,17 @@ class _Recording:
         *,
         objects: Iterable[Object],
     ) -> None:
-        batch = FrozenList(updates)
-        nodes = FrozenList(objects)
+        batch = FrozenList.of(updates)
+        nodes = FrozenList.of(objects)
         self.store.publish(batch, objects=nodes)
-        roots = FrozenOrderedDict(
+        roots = FrozenOrderedDict.of_pairs(
             (item.name.removesuffix(self.stamp), item.target)
             for item in batch
             if item.expected is None and item.name.endswith(f"/{self.stamp}")
         )
         if len(roots) != _INDEX_AND_ANALYSIS or len(roots) != len(batch):
             return
-        saved = FrozenOrderedDict((node.id, node) for node in nodes)
+        saved = FrozenOrderedDict.of_pairs((node.id, node) for node in nodes)
         _ = self.archive.save(roots, objects=saved)
 
 
@@ -104,10 +109,12 @@ class ClaimResolution:
             location=str(self.path),
             implementation=implementation,
             parser=self.parser,
-            files=replace(meta, revision=None, data=None),
+            files=amend(
+                meta, to(IndexMeta[SnapshotRef], revision=None, data=None)
+            ),
             sources=revision.sources,
             settings=revision.settings,
-            documents=FrozenList(
+            documents=FrozenList.of(
                 (item.prefix, item.node.id) for item in source.versions
             ),
         )

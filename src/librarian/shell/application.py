@@ -10,15 +10,19 @@ from functools import cache, cached_property, partial
 from hashlib import sha256
 from itertools import accumulate, chain, repeat
 from pathlib import Path, PurePath
-from typing import Final, Protocol, final, override
+from typing import Final, Never, Protocol, final, override
 lazy from collections.abc import Callable, Generator, Iterable, Iterator
 
+from std import stream
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.consumers import related
-from std.record import record, replace, stateful
-from std.result import Err, Ok, catching
+from std.effect import do, settled
+from std.record import amend, record, stateful, to
+from std.result import Err, Ok, catching, raised, value
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
+lazy from std.effect import Effect, Steps
 lazy from std.result import Result
+lazy from std.schema import Malformed
 
 from librarian.core.agents import AgentName, Session, name_of
 from librarian.core.check import (
@@ -199,7 +203,7 @@ from librarian.shell.environment import (
 )
 from librarian.shell.index_progress import check_request, report
 from librarian.shell.infrastructure.checkout import Checkout
-from librarian.shell.infrastructure.graph import GraphStore
+from librarian.shell.infrastructure.graph import GraphStore, parser_changed
 from librarian.shell.infrastructure.holds import HoldStore
 from librarian.shell.infrastructure.index.commands import (
     Indexer,
@@ -216,6 +220,7 @@ from librarian.shell.infrastructure.inventory import read_inventory
 from librarian.shell.infrastructure.notes.store import RecordingNotes
 from librarian.shell.infrastructure.trees import SYNC_COMMAND, tree_under
 from librarian.shell.installations import (
+    NOTHING_INSTALLED,
     InstallationError,
     Inventory,
     PackageDetails,
@@ -223,14 +228,18 @@ from librarian.shell.installations import (
 from librarian.shell.manifests import (
     LOCKFILE,
     PYPROJECT_PATH,
+    TSCONFIG_PATH,
     ConfigReads,
     collection_ignores,
     config_value,
+    conftest_paths,
     read_declarations,
 )
 from librarian.shell.measuring import source_counts
 from librarian.shell.results import Results, outcomes_at
-from librarian.shell.tracked_files import attempted_inputs, mounted_digests
+from librarian.shell.runtime import run
+from librarian.shell.syntax import parser_digested
+from librarian.shell.tracked_files import attempted_inputs, mounted_digested
 from librarian.shell.version import VERSION
 lazy from librarian.core import resync
 lazy from librarian.core.affects import RecordedTest, granted_writes, hold_tests
@@ -291,7 +300,6 @@ lazy from librarian.core.sync import (
     FileStat,
     ParsedFiles,
     ReadChanges,
-    ReadFile,
     SyncReport,
     WorktreeStatus,
 )
@@ -321,9 +329,7 @@ DB_ENV: Final = "LIBRARIAN_DB"
 INDEX_ENV: Final = "LIBRARIAN_SCIP"
 MODULE_CODE: Final = "<module>"
 PYTEST_CACHE: Final = Segment(".pytest_cache")
-PYTHON_VERSION: Final = RepoPath(
-    parts=FrozenList((Segment(".python-version"),))
-)
+PYTHON_VERSION: Final = RepoPath(parts=FrozenList(Segment(".python-version")))
 
 
 def _settings(path: RepoPath, *, data: bytes | None) -> SettingDigests:
@@ -366,7 +372,7 @@ def _declared(
         case Misdeclared() as wrong:
             return wrong
         case declarations:
-            declared = replace(snapshot, declarations=declarations)
+            declared = amend(snapshot, to(Snapshot, declarations=declarations))
             return misdeclared(declared) or declared
 
 
@@ -399,9 +405,33 @@ class RevisionHistory(Protocol):
     ) -> bytes | None: ...
 
 
+class WorktreeReads(Protocol):
+    def status(self) -> Effect[WorktreeStatus]: ...
+
+    def contents(
+        self,
+        path_names: Iterable[str],
+    ) -> Effect[OrderedMapping[str, bytes]]: ...
+
+    def digests(
+        self,
+        tree: FileTree,
+        *,
+        status: WorktreeStatus,
+    ) -> Effect[OrderedMapping[RepoPath, FileDigest]]: ...
+
+    def stats(
+        self,
+        path_names: Iterable[str],
+    ) -> Effect[OrderedMapping[str, FileStat]]: ...
+
+
 class Worktree(RevisionHistory, Protocol):
     @property
     def root(self) -> Path: ...
+
+    @property
+    def reads(self) -> WorktreeReads: ...
 
     def relative(self, path: PurePath) -> str | None: ...
 
@@ -421,11 +451,6 @@ class Worktree(RevisionHistory, Protocol):
         self,
         path_names: Iterable[str],
     ) -> OrderedMapping[str, bytes]: ...
-
-    def stats(
-        self,
-        path_names: Iterable[str],
-    ) -> OrderedMapping[str, FileStat]: ...
 
     def tree(
         self,
@@ -549,6 +574,15 @@ class GraphUpdate(Protocol):
         contents: Callable[[], IndexInput],
     ) -> bool: ...
 
+    def wants_index(self, stamp: str) -> bool: ...
+
+    def unread(
+        self,
+        present: OrderedMapping[str, FileStat],
+        *,
+        status: WorktreeStatus,
+    ) -> OrderedMapping[str, FileStat]: ...
+
     def store(
         self,
         present: OrderedMapping[str, FileStat],
@@ -561,7 +595,11 @@ class GraphUpdate(Protocol):
 
 
 class SymbolGraph(RunStore, Protocol):
-    def updating(self) -> AbstractContextManager[GraphUpdate]: ...
+    def update(
+        self,
+        parser: Digest | None,
+        /,
+    ) -> AbstractContextManager[GraphUpdate]: ...
 
     def symbols_by_id(
         self,
@@ -608,15 +646,23 @@ class IndexView(Protocol):
 
     def load(self) -> IndexInput: ...
 
+    def loading(self) -> Effect[None, OSError]: ...
+
     def contents(self) -> IndexContents: ...
 
     def superseded(self) -> bool: ...
+
+    def superseding(self) -> Effect[bool]: ...
 
 
 class Index(Protocol):
     def status(self) -> IndexStatus: ...
 
+    def reading_status(self) -> Effect[IndexStatus, OSError]: ...
+
     def view(self) -> IndexView: ...
+
+    def viewing(self) -> Effect[IndexView]: ...
 
     def mounted_dependencies(self) -> Iterator[Dependency]: ...
 
@@ -637,6 +683,10 @@ class Index(Protocol):
 
 class Tree(Protocol):
     def synced(self) -> TreeSync | EnvironmentFailed: ...
+
+    def syncing(
+        self,
+    ) -> Effect[TreeSync | EnvironmentFailed, OSError | Malformed]: ...
 
     def indexing(
         self,
@@ -662,7 +712,9 @@ class Tree(Protocol):
         profile: ProcessProfile,
     ) -> PytestResult | Unrunnable: ...
 
-    def provenance(self) -> FrozenList[Installed]: ...
+    def provenance(
+        self,
+    ) -> Effect[OrderedSequence[Installed], InstallationError]: ...
 
     def interpreter(self) -> Interpreter | None: ...
 
@@ -698,7 +750,7 @@ def _indexed_sources(
     files: OrderedMapping[RepoPath, FileDigest],
 ) -> FrozenOrderedSet[RepoPath]:
     built = index.built
-    return FrozenOrderedSet((
+    return FrozenOrderedSet(
         *(row.path for row in (built.files if built is not None else ())),
         *(
             row.path
@@ -707,7 +759,7 @@ def _indexed_sources(
             if (found := files.get(row.path)) is not None
             and found.content == row.hash
         ),
-    ))
+    )
 
 
 def _start(code: Code, *, path: RepoPath) -> Start:
@@ -721,7 +773,7 @@ def _starts(
     *,
     sources: OrderedMapping[str, RepoPath],
 ) -> OrderedSet[Start]:
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         _start(code, path=path)
         for code in codes
         if (path := sources.get(code.co_filename)) is not None
@@ -780,15 +832,20 @@ def _unindexed(
     )
 
 
+DETECTION_SETTINGS: Final = FrozenOrderedSet(TSCONFIG_PATH, LOCKFILE)
+NOTHING_TESTED: Final = Ok(FrozenList[Never]())
+INVALID_INSTALLATION: Final = EnvironmentFailed(
+    command=SYNC_COMMAND,
+    reason=PreparationFailure.INVALID_INSTALLATION,
+)
+
+
 def _validated[T](
     observed: Result[T, InstallationError],
 ) -> T | EnvironmentFailed:
     match observed:
         case Err():
-            return EnvironmentFailed(
-                command=SYNC_COMMAND,
-                reason=PreparationFailure.INVALID_INSTALLATION,
-            )
+            return INVALID_INSTALLATION
         case _:
             return observed.value
 
@@ -847,6 +904,13 @@ class _PreparedIndex:
 
     def superseded(self) -> bool:
         return self.view.superseded() or (
+            self.pending is not None and not self.pending.active()
+        )
+
+    @do
+    def superseding(self) -> Steps[bool, Never]:
+        replaced = yield from self.view.superseding()
+        return replaced or (
             self.pending is not None and not self.pending.active()
         )
 
@@ -918,7 +982,7 @@ def _discovered(
 ) -> Snapshot | Miscollected | GraphChanged:
     match _discovery(snapshot, collection=collection, reads=reads):
         case PytestDiscovery() as resolved:
-            return replace(snapshot, collection=resolved)
+            return amend(snapshot, to(Snapshot, collection=resolved))
         case problem:
             return problem
 
@@ -934,14 +998,14 @@ class _Sources:
     untracked: FrozenOrderedSet[str] = FrozenOrderedSet[str]()
 
     def uncertain_imports(self, snapshot: Snapshot) -> UncertainImports:
-        targets = FrozenOrderedDict(
+        targets = FrozenOrderedDict.of_pairs(
             uncertain_targets(
                 snapshot.collection, layout=snapshot.graph.files.modules
             )
         )
         if not targets:
             return FrozenOrderedDict()
-        sites = self.graph.source_imports(FrozenOrderedSet(targets))
+        sites = self.graph.source_imports(FrozenOrderedSet.of(targets))
         return FrozenOrderedDict.of(
             (
                 (owner, issue)
@@ -961,12 +1025,17 @@ class _Sources:
         *,
         status: WorktreeStatus,
     ) -> OrderedMapping[RepoPath, FileDigest]:
-        tracked = self.checkout.digests(tree, status=status)
-        paths = FrozenList(self.index.mounted())
+        return self.with_mounted(self.checkout.digests(tree, status=status))
+
+    def with_mounted(
+        self,
+        tracked: OrderedMapping[RepoPath, FileDigest],
+    ) -> OrderedMapping[RepoPath, FileDigest]:
+        paths = FrozenList.of(self.index.mounted())
         if not paths:
             return tracked
         stored = self.graph.root.files
-        mounted = FrozenOrderedDict(
+        mounted = FrozenOrderedDict.of_pairs(
             (path, FileDigest(content=found, mode=Mode.REGULAR))
             for path in paths
             if (found := stored.get(SyncedFilePath(str(path)))) is not None
@@ -975,8 +1044,8 @@ class _Sources:
 
     def same_files(self, tree: FileTree, *, status: WorktreeStatus) -> bool:
         mapped = map(str, self.index.mounted())
-        present = status.tracked | FrozenOrderedSet(mapped)
-        return present == FrozenOrderedSet(
+        present = status.tracked | FrozenOrderedSet.of(mapped)
+        return present == FrozenOrderedSet.of(
             str(file.path) for file in tree_files(tree)
         )
 
@@ -1056,44 +1125,10 @@ class _Workspace:
         collection: PytestDiscovery | Miscollected | None = None,
         claim: _PreparedIndex | None = None,
     ) -> Refresh:
-        checkout = self.repo.checkout
-        mounted = InstalledFiles(view.state.dependencies)
-        paths = checkout.tracked_files(status=status)
-        tracked = checkout.stats(graphed(paths))
-        combined_items = chain(tracked.items(), mounted.stats().items())
-        present = FrozenOrderedDict(combined_items)
-        selected = (
-            collection
-            if collection is not None
-            else ConfigReads(
-                checkout.contents, tracked=status.tracked
-            ).collection
+        refreshing = _refreshing(
+            self.repo, status, view=view, collection=collection, claim=claim
         )
-
-        def read(
-            stale: OrderedMapping[str, FileStat],
-        ) -> OrderedSequence[ReadFile]:
-            contents = _Snapshots(
-                repo=self.repo, tracked=status.tracked
-            ).contents(FrozenList(stale), mounted=mounted)
-            return read_files(stale, contents=contents)
-
-        with self.repo.graph.updating() as writer:
-            if claim is not None and claim.superseded():
-                raise _SupersededClaimError
-            reindexed = writer.load_index(view.state.stamp, contents=view.load)
-            return Refresh(
-                files=writer.store(
-                    present,
-                    read=read,
-                    prepared=view.working,
-                    collection=_fixtures(selected),
-                    status=status,
-                ),
-                index=IndexRefresh.PERFORMED
-                if reindexed
-                else IndexRefresh.UNCHANGED,
-            )
+        return raised(refreshing > run)
 
     def current(self) -> SymbolGraph:
         reads = self.config_reads()
@@ -1174,16 +1209,23 @@ class _Workspace:
         *,
         claim: _PreparedIndex | None = None,
     ) -> Generator[tuple[_Sources, WorktreeStatus]]:
-        status = self.repo.checkout.status()
-        reads = ConfigReads(self.repo.checkout.contents, tracked=status.tracked)
         with ExitStack() as session:
-            graph = self._editing_graph(
-                session,
-                status,
-                view=view,
-                claim=claim,
-                collection=reads.collection,
-            )
+            if claim is not None and claim.pending is not None:
+                status = self.repo.checkout.status()
+                reads = ConfigReads(
+                    self.repo.checkout.contents, tracked=status.tracked
+                )
+                graph = self._editing_graph(
+                    session,
+                    status,
+                    view=view,
+                    claim=claim,
+                    collection=reads.collection,
+                )
+            else:
+                opening = _editing_refresh(self.repo, view=view, claim=claim)
+                status, reads = raised(opening > run)
+                graph = session.enter_context(self.repo.graph.pinned())
             yield (
                 _Sources(
                     index=view.state,
@@ -1224,15 +1266,17 @@ class _Workspace:
             if isinstance(path := parse_path(name), RepoPath)
         )
         reads = self.config_reads()
-        available = FrozenList(files)
+        available = FrozenList.of(files)
         settings = reads.collection
-        by_id = FrozenOrderedDict((symbol.id, symbol) for symbol in symbols)
+        by_id = FrozenOrderedDict.of_pairs(
+            (symbol.id, symbol) for symbol in symbols
+        )
         discovered = (
             collection_ignores(settings, files=available, reads=reads)
             if isinstance(settings, PytestDiscovery)
             else DEFAULT_DISCOVERY
         )
-        return FrozenOrderedSet(
+        return FrozenOrderedSet.of(
             test_candidates(by_id, discovery=discovered, inventory=inventory)
         )
 
@@ -1258,9 +1302,11 @@ class _Workspace:
     ) -> FrozenOrderedDict[str, Counts]:
         if measures is None:
             return FrozenOrderedDict()
-        paths = FrozenOrderedSet(str(symbol.id.path) for symbol in symbols)
+        paths = FrozenOrderedSet.of(str(symbol.id.path) for symbol in symbols)
         sources = self.repo.checkout.contents(paths)
-        return FrozenOrderedDict(source_counts(sources, measures=measures))
+        return FrozenOrderedDict.of_pairs(
+            source_counts(sources, measures=measures)
+        )
 
     def map_relationships(self, codemap: CodeMap) -> CodeMap:
         view = self.repo.index.view()
@@ -1276,16 +1322,21 @@ class _Workspace:
             case Snapshot() as opened:
                 pass
             case failure:
-                return replace(codemap, limitations=FrozenList((str(failure),)))
+                return amend(
+                    codemap,
+                    to(CodeMap, limitations=FrozenList(str(failure))),
+                )
         problem = _unindexed(opened, plan=plan, index=view.state)
         match read_declarations(reads.value(PYPROJECT_PATH)):
             case Misdeclared() as invalid:
                 snapshot, declared = opened, invalid
             case declarations:
-                snapshot = replace(opened, declarations=declarations)
+                snapshot = amend(
+                    opened, to(Snapshot, declarations=declarations)
+                )
                 declared = misdeclared(snapshot)
         graph = dependency_graph((), snapshot=snapshot)
-        limitations = FrozenList((
+        limitations = FrozenList(
             *(
                 (
                     f"{problem}. Use librarian map --build-index in a trusted checkout to refresh compiler evidence.",
@@ -1298,14 +1349,17 @@ class _Workspace:
                 for issue in (declared, graph.declaration_error)
                 if issue is not None
             ),
-        ))
-        new_relationships = FrozenList(relationships(graph))
-        return replace(
+        )
+        new_relationships = FrozenList.of(relationships(graph))
+        return amend(
             codemap,
-            relationships=new_relationships,
-            limitations=limitations,
-            files=FrozenList(opened.files),
-            packages=opened.graph.packages,
+            to(
+                CodeMap,
+                relationships=new_relationships,
+                limitations=limitations,
+                files=FrozenList.of(opened.files),
+                packages=opened.graph.packages,
+            ),
         )
 
     def changes_since(self, base: str | None) -> MapChanges | NoMergeBase:
@@ -1315,20 +1369,20 @@ class _Workspace:
             case NoMergeBase() as unrelated:
                 return unrelated
             case shared:
-                paths = FrozenList(self.repo.checkout.changed_paths(shared))
+                paths = FrozenList.of(self.repo.checkout.changed_paths(shared))
                 committed_changes = self._committed_changes(
                     shared, path_names=graphed(paths)
                 )
-                changes = FrozenList(committed_changes)
-                mapped = FrozenOrderedSet(
+                changes = FrozenList.of(committed_changes)
+                mapped = FrozenOrderedSet.of(
                     str(change.symbol_id.path) for change in changes
                 )
                 return MapChanges(
                     changes=changes,
-                    unmapped=FrozenList(
+                    unmapped=FrozenList.of(
                         path for path in paths if path not in mapped
                     ),
-                    paths=FrozenList(map(MapFile, paths)),
+                    paths=FrozenList.of(map(MapFile, paths)),
                 )
 
 
@@ -1338,14 +1392,14 @@ def _configurations(
     reads: ConfigReads,
 ) -> ConfigFiles:
     return ConfigFiles(
-        settings=FrozenOrderedDict(
+        settings=FrozenOrderedDict.of_pairs(
             (
                 path,
                 config_settings(reads.value(path), content=digest.content),
             )
             for path, digest in digests.items()
         ),
-        manifests=FrozenOrderedDict(
+        manifests=FrozenOrderedDict.of_pairs(
             (path, manifest)
             for path in digests
             if (manifest := reads.manifest(path)) is not None
@@ -1365,15 +1419,28 @@ class _CheckoutInputs:
         self.repo = repo
         self.tracked = tracked
         self.directories = directories
+        self._inventory: Inventory | None = None
 
-    @cached_property
-    def inventory(self) -> Inventory:
-        return Inventory.for_checkout(
+    @do
+    def scanning(self) -> Steps[Inventory, InstallationError]:
+        if self._inventory is not None:
+            return self._inventory
+        found = yield from Inventory.for_checkout(
             self.repo.checkout.root / VENV,
             tracked=self.tracked,
             details=PackageDetails.PROVIDERS,
             reads=self.directories,
         )
+        self._inventory = found
+        return found
+
+    @property
+    def inventory(self) -> Inventory:
+        if self._inventory is not None:
+            return self._inventory
+        if not uses_python(self.tracked):
+            return NOTHING_INSTALLED
+        return raised(self.scanning() > run)
 
     def pins(
         self,
@@ -1401,22 +1468,46 @@ class _CheckoutInputs:
         reads: ConfigReads,
         index: IndexState | None,
     ) -> KeyingRefused | None:
-        lock = ProjectLock.of(reads.lock, versions=snapshot.lock)
-        local = self.inventory.packages
+        if issue := self.unready(snapshot, reads=reads, index=index):
+            return issue
+        tested = (
+            raised(self.repo.tree.provenance() > run)
+            if LOCKFILE in snapshot.files
+            else ()
+        )
+        return self.unlocked(snapshot, reads=reads, tested=tested)
+
+    def unready(
+        self,
+        snapshot: Snapshot,
+        *,
+        reads: ConfigReads,
+        index: IndexState | None,
+    ) -> KeyingRefused | None:
         if lag := interpreter_lags(snapshot.pins):
             return lag
-        if index is not None:
-            wanted = dependencies(lock.sources, installed=local)
-            if issue := dependency_refused(
-                wanted,
-                indexes=index.dependency_indexes(wanted),
-                files=snapshot.files,
-            ):
-                return issue
-        tested = (
-            self.repo.tree.provenance() if LOCKFILE in snapshot.files else ()
+        if index is None:
+            return None
+        lock = ProjectLock.of(reads.lock, versions=snapshot.lock)
+        wanted = dependencies(lock.sources, installed=self.inventory.packages)
+        return dependency_refused(
+            wanted,
+            indexes=index.dependency_indexes(wanted),
+            files=snapshot.files,
         )
-        return lock.refused(local) or (lock.refused(tested) if tested else None)
+
+    def unlocked(
+        self,
+        snapshot: Snapshot,
+        *,
+        reads: ConfigReads,
+        tested: Iterable[Installed],
+    ) -> KeyingRefused | None:
+        lock = ProjectLock.of(reads.lock, versions=snapshot.lock)
+        found = FrozenList.of(tested)
+        return lock.refused(self.inventory.packages) or (
+            lock.refused(found) if found else None
+        )
 
     @catching(InstallationError)
     def projected(
@@ -1508,6 +1599,173 @@ class _Layout:
 
 
 @final
+@record
+class _Resync:
+    digests: FrozenOrderedDict[RepoPath, FileDigest]
+    configs: ConfigFiles
+    packages: PackageGraph
+
+
+@do
+def _merged(
+    first: Effect[OrderedMapping[str, bytes]],
+    second: Effect[OrderedMapping[str, bytes]],
+) -> Steps[OrderedMapping[str, bytes], Never]:
+    found = yield from first
+    more = yield from second
+    return FrozenOrderedDict.of(found) | more
+
+
+@do
+def _present(
+    repo: _Repository,
+    status: WorktreeStatus,
+    *,
+    mounted: InstalledFiles,
+) -> Steps[OrderedMapping[str, FileStat], Never]:
+    paths = repo.checkout.tracked_files(status=status)
+    tracked = yield from repo.checkout.reads.stats(graphed(paths))
+    installed = yield from mounted.stats()
+    return FrozenOrderedDict.of(tracked) | installed
+
+
+@do
+def _collected(
+    repo: _Repository,
+    status: WorktreeStatus,
+) -> Steps[PytestDiscovery | Miscollected, Never]:
+    reads = ConfigReads(repo.checkout.contents, tracked=status.tracked)
+    yield from _tracked_loaded(reads.collecting(), repo=repo, reads=reads)
+    return reads.collection
+
+
+@do
+def _reindexed(
+    writer: GraphUpdate,
+    *,
+    view: IndexView,
+) -> Steps[bool, OSError]:
+    stamp = view.state.stamp
+    if writer.wants_index(stamp):
+        yield from view.loading()
+    return writer.load_index(stamp, contents=view.load)
+
+
+@do
+def _changed_files(
+    repo: _Repository,
+    stale: OrderedMapping[str, FileStat],
+    *,
+    mounted: InstalledFiles,
+) -> Steps[ReadChanges, Never]:
+    local = FrozenList.of(path for path in stale if path not in mounted.files)
+    contents = yield from _merged(
+        mounted.reading(stale), repo.checkout.reads.contents(local)
+    )
+    return partial(read_files, contents=contents)
+
+
+@do
+def _refreshing(
+    repo: _Repository,
+    status: WorktreeStatus,
+    *,
+    view: IndexView,
+    collection: PytestDiscovery | Miscollected | None,
+    claim: _PreparedIndex | None,
+) -> Steps[Refresh, OSError]:
+    mounted = InstalledFiles(view.state.dependencies)
+    present = yield from _present(repo, status, mounted=mounted)
+    selected = (
+        collection
+        if collection is not None
+        else (yield from _collected(repo, status))
+    )
+    parser = yield from parser_digested()
+    with repo.graph.update(parser) as writer:
+        replaced = claim is not None and (yield from claim.superseding())
+        if replaced:
+            raise _SupersededClaimError
+        reindexed = yield from _reindexed(writer, view=view)
+        stale = writer.unread(present, status=status)
+        read = yield from _changed_files(repo, stale, mounted=mounted)
+        files = writer.store(
+            present,
+            read=read,
+            prepared=view.working,
+            collection=_fixtures(selected),
+            status=status,
+        )
+        after = yield from parser_digested()
+        if parser is not None and parser != after:
+            raise parser_changed()
+    return Refresh(
+        files=files,
+        index=IndexRefresh.PERFORMED if reindexed else IndexRefresh.UNCHANGED,
+    )
+
+
+@do
+def _refreshed_now(
+    repo: _Repository,
+    *,
+    view: IndexView,
+    collection: PytestDiscovery | Miscollected | None,
+) -> Steps[Refresh, OSError]:
+    status = yield from repo.checkout.reads.status()
+    refreshed = yield from _refreshing(
+        repo, status, view=view, collection=collection, claim=None
+    )
+    return refreshed
+
+
+@do
+def _editing_refresh(
+    repo: _Repository,
+    *,
+    view: IndexView,
+    claim: _PreparedIndex | None,
+) -> Steps[tuple[WorktreeStatus, ConfigReads], OSError]:
+    status = yield from repo.checkout.reads.status()
+    reads = ConfigReads(repo.checkout.contents, tracked=status.tracked)
+    yield from _tracked_loaded(reads.collecting(), repo=repo, reads=reads)
+    yield from _refreshing(
+        repo, status, view=view, collection=reads.collection, claim=claim
+    )
+    return status, reads
+
+
+@do
+def _refresh(repo: _Repository) -> Steps[Refresh, OSError]:
+    status = yield from repo.checkout.reads.status()
+    view = yield from repo.index.viewing()
+    refreshed = yield from _refreshing(
+        repo, status, view=view, collection=None, claim=None
+    )
+    return refreshed
+
+
+@do
+def _refreshed_view(repo: _Repository) -> Steps[IndexView, OSError]:
+    view = yield from repo.index.viewing()
+    status = yield from repo.checkout.reads.status()
+    yield from _refreshing(repo, status, view=view, collection=None, claim=None)
+    return view
+
+
+def _tracked_loaded(
+    paths: Iterable[RepoPath],
+    *,
+    repo: _Repository,
+    reads: ConfigReads,
+) -> Effect[None]:
+    tracked = FrozenList.of(
+        path for path in paths if str(path) in reads.tracked
+    )
+    return reads.loading(tracked, contents=repo.checkout.reads.contents)
+
+
+@final
 class _Snapshots:
     def __init__(
         self,
@@ -1555,7 +1813,7 @@ class _Snapshots:
             ),
             lock=lock_of(sources.reads.lock.sources),
             manifests=configs.manifests,
-            syntax_errors=FrozenOrderedSet(
+            syntax_errors=FrozenOrderedSet.of(
                 built.syntax_errors if built is not None else ()
             ),
             indexed_sources=_indexed_sources(sources.index, files=digests),
@@ -1576,160 +1834,6 @@ class _Snapshots:
             interpreter=sources.interpreter,
         )
 
-    def refused(
-        self,
-        snapshot: Snapshot,
-        *,
-        sources: _Sources,
-        prepared: _Verification,
-    ) -> KeyingRefused | None:
-        if problem := _unindexed(
-            snapshot, plan=prepared.plan, index=sources.index
-        ):
-            return problem
-        return self.inputs.refused(
-            snapshot, reads=sources.reads, index=sources.index
-        ) or sources.changed(
-            snapshot, collection=_fixtures(prepared.collection)
-        )
-
-    @catching(InstallationError)
-    def keys(
-        self,
-        since: Since | None,
-        *,
-        sources: _Sources,
-        prepared: _Verification,
-    ) -> Snapshot | KeyingRefused:
-        if self.repo.collection_error is not None and uses_python(self.tracked):
-            return self.repo.collection_error
-        match synced := self.repo.tree.synced():
-            case EnvironmentFailed():
-                return synced
-            case _:
-                pass
-        status = self.repo.checkout.status()
-        if status.tracked != sources.reads.tracked:
-            return GraphChanged()
-        match since:
-            case Since(session=snapshot, changed=changed) if sources.same_files(
-                snapshot.tree,
-                status=status,
-            ):
-                found = self.resynced(
-                    snapshot,
-                    changed=changed,
-                    sources=sources,
-                    status=status,
-                )
-            case _:
-                found = self.opened(sources, status=status)
-        match found:
-            case Snapshot() as snapshot:
-                return self.verified(
-                    snapshot,
-                    sources=sources,
-                    prepared=prepared,
-                )
-            case failed:
-                return failed
-
-    def verified(
-        self,
-        snapshot: Snapshot,
-        *,
-        sources: _Sources,
-        prepared: _Verification,
-    ) -> Snapshot | KeyingRefused:
-        reads = sources.reads
-        if problem := self.refused(
-            snapshot, sources=sources, prepared=prepared
-        ):
-            return problem
-        declared = _declared(snapshot, reads=reads)
-        match declared:
-            case Misdeclared():
-                return declared
-            case _:
-                pass
-        match _discovered(
-            declared, collection=prepared.collection, reads=reads
-        ):
-            case Snapshot() as collected:
-                return replace(
-                    collected,
-                    uncertain_imports=sources.uncertain_imports(collected),
-                )
-            case failed:
-                return failed
-
-    def resynced(
-        self,
-        snapshot: Snapshot,
-        *,
-        changed: OrderedSet[RepoPath],
-        sources: _Sources,
-        status: WorktreeStatus,
-    ) -> Snapshot | DuplicatePackage | GraphChanged:
-        tree = snapshot.tree
-        digests = sources.digests(tree, status=status)
-        _ = sources.reads.data(PYTHON_VERSION)
-        _ = sources.reads.data(LOCKFILE)
-        if not sources.reads.matches(digests):
-            return GraphChanged()
-        built = sources.index.built
-        if (
-            not changed
-            and digests == snapshot.files
-            and self.matches(snapshot, sources=sources)
-        ):
-            return snapshot
-        inputs = config_digests(digests)
-        stale = stale_configs(snapshot, configs=inputs)
-        configs = carried(
-            snapshot,
-            fresh=self._decoded(stale, sources=sources),
-            paths=inputs.keys(),
-        )
-        if not sources.reads.matches(digests):
-            return GraphChanged()
-        match package_graph(
-            configs.manifests.values(),
-            tree=tree,
-            python_roots=_fixtures(sources.reads.collection).python_roots,
-        ):
-            case DuplicatePackage() as duplicate:
-                return duplicate
-            case packages if (
-                packages != snapshot.graph.packages
-                or snapshot.syntax_errors
-                or (built is not None and built.syntax_errors)
-            ):
-                return without_names(
-                    self.keyed(
-                        tree,
-                        sources=sources,
-                        packages=packages,
-                        digests=digests,
-                        configs=configs,
-                    )
-                )
-            case packages:
-                return resynced(
-                    snapshot,
-                    rows=sources.graph.changed_rows(changed, packages=packages),
-                    current=Current(
-                        files=FrozenOrderedDict.of(digests),
-                        pins=self.pins(digests, sources=sources),
-                        lock=lock_of(sources.reads.lock.sources),
-                        indexed_sources=_indexed_sources(
-                            sources.index, files=digests
-                        ),
-                    ),
-                    configs=configs,
-                    environment=self.inputs.environment,
-                )
-
     def matches(self, snapshot: Snapshot, *, sources: _Sources) -> bool:
         built = sources.index.built
         return (
@@ -1737,7 +1841,7 @@ class _Snapshots:
             and snapshot.indexed_sources
             == _indexed_sources(sources.index, files=snapshot.files)
             and snapshot.syntax_errors
-            == FrozenOrderedSet(
+            == FrozenOrderedSet.of(
                 built.syntax_errors if built is not None else ()
             )
             and snapshot.graph.configs.environment == self.inputs.environment
@@ -1751,7 +1855,19 @@ class _Snapshots:
         sources: _Sources,
         status: WorktreeStatus,
     ) -> _Layout:
-        digests = sources.digests(tree, status=status)
+        return self.laid_out(
+            tree,
+            sources=sources,
+            digests=sources.digests(tree, status=status),
+        )
+
+    def laid_out(
+        self,
+        tree: FileTree,
+        *,
+        sources: _Sources,
+        digests: OrderedMapping[RepoPath, FileDigest],
+    ) -> _Layout:
         configs = self._decoded(config_digests(digests), sources=sources)
         match package_graph(
             configs.manifests.values(),
@@ -1837,7 +1953,9 @@ class _Snapshots:
         mounted: InstalledFiles,
     ) -> FrozenOrderedDict[str, bytes]:
         return mounted.contents(path_names) | self.repo.checkout.contents(
-            FrozenList(path for path in path_names if path not in mounted.files)
+            FrozenList.of(
+                path for path in path_names if path not in mounted.files
+            )
         )
 
     def _decoded(
@@ -1858,6 +1976,329 @@ class _Snapshots:
         return _configurations(digests, reads=reads)
 
 
+@final
+class _Keying:
+    def __init__(self, snapshots: _Snapshots) -> None:
+        self.snapshots: Final = snapshots
+        self.repo: Final = snapshots.repo
+        self.inputs: Final = snapshots.inputs
+        self.tracked: Final = snapshots.tracked
+
+    def _scanned(self) -> Effect[Inventory | None]:
+        return self.inputs.scanning() | Ok(None)
+
+    @do
+    def _digests(
+        self,
+        tree: FileTree,
+        *,
+        sources: _Sources,
+        status: WorktreeStatus,
+    ) -> Steps[OrderedMapping[RepoPath, FileDigest], Never]:
+        tracked = yield from self.repo.checkout.reads.digests(
+            tree, status=status
+        )
+        return sources.with_mounted(tracked)
+
+    def _contents(
+        self,
+        sources: _Sources,
+        path_names: OrderedSequence[str],
+    ) -> Effect[OrderedMapping[str, bytes]]:
+        mounted = InstalledFiles(sources.index.dependencies)
+        local = FrozenList.of(
+            name for name in path_names if name not in mounted.files
+        )
+        return _merged(
+            mounted.reading(path_names),
+            self.repo.checkout.reads.contents(local),
+        )
+
+    def _loaded(
+        self,
+        paths: Iterable[RepoPath],
+        *,
+        sources: _Sources,
+    ) -> Effect[None]:
+        contents = partial(self._contents, sources)
+        return sources.reads.loading(paths, contents=contents)
+
+    @do
+    def reading(
+        self,
+        since: Since | None,
+        *,
+        sources: _Sources,
+        prepared: _Verification,
+    ) -> Steps[Snapshot | KeyingRefused, OSError | Malformed]:
+        if self.repo.collection_error is not None and uses_python(self.tracked):
+            return self.repo.collection_error
+        match (yield from self.repo.tree.syncing()):
+            case EnvironmentFailed() as failed:
+                return failed
+            case _:
+                pass
+        status = yield from self.repo.checkout.reads.status()
+        if status.tracked != sources.reads.tracked:
+            return GraphChanged()
+        match since:
+            case Since(session=snapshot, changed=changed) if sources.same_files(
+                snapshot.tree,
+                status=status,
+            ):
+                found = yield from self._resyncing(
+                    Since(session=snapshot, changed=changed),
+                    sources=sources,
+                    status=status,
+                )
+            case _:
+                found = yield from self._opening(sources, status=status)
+        match found:
+            case Snapshot() as snapshot:
+                checked = yield from self._verifying(
+                    snapshot,
+                    sources=sources,
+                    prepared=prepared,
+                )
+                return checked
+            case failed:
+                return failed
+
+    @do
+    def _opening(
+        self,
+        sources: _Sources,
+        *,
+        status: WorktreeStatus,
+    ) -> Steps[
+        WorkspaceRead[Snapshot | DuplicatePackage | GraphChanged], Never
+    ]:
+        match sources.tree():
+            case InvalidPath() as invalid:
+                return invalid
+            case tree:
+                pass
+        digests = yield from self._digests(tree, sources=sources, status=status)
+        _ = yield from self._loaded(config_digests(digests), sources=sources)
+        _ = yield from _tracked_loaded(
+            (PYTHON_VERSION, LOCKFILE), repo=self.repo, reads=sources.reads
+        )
+        inventory = yield from self._scanned()
+        if inventory is None:
+            return INVALID_INSTALLATION
+        layout = self.snapshots.laid_out(tree, sources=sources, digests=digests)
+        session = self.snapshots.keyed(
+            tree,
+            sources=sources,
+            packages=layout.packages,
+            digests=layout.files,
+            configs=layout.configs,
+        )
+        if not sources.reads.matches(session.files):
+            return GraphChanged()
+        return layout.unlinked or without_names(session)
+
+    @do
+    def _verifying(
+        self,
+        snapshot: Snapshot,
+        *,
+        sources: _Sources,
+        prepared: _Verification,
+    ) -> Steps[Snapshot | KeyingRefused, Never]:
+        reads = sources.reads
+        if problem := _unindexed(
+            snapshot, plan=prepared.plan, index=sources.index
+        ) or self.inputs.unready(snapshot, reads=reads, index=sources.index):
+            return problem
+        tested = yield from self._tested(snapshot)
+        if tested is None:
+            return INVALID_INSTALLATION
+        if problem := self.inputs.unlocked(
+            snapshot, reads=reads, tested=tested
+        ) or sources.changed(
+            snapshot, collection=_fixtures(prepared.collection)
+        ):
+            return problem
+        declared = _declared(snapshot, reads=reads)
+        match declared:
+            case Misdeclared():
+                return declared
+            case _:
+                pass
+        files = tree_files(declared.tree)
+        _ = yield from _tracked_loaded(
+            conftest_paths(files), repo=self.repo, reads=reads
+        )
+        match _discovered(
+            declared, collection=prepared.collection, reads=reads
+        ):
+            case Snapshot() as collected:
+                return amend(
+                    collected,
+                    to(
+                        Snapshot,
+                        uncertain_imports=sources.uncertain_imports(collected),
+                    ),
+                )
+            case failed:
+                return failed
+
+    def _tested(
+        self,
+        snapshot: Snapshot,
+    ) -> Effect[OrderedSequence[Installed] | None]:
+        if LOCKFILE not in snapshot.files:
+            return settled(NOTHING_TESTED)
+        return self.repo.tree.provenance() | Ok(None)
+
+    @do
+    def _resyncing(
+        self,
+        since: Since,
+        *,
+        sources: _Sources,
+        status: WorktreeStatus,
+    ) -> Steps[
+        Snapshot | DuplicatePackage | GraphChanged | EnvironmentFailed, Never
+    ]:
+        snapshot, changed = since.session, since.changed
+        tree = snapshot.tree
+        reads = sources.reads
+        digests = yield from self._digests(tree, sources=sources, status=status)
+        _ = yield from _tracked_loaded(
+            (PYTHON_VERSION, LOCKFILE), repo=self.repo, reads=reads
+        )
+        if not reads.matches(digests):
+            return GraphChanged()
+        if not changed and digests == snapshot.files:
+            inventory = yield from self._scanned()
+            if inventory is None:
+                return INVALID_INSTALLATION
+            if self.snapshots.matches(snapshot, sources=sources):
+                return snapshot
+        refreshed = yield from self._refreshing(
+            since, sources=sources, digests=digests
+        )
+        return refreshed
+
+    @do
+    def _refreshing(
+        self,
+        since: Since,
+        *,
+        sources: _Sources,
+        digests: OrderedMapping[RepoPath, FileDigest],
+    ) -> Steps[
+        Snapshot | DuplicatePackage | GraphChanged | EnvironmentFailed, Never
+    ]:
+        snapshot, changed = since.session, since.changed
+        reads = sources.reads
+        inputs = config_digests(digests)
+        stale = stale_configs(snapshot, configs=inputs)
+        _ = yield from self._loaded(stale, sources=sources)
+        configs = carried(
+            snapshot,
+            fresh=_configurations(stale, reads=reads),
+            paths=inputs.keys(),
+        )
+        if not reads.matches(digests):
+            return GraphChanged()
+        match package_graph(
+            configs.manifests.values(),
+            tree=snapshot.tree,
+            python_roots=_fixtures(reads.collection).python_roots,
+        ):
+            case DuplicatePackage() as duplicate:
+                return duplicate
+            case packages:
+                pass
+        inventory = yield from self._scanned()
+        if inventory is None:
+            return INVALID_INSTALLATION
+        return self._resynced(
+            snapshot,
+            changed=changed,
+            sources=sources,
+            current=_Resync(
+                digests=FrozenOrderedDict.of(digests),
+                configs=configs,
+                packages=packages,
+            ),
+        )
+
+    def _resynced(
+        self,
+        snapshot: Snapshot,
+        *,
+        changed: OrderedSet[RepoPath],
+        sources: _Sources,
+        current: _Resync,
+    ) -> Snapshot:
+        built = sources.index.built
+        tree, digests = snapshot.tree, current.digests
+        packages, configs = current.packages, current.configs
+        if (
+            packages != snapshot.graph.packages
+            or snapshot.syntax_errors
+            or (built is not None and built.syntax_errors)
+        ):
+            return without_names(
+                self.snapshots.keyed(
+                    tree,
+                    sources=sources,
+                    packages=packages,
+                    digests=digests,
+                    configs=configs,
+                )
+            )
+        return resynced(
+            snapshot,
+            rows=sources.graph.changed_rows(changed, packages=packages),
+            current=Current(
+                files=FrozenOrderedDict.of(digests),
+                pins=self.snapshots.pins(digests, sources=sources),
+                lock=lock_of(sources.reads.lock.sources),
+                indexed_sources=_indexed_sources(sources.index, files=digests),
+            ),
+            configs=configs,
+            environment=self.inputs.environment,
+        )
+
+
+def _snapshot(
+    repo: _Repository,
+    since: Since | None,
+    *,
+    sources: _Sources,
+    prepared: _Verification,
+    directories: DirectoryReads | None = None,
+) -> Effect[Snapshot | KeyingRefused, OSError | Malformed]:
+    snapshots = _Snapshots(
+        repo=repo, tracked=sources.reads.tracked, directories=directories
+    )
+    return _Keying(snapshots).reading(since, sources=sources, prepared=prepared)
+
+
+@final
+@stateful
+class _Capture:
+    repo: _Repository
+    sources: _Sources
+    prepared: _Verification
+    directories: DirectoryReads | None
+
+    def __call__(self, since: Since | None) -> Snapshot | KeyingRefused:
+        capturing = _snapshot(
+            self.repo,
+            since,
+            sources=self.sources,
+            prepared=self.prepared,
+            directories=self.directories,
+        )
+        return raised(capturing > run)
+
+
 def _coverage_gap(
     request: ClaimRequest,
     *,
@@ -1866,7 +2307,7 @@ def _coverage_gap(
     built = sources.index.built
     if built is None or RUST_ANALYZER not in built.indexers:
         return None
-    targets = FrozenOrderedSet(
+    targets = FrozenOrderedSet.of(
         item
         for item in request.targets.symbols
         if language_of(item.path) is Language.RUST
@@ -1903,7 +2344,7 @@ def _confirm_definitions(
         "Name matching can miss aliases or flag unrelated symbols. "
         "Declare critical reads explicitly."
     )
-    return Ok(replace(prepared, warning=warning))
+    return Ok(amend(prepared, to(_PreparedIndex, warning=warning)))
 
 
 @final
@@ -1947,7 +2388,7 @@ class _Edits:
     ) -> ClaimResult:
         match sources.tree():
             case InvalidPath() as invalid:
-                return replace(_NOTHING, error=str(invalid))
+                return amend(_NOTHING, to(ClaimResult, error=str(invalid)))
             case tree:
                 snapshots = _Snapshots(
                     repo=self.repo, tracked=sources.reads.tracked
@@ -1957,19 +2398,19 @@ class _Edits:
                 )
         match _validated(held):
             case EnvironmentFailed() as failure:
-                return replace(_NOTHING, error=str(failure))
+                return amend(_NOTHING, to(ClaimResult, error=str(failure)))
             case opened:
                 pass
         match request.terms(opened.scope.graph):
             case Err(unknown):
-                return replace(_NOTHING, error=str(unknown))
+                return amend(_NOTHING, to(ClaimResult, error=str(unknown)))
             case resolved:
                 terms = resolved.value
         match self.confirmed(
             prepared, request=request, sources=sources, opened=opened
         ):
             case Err(error):
-                return replace(_NOTHING, error=error)
+                return amend(_NOTHING, to(ClaimResult, error=error))
             case accepted:
                 checked = accepted.value
 
@@ -1983,7 +2424,7 @@ class _Edits:
             source=checked,
         )
         return self.tested(
-            replace(result, unlinked=opened.unlinked),
+            amend(result, to(ClaimResult, unlinked=opened.unlinked)),
             snapshot=opened.scope,
             graph=sources.graph,
         )
@@ -2009,8 +2450,10 @@ class _Edits:
                 return planned
             if source.superseded():
                 problem = IndexFailure(stage=IndexStage.INPUTS)
-                return replace(planned, grant=None, error=str(problem))
-            return replace(planned, warning=source.warning)
+                return amend(
+                    planned, to(ClaimPlan, grant=None, error=str(problem))
+                )
+            return amend(planned, to(ClaimPlan, warning=source.warning))
 
         return self.repo.holds.claim(
             agent,
@@ -2036,25 +2479,25 @@ class _Edits:
                 collection = resolved
             case _:
                 collection = DEFAULT_DISCOVERY
-        return replace(
+        return amend(
             result,
-            tests=hold_tests(
-                writes,
-                recorded=recorded,
-                snapshot=snapshot,
-                callers=graph.caller_ids,
-                collection=collection,
+            to(
+                ClaimResult,
+                tests=hold_tests(
+                    writes,
+                    recorded=recorded,
+                    snapshot=snapshot,
+                    callers=graph.caller_ids,
+                    collection=collection,
+                ),
             ),
         )
 
     def planned(self, agent: Identity, *, terms: Terms) -> ClaimResult:
-        view = self.repo.index.view()
-        _ = _Workspace(repo=self.repo).refreshed(
-            self.repo.checkout.status(), view=view
-        )
+        view = raised(_refreshed_view(self.repo) > run)
         match self.repo.checkout.tree(mounted=view.state.mounted()):
             case InvalidPath() as invalid:
-                return replace(_NOTHING, error=str(invalid))
+                return amend(_NOTHING, to(ClaimResult, error=str(invalid)))
             case tree:
                 pass
 
@@ -2086,7 +2529,7 @@ class _Edits:
         workspace = _Workspace(repo=self.repo)
         match workspace.snapshot():
             case InvalidPath() | EnvironmentFailed() as invalid:
-                failed = replace(_NOTHING, error=str(invalid))
+                failed = amend(_NOTHING, to(ClaimResult, error=str(invalid)))
                 return decide(change.changes, result=failed)
             case snapshot:
                 pass
@@ -2101,9 +2544,12 @@ class _Edits:
         if author.base != workspace.base():
             return decide(
                 change.changes,
-                result=replace(
+                result=amend(
                     _NOTHING,
-                    error="HEAD moved while checking staged changes. Retry the commit.",
+                    to(
+                        ClaimResult,
+                        error="HEAD moved while checking staged changes. Retry the commit.",
+                    ),
                 ),
             )
         if checked.ok and notify is Notification.SEND and change.changes:
@@ -2140,13 +2586,21 @@ class _Edits:
             yield _proposed(name, old=file.old, new=file.new)
 
 
-def _claim_status(index: Index, *, worker: PrepareGraph | None) -> IndexStatus:
-    current = index.status()
+@stream.step
+def worker_status(
+    current: IndexStatus,
+    *,
+    worker: PrepareGraph | None,
+) -> IndexStatus:
     match worker:
         case ClaimWorker() if current.activity is None:
-            return replace(current, activity=worker.activity)
+            return amend(current, to(IndexStatus, activity=worker.activity))
         case _:
             return current
+
+
+def _claim_status(index: Index, *, worker: PrepareGraph | None) -> IndexStatus:
+    return value(index.status() >> worker_status(worker=worker))
 
 
 def _compiler_lock(indexer: Indexer, plan: IndexPlan) -> Path | None:
@@ -2238,7 +2692,7 @@ def _pending_claim(
         "Name matching can miss aliases or flag unrelated symbols. "
         "Declare critical reads explicitly. Keep this session open for indexing."
     )
-    return replace(selected, pending=pending, warning=warning)
+    return amend(selected, to(_PreparedIndex, pending=pending, warning=warning))
 
 
 def _complete_inputs(scope: EditScope) -> bool:
@@ -2275,6 +2729,210 @@ def _recheck_sources(
     return None
 
 
+@stream.step
+def _locked(
+    inventory: Inventory,
+    *,
+    reads: ConfigReads,
+) -> OrderedSequence[Dependency]:
+    return dependencies(reads.lock.sources, installed=inventory.packages)
+
+
+@final
+@stateful
+class _Checked:
+    selected: _PreparedIndex
+    needed: bool | InstallationError
+
+    def ready(self, policy: IndexPolicy) -> _PreparedIndex:
+        if policy is IndexPolicy.EXISTING:
+            return amend(
+                self.selected,
+                to(_PreparedIndex, check=DependencyCheck.BEFORE_BUILD),
+            )
+        return self.selected
+
+
+@final
+@stateful
+class _IndexNeeds:
+    repo: _Repository
+    directories: DirectoryReads | None
+    policy: ClaimPolicy
+
+    @do
+    def selecting(
+        self,
+        check: DependencyCheck,
+    ) -> Steps[_PreparedIndex, Never]:
+        repo = self.repo
+        reads = _Workspace(repo=repo).config_reads()
+        planning = _planning(repo.indexers, reads=reads)
+        yield from _tracked_loaded(planning, repo=repo, reads=reads)
+        plan = _index_plan(repo.indexers, reads=reads)
+        view = yield from repo.index.viewing()
+        return _PreparedIndex(
+            reads=reads, plan=plan, view=view, check=check, policy=self.policy
+        )
+
+    @do
+    def checking(
+        self,
+        check: DependencyCheck,
+        *,
+        policy: IndexPolicy,
+    ) -> Steps[_Checked, Never]:
+        selected = yield from self.selecting(check)
+        if policy is IndexPolicy.EXISTING:
+            return _Checked(selected=selected, needed=False)
+        needed = yield from self.needing(selected).merged()
+        return _Checked(selected=selected, needed=needed)
+
+    @do
+    def preparing(
+        self,
+        trigger: IndexTrigger,
+        *,
+        policy: IndexPolicy,
+        claiming: PrepareGraph | None,
+    ) -> Steps[_Checked | IndexPending, OSError]:
+        if claiming is not None:
+            status = yield from self.repo.index.reading_status() >> (
+                worker_status(worker=claiming)
+            )
+            if status.activity:
+                return IndexPending(activity=status.activity.stage)
+        selected = yield from self.selecting(DependencyCheck.BEFORE_BUILD)
+        if policy is IndexPolicy.EXISTING:
+            return _Checked(selected=selected, needed=False)
+        needed = yield from self.needing(selected, trigger=trigger).merged()
+        return _Checked(selected=selected, needed=needed)
+
+    @do
+    def depending(
+        self,
+        reads: ConfigReads,
+    ) -> Steps[OrderedSequence[Dependency], InstallationError]:
+        yield from _tracked_loaded((LOCKFILE,), repo=self.repo, reads=reads)
+        if not uses_python(reads.tracked):
+            return dependencies(
+                reads.lock.sources, installed=NOTHING_INSTALLED.packages
+            )
+        scanning = Inventory.for_checkout(
+            self.repo.checkout.root / VENV,
+            tracked=reads.tracked,
+            details=PackageDetails.CONTENTS,
+            reads=self.directories,
+        )
+        found = yield from scanning >> _locked(reads=reads)
+        return found
+
+    @do
+    def sourcing(
+        self,
+        reads: ConfigReads,
+    ) -> Steps[BuildSources, InstallationError]:
+        checkout = self.repo.checkout
+        settings = FrozenList.of(
+            path
+            for name in filter(index_setting, reads.tracked)
+            if isinstance(path := parse_path(name), RepoPath)
+        )
+        yield from _tracked_loaded(settings, repo=self.repo, reads=reads)
+        contents = yield from checkout.reads.contents(
+            filter(indexed, reads.tracked)
+        )
+        wanted = yield from self.depending(reads)
+        return BuildSources(
+            commit=checkout.head_commit(),
+            sources=FrozenOrderedDict.of(contents),
+            tracked=reads.tracked,
+            settings=FrozenOrderedDict.of_pairs(
+                (str(path), data)
+                for path in settings
+                if (data := reads.data(path)) is not None
+            ),
+            dependencies=FrozenList.of(wanted),
+        )
+
+    @do
+    def _dependencies_behind(
+        self,
+        tracked: OrderedMapping[RepoPath, FileDigest],
+        *,
+        selected: _PreparedIndex,
+    ) -> Steps[bool, InstallationError]:
+        state = selected.view.state
+        wanted = (
+            (yield from self.depending(selected.reads))
+            if selected.check is DependencyCheck.BEFORE_BUILD
+            else state.dependencies
+        )
+        found = yield from mounted_digested(state.dependencies)
+        mounted = FrozenOrderedDict.of_pairs(
+            (path, FileDigest(content=digest, mode=Mode.REGULAR))
+            for path, digest in found.items()
+        )
+        refused = dependency_refused(
+            wanted,
+            indexes=state.dependency_indexes(wanted),
+            files=FrozenOrderedDict.of(tracked) | mounted,
+        )
+        return refused is not None
+
+    @do
+    def _unbuilt_behind(
+        self,
+        selected: _PreparedIndex,
+    ) -> Steps[bool, InstallationError]:
+        previous = selected.view.state.failed_inputs
+        if previous is None:
+            if selected.check is DependencyCheck.BEFORE_BUILD:
+                yield from self.depending(selected.reads)
+            return False
+        taken = yield from self.sourcing(selected.reads)
+        return attempted_inputs(taken, plan=selected.plan) != previous
+
+    @do
+    def _behind(
+        self,
+        selected: _PreparedIndex,
+    ) -> Steps[bool, InstallationError]:
+        built = selected.view.state.built
+        if built is None:
+            unbuilt = yield from self._unbuilt_behind(selected)
+            return unbuilt
+        checkout = self.repo.checkout
+        match checkout.tree(mounted=()):
+            case InvalidPath():
+                return False
+            case tree:
+                status = yield from checkout.reads.status()
+                tracked = yield from checkout.reads.digests(tree, status=status)
+        behind = index_behind(built, files=tracked) is not None or (
+            yield from self._dependencies_behind(tracked, selected=selected)
+        )
+        return behind
+
+    @do
+    def needing(
+        self,
+        selected: _PreparedIndex,
+        *,
+        trigger: IndexTrigger = IndexTrigger.AUTOMATIC,
+    ) -> Steps[bool, InstallationError]:
+        view, chosen = selected.view, selected.plan
+        if trigger is IndexTrigger.RETRY_FAILED:
+            return isinstance(view.state.last, FailedBuild)
+        built = view.state.built
+        empty = not chosen.commands and (built is None or bool(built.commands))
+        stale = empty or _index_stale(
+            self.repo.checkout, built=view.state.last, plan=chosen
+        )
+        needed = stale or (yield from self._behind(selected))
+        return needed
+
+
 @final
 @stateful
 class _Indexes:
@@ -2284,88 +2942,22 @@ class _Indexes:
     claim_policy: ClaimPolicy = ClaimPolicy.REQUIRE_INDEX
     recheck: Callable[[BuildSources], None] | None = None
 
-    def behind(self, selected: _PreparedIndex) -> bool:
-        view = selected.view
-        built = view.state.built
-        if built is None:
-            previous = view.state.failed_inputs
-            if previous is None:
-                if selected.check is DependencyCheck.BEFORE_BUILD:
-                    _ = self.dependencies(selected.reads)
-                return False
-            taken = self.build_sources(selected.reads)
-            return attempted_inputs(taken, plan=selected.plan) != previous
-        checkout = self.repo.checkout
-        match checkout.tree(mounted=()):
-            case InvalidPath():
-                return False
-            case tree:
-                tracked = checkout.digests(tree, status=checkout.status())
-        return index_behind(
-            built, files=tracked
-        ) is not None or self.dependencies_behind(
-            tracked, view=view, reads=selected.reads, check=selected.check
-        )
-
-    def dependencies_behind(
-        self,
-        tracked: OrderedMapping[RepoPath, FileDigest],
-        *,
-        view: IndexView,
-        reads: ConfigReads,
-        check: DependencyCheck,
-    ) -> bool:
-        wanted = (
-            self.dependencies(reads)
-            if check is DependencyCheck.BEFORE_BUILD
-            else view.state.dependencies
-        )
-        mounted = FrozenOrderedDict(
-            (path, FileDigest(content=digest, mode=Mode.REGULAR))
-            for dependency in view.state.dependencies
-            for path, digest in mounted_digests(dependency)
-        )
-        return (
-            dependency_refused(
-                wanted,
-                indexes=view.state.dependency_indexes(wanted),
-                files=FrozenOrderedDict.of(tracked) | mounted,
-            )
-            is not None
+    @property
+    def needs(self) -> _IndexNeeds:
+        return _IndexNeeds(
+            repo=self.repo,
+            directories=self.directories,
+            policy=self.claim_policy,
         )
 
     def dependencies(self, reads: ConfigReads) -> OrderedSequence[Dependency]:
-        inventory = Inventory.for_checkout(
-            self.repo.checkout.root / VENV,
-            tracked=reads.tracked,
-            details=PackageDetails.CONTENTS,
-            reads=self.directories,
-        )
-        return dependencies(reads.lock.sources, installed=inventory.packages)
+        return raised(self.needs.depending(reads) > run)
 
     def build_sources(
         self,
         reads: ConfigReads,
     ) -> BuildSources:
-        checkout = self.repo.checkout
-        settings = FrozenList(
-            path
-            for name in filter(index_setting, reads.tracked)
-            if isinstance(path := parse_path(name), RepoPath)
-        )
-        reads.load(settings)
-        contents = checkout.contents(filter(indexed, reads.tracked))
-        return BuildSources(
-            commit=checkout.head_commit(),
-            sources=FrozenOrderedDict.of(contents),
-            tracked=reads.tracked,
-            settings=FrozenOrderedDict(
-                (str(path), data)
-                for path in settings
-                if (data := reads.data(path)) is not None
-            ),
-            dependencies=FrozenList(self.dependencies(reads)),
-        )
+        return raised(self.needs.sourcing(reads) > run)
 
     def needed(
         self,
@@ -2373,30 +2965,10 @@ class _Indexes:
         *,
         trigger: IndexTrigger = IndexTrigger.AUTOMATIC,
     ) -> bool:
-        view, chosen = selected.view, selected.plan
-        if trigger is IndexTrigger.RETRY_FAILED:
-            return isinstance(view.state.last, FailedBuild)
-        built = view.state.built
-        empty = not chosen.commands and (built is None or bool(built.commands))
-        return (
-            empty
-            or _index_stale(
-                self.repo.checkout,
-                built=view.state.last,
-                plan=chosen,
-            )
-            or self.behind(selected)
-        )
+        return raised(self.needs.needing(selected, trigger=trigger) > run)
 
     def selection(self, check: DependencyCheck) -> _PreparedIndex:
-        reads = _Workspace(repo=self.repo).config_reads()
-        return _PreparedIndex(
-            reads=reads,
-            plan=_index_plan(self.repo.indexers, reads=reads),
-            view=self.repo.index.view(),
-            check=check,
-            policy=self.claim_policy,
-        )
+        return value(self.needs.selecting(check) > run)
 
     def _build(
         self,
@@ -2416,11 +2988,14 @@ class _Indexes:
 
         match self.repo.indexer:
             case ProcessIndexer() as process:
-                indexer = replace(
+                indexer = amend(
                     process,
-                    policy=policy,
-                    directories=self.directories,
-                    resumed=resumed if self.recheck is not None else None,
+                    to(
+                        ProcessIndexer,
+                        policy=policy,
+                        directories=self.directories,
+                        resumed=resumed if self.recheck is not None else None,
+                    ),
                 )
             case other:
                 indexer = other
@@ -2440,9 +3015,19 @@ class _Indexes:
         trigger: IndexTrigger = IndexTrigger.AUTOMATIC,
     ) -> _PreparedIndex | EnvironmentFailed:
         if policy is IndexPolicy.EXISTING:
-            return replace(initial, check=DependencyCheck.BEFORE_BUILD)
+            return amend(
+                initial, to(_PreparedIndex, check=DependencyCheck.BEFORE_BUILD)
+            )
         if not self.needed(initial, trigger=trigger):
             return initial
+        return self._rebuilt(initial, policy=policy)
+
+    def _rebuilt(
+        self,
+        initial: _PreparedIndex,
+        *,
+        policy: IndexPolicy,
+    ) -> _PreparedIndex | EnvironmentFailed:
         report("Preparing the tracked worktree for compiler indexing")
         with self.repo.tree.indexing(policy=policy) as prepare:
             check_request()
@@ -2459,10 +3044,13 @@ class _Indexes:
                     updated = self._build(
                         synced.root, selected=selected, policy=policy
                     )
-        return replace(
+        return amend(
             selected,
-            view=updated if updated is not None else self.repo.index.view(),
-            check=DependencyCheck.BEFORE_BUILD,
+            to(
+                _PreparedIndex,
+                view=updated if updated is not None else self.repo.index.view(),
+                check=DependencyCheck.BEFORE_BUILD,
+            ),
         )
 
     @catching(InstallationError)
@@ -2493,39 +3081,32 @@ class _Indexes:
         policy: IndexPolicy,
     ) -> _PreparedIndex | EnvironmentFailed | IndexFailure | IndexPending:
         report("Checking the worktree's compiler index")
+        claiming = self.worker if policy is IndexPolicy.CLAIM else None
+        preparing = self.needs.preparing(
+            trigger, policy=policy, claiming=claiming
+        )
+        match raised(preparing > run):
+            case IndexPending() as pending:
+                return pending
+            case checked:
+                selected = checked.selected
+        match checked.needed:
+            case InstallationError():
+                return INVALID_INSTALLATION
+            case True:
+                pass
+            case _:
+                return checked.ready(policy)
         if (
-            self.worker is not None
-            and policy is IndexPolicy.CLAIM
-            and (
-                active := _claim_status(
-                    self.repo.index, worker=self.worker
-                ).activity
-            )
-        ):
-            return IndexPending(activity=active.stage)
-        selected = self.selection(DependencyCheck.BEFORE_BUILD)
-        if (
-            self.worker is not None
-            and policy is IndexPolicy.CLAIM
+            claiming is not None
             and self.repo.indexers == Detect()
             and selected.plan.commands
         ):
-            match _validated(
-                catching(InstallationError)(self.needed)(
-                    selected, trigger=trigger
-                )
-            ):
-                case EnvironmentFailed() as problem:
-                    return problem
-                case False:
-                    return selected
-                case _:
-                    pass
             return _prepare_claim(
-                self, self.worker, selected=selected, trigger=trigger
+                self, claiming, selected=selected, trigger=trigger
             )
         return _validated(
-            self.build_index(selected, trigger=trigger, policy=policy)
+            catching(InstallationError)(self._rebuilt)(selected, policy=policy)
         )
 
     def for_claim(self) -> _PreparedIndex | EnvironmentFailed | IndexProblem:
@@ -2586,7 +3167,7 @@ class _Indexes:
             "unrelated symbols. Declare any missing reads explicitly. After fixing "
             "the compiler, run retry_index."
         )
-        return replace(current, warning=warning)
+        return amend(current, to(_PreparedIndex, warning=warning))
 
     def changed_attempt(
         self,
@@ -2638,10 +3219,18 @@ class _Indexes:
         check: DependencyCheck,
         indexing: Callable[[], AbstractContextManager[None]],
     ) -> _KeyInputs:
-        workspace = _Workspace(repo=self.repo)
         with indexing():
-            initial = self.selection(check)
-            built = self.build_index(initial, policy=policy)
+            checked = value(self.needs.checking(check, policy=policy) > run)
+            initial = checked.selected
+            match checked.needed:
+                case InstallationError() as error:
+                    built = Err(error)
+                case True:
+                    built = catching(InstallationError)(self._rebuilt)(
+                        initial, policy=policy
+                    )
+                case _:
+                    built = Ok(checked.ready(policy))
         match _validated(built):
             case EnvironmentFailed() as failure:
                 return _KeyInputs(
@@ -2651,11 +3240,12 @@ class _Indexes:
                     check=check,
                 )
             case selected:
-                _ = workspace.refreshed(
-                    self.repo.checkout.status(),
+                refreshing = _refreshed_now(
+                    self.repo,
                     view=selected.view,
                     collection=selected.reads.collection,
                 )
+                _ = raised(refreshing > run)
                 return _KeyInputs(
                     reads=selected.reads,
                     plan=selected.plan,
@@ -2700,20 +3290,6 @@ class _Repository(ABC):
     def _workspace(self) -> _Workspace:
         return _Workspace(repo=self)
 
-    def _snapshot(
-        self,
-        since: Since | None,
-        *,
-        sources: _Sources,
-        prepared: _Verification,
-        directories: DirectoryReads | None = None,
-    ) -> Snapshot | KeyingRefused:
-        snapshots = _Snapshots(
-            repo=self, tracked=sources.reads.tracked, directories=directories
-        )
-        captured = snapshots.keys(since, sources=sources, prepared=prepared)
-        return _validated(captured)
-
     @property
     def _edits(self) -> _Edits:
         return _Edits(repo=self)
@@ -2735,9 +3311,7 @@ class _Repository(ABC):
         )
 
     def refresh(self) -> Refresh:
-        return self._workspace.refreshed(
-            self.checkout.status(), view=self.index.view()
-        )
+        return raised(_refresh(self) > run)
 
     def claim(self, agent: Identity, *, request: ClaimRequest) -> ClaimResult:
         for _ in range(2):
@@ -2746,11 +3320,12 @@ class _Repository(ABC):
                     if prepared.warning:
                         report(prepared.warning)
                 case IndexPending() as pending:
-                    return replace(
-                        _NOTHING, pending=pending, error=str(pending)
+                    return amend(
+                        _NOTHING,
+                        to(ClaimResult, pending=pending, error=str(pending)),
                     )
                 case failure:
-                    return replace(_NOTHING, error=str(failure))
+                    return amend(_NOTHING, to(ClaimResult, error=str(failure)))
             report("Resolving the claim against the current graph and holds")
             match _resolve_claim(
                 self, agent, request=request, prepared=prepared
@@ -2759,7 +3334,7 @@ class _Repository(ABC):
                     report("The compiler index changed. Checking the new index")
                 case result:
                     return result.value
-        return replace(_NOTHING, error=str(GraphChanged()))
+        return amend(_NOTHING, to(ClaimResult, error=str(GraphChanged())))
 
     def renew(self, agent: AgentName) -> int:
         return self.holds.renew(agent, renewable=renewable)
@@ -2770,7 +3345,7 @@ class _Repository(ABC):
         *,
         symbols: Iterable[SymbolId] = (),
     ) -> int:
-        selected = FrozenOrderedSet(symbols)
+        selected = FrozenOrderedSet.of(symbols)
         if not selected:
             return self.holds.release(agent, revise=dropped)
         match self._workspace.snapshot():
@@ -2820,7 +3395,7 @@ class _Repository(ABC):
         *,
         kinds: Iterable[EdgeKind] | None = None,
     ) -> FrozenList[Edge]:
-        return FrozenList(
+        return FrozenList.of(
             self._workspace.current().edges_to(symbol, kinds=kinds)
         )
 
@@ -2830,7 +3405,7 @@ class _Repository(ABC):
         *,
         kinds: Iterable[EdgeKind] | None = None,
     ) -> FrozenList[Edge]:
-        return FrozenList(
+        return FrozenList.of(
             self._workspace.current().edges_from(symbol, kinds=kinds)
         )
 
@@ -2879,8 +3454,8 @@ class _ClaimGraph:
         ):
             return _Workspace(repo=self.repo)
         path = shared.path.with_name("claim-resolution.zst")
-        cached = replace(graph, claim_cache=path)
-        return _Workspace(repo=replace(self.repo, graph=cached))
+        cached = amend(graph, to(GraphStore, claim_cache=path))
+        return _Workspace(repo=amend(self.repo, to(Librarian, graph=cached)))
 
     def _repository(self, index: IndexFiles) -> Librarian:
         match self.repo.indexer:
@@ -2895,7 +3470,13 @@ class _ClaimGraph:
                 return self.repo
         if cache is None:
             return self.repo
-        return replace(self.repo, index=replace(index, claim_sources=cache))
+        return amend(
+            self.repo,
+            to(
+                Librarian,
+                index=amend(index, to(IndexFiles, claim_sources=cache)),
+            ),
+        )
 
     def prepare(self) -> Preparation:
         match self.repo.index:
@@ -2919,13 +3500,15 @@ class _ClaimGraph:
 
     @catching(_SupersededClaimError)
     def _attempt(self, index: IndexFiles) -> Preparation:
-        return replace(self, repo=self._repository(index)).build()
+        return amend(
+            self, to(_ClaimGraph, repo=self._repository(index))
+        ).build()
 
     def _recheck(self, taken: BuildSources) -> None:
         checkout = self.repo.checkout
         if (
             taken.commit != checkout.head_commit()
-            or taken.tracked != FrozenOrderedSet(checkout.tracked_files())
+            or taken.tracked != FrozenOrderedSet.of(checkout.tracked_files())
         ):
             raise _SupersededClaimError
         paths = (
@@ -3053,13 +3636,15 @@ class Librarian(_Repository):
     ) -> Preparation:
         return _ClaimGraph(repo=self, trigger=trigger).prepare()
 
-    def index_status(self) -> IndexStatus:
-        return _claim_status(self.index, worker=self.claim_worker)
+    def index_status(self) -> Effect[IndexStatus, OSError]:
+        return self.index.reading_status() >> worker_status(
+            worker=self.claim_worker
+        )
 
     def symbols(self, path_text: str) -> FrozenList[Symbol]:
         match parse_path(path_text), self.checkout.read(path_text):
             case RepoPath() as found, bytes() as data:
-                return FrozenList(extract(found, source=data).values())
+                return FrozenList.of(extract(found, source=data).values())
             case _:
                 return FrozenList()
 
@@ -3141,8 +3726,8 @@ class Librarian(_Repository):
                 synced=sources.graph.root,
                 plan=prepared.plan,
                 check=inputs.check,
-                snapshot=partial(
-                    self._snapshot,
+                snapshot=_Capture(
+                    repo=self,
                     sources=sources,
                     prepared=prepared,
                     directories=directories,
@@ -3150,18 +3735,7 @@ class Librarian(_Repository):
             )
 
     def keys(self, *, since: Since | None = None) -> Snapshot | KeyingRefused:
-        reads = self._workspace.config_reads()
-        prepared = _Verification(
-            plan=_index_plan(self.indexers, reads=reads),
-            collection=reads.collection,
-        )
-        state = self.index.view().state
-        with self._workspace.sources(state, reads=reads) as sources:
-            return self._snapshot(
-                since,
-                sources=sources,
-                prepared=prepared,
-            )
+        return raised(reading_keys(self, since=since) > run)
 
     def check_write(self, request: WriteRequest) -> Decision | None:
         mounted = InstalledFiles(self.index.mounted_dependencies())
@@ -3188,7 +3762,7 @@ class Librarian(_Repository):
             worktree=worktree,
             base=self._workspace.base(),
         )
-        proposals = FrozenList(self._edits.staged())
+        proposals = FrozenList.of(self._edits.staged())
         change = combined(proposals)
         return self._edits.gate(author, change=change, notify=notify)
 
@@ -3256,17 +3830,17 @@ def affected(
             depth=depth,
         )
 
-    initial = start_walk(FrozenList(symbols), depth=depth)
+    initial = start_walk(FrozenList.of(symbols), depth=depth)
     walks = accumulate(repeat(None), advance, initial=initial)
     result = next(walk for walk in walks if not walk.frontier)
     return Impact(
         reach=result.reached,
-        tests=FrozenOrderedDict(
+        tests=FrozenOrderedDict.of_pairs(
             (test, cases)
             for test, cases in inventory.units.items()
             if test in result.seen
         ),
-        candidates=FrozenList(sorted(result.seen & candidates)),
+        candidates=FrozenList.of(sorted(result.seen & candidates)),
         collection=inventory.report,
     )
 
@@ -3284,14 +3858,16 @@ def collection_snapshot(
         case _:
             pass
     tree = file_tree(
-        FrozenList(
+        FrozenList.of(
             path
             for path in paths
             if str(path) not in status.untracked
             or not (is_bytecode(path) or PYTEST_CACHE in path.parts)
         )
     )
-    noticed = replace(status, tracked=status.tracked | status.untracked)
+    noticed = amend(
+        status, to(WorktreeStatus, tracked=status.tracked | status.untracked)
+    )
     digests = FrozenOrderedDict.of(checkout.digests(tree, status=noticed))
     if (expected is not None and digests != expected.project_files) or not (
         tree_id := tree_ids(digests).get(ROOT)
@@ -3356,7 +3932,7 @@ def record_collection(
     current = (
         inventory
         if inventory.snapshot == collection_snapshot(librarian.checkout)
-        else replace(inventory, snapshot=STALE_SNAPSHOT)
+        else amend(inventory, to(RunnerInventory, snapshot=STALE_SNAPSHOT))
     )
     save_inventory(path, inventory=current)
 
@@ -3470,6 +4046,18 @@ _NOTHING: Final = ClaimResult(
 )
 
 
+def _planning(
+    indexers: Indexing,
+    *,
+    reads: ConfigReads,
+) -> OrderedSet[RepoPath]:
+    match indexers:
+        case Disabled() | Commands():
+            return reads.collecting()
+        case _:
+            return reads.collecting() | DETECTION_SETTINGS
+
+
 def _index_plan(indexers: Indexing, *, reads: ConfigReads) -> IndexPlan:
     project = project_name(
         manifest.name if (manifest := reads.project) is not None else None
@@ -3496,7 +4084,7 @@ def _index_stale(
         built,
         source=IndexSource(
             commands=plan.commands,
-            changed=FrozenList(changed) if changed is not None else None,
+            changed=FrozenList.of(changed) if changed is not None else None,
         ),
     )
 
@@ -3508,8 +4096,8 @@ def _sources(
 ) -> Iterator[tuple[str, RepoPath]]:
     tracked_files = checkout.tracked_files(status=checkout.status())
     input_graphed = graphed(tracked_files)
-    tracked = FrozenOrderedSet(input_graphed)
-    for filename in FrozenOrderedSet(code.co_filename for code in codes):
+    tracked = FrozenOrderedSet.of(input_graphed)
+    for filename in FrozenOrderedSet.of(code.co_filename for code in codes):
         relative = checkout.relative(Path(filename))
         if relative is not None and relative in tracked:
             match parse_path(relative):
@@ -3543,8 +4131,8 @@ def _data(
     opened: Iterable[Path],
 ) -> Iterator[tuple[Path, RepoPath]]:
     tracked_files = checkout.tracked_files(status=checkout.status())
-    tracked = FrozenOrderedSet(tracked_files)
-    for filename in FrozenOrderedSet(opened):
+    tracked = FrozenOrderedSet.of(tracked_files)
+    for filename in FrozenOrderedSet.of(opened):
         if path := _datum(checkout, tracked=tracked, filename=filename):
             yield filename, path
 
@@ -3557,7 +4145,7 @@ def _ran(
     input_ran_by = ran_by(
         found.started, starts=_starts(codes, sources=found.sources)
     )
-    return FrozenOrderedSet(input_ran_by)
+    return FrozenOrderedSet.of(input_ran_by)
 
 
 def _data_opened(
@@ -3586,7 +4174,7 @@ def _case(
             return UnknownTest(test=test)
         case symbol:
             ran = _ran(run.codes, found=found)
-            opened = FrozenOrderedSet(_data_opened(run.opened, found=found))
+            opened = FrozenOrderedSet.of(_data_opened(run.opened, found=found))
             return CaseRecording(
                 test=test,
                 case=run.case,
@@ -3607,7 +4195,9 @@ def _module(
             return UnknownModule(path=path)
         case module, symbol:
             ran = _ran(module.codes, found=found)
-            opened = FrozenOrderedSet(_data_opened(module.opened, found=found))
+            opened = FrozenOrderedSet.of(
+                _data_opened(module.opened, found=found)
+            )
             return ModuleRecording(
                 path=path,
                 body=body_of(symbol),
@@ -3635,26 +4225,26 @@ def _recording(
     modules = (each for each in runs.modules if each.path == test)
     match _module(next(modules, None), path=path, found=found):
         case UnknownModule() as unknown:
-            return FrozenList((unknown,))
+            return FrozenList(unknown)
         case module:
             pass
-    cases = FrozenList(
+    cases = FrozenList.of(
         _case(run, path=path, found=found)
         for run in runs.cases
         if run.path == test
     )
-    return FrozenList((
+    return FrozenList(
         Recording(
             test=path,
             content=content,
             commit=found.commit,
             module=module,
-            cases=FrozenList(
+            cases=FrozenList.of(
                 each for each in cases if isinstance(each, CaseRecording)
             ),
         ),
         *(each for each in cases if not isinstance(each, CaseRecording)),
-    ))
+    )
 
 
 def recorded(librarian: Librarian, *, runs: SessionRuns) -> RunRecordings:
@@ -3666,15 +4256,15 @@ def recorded(librarian: Librarian, *, runs: SessionRuns) -> RunRecordings:
         case head:
             commit = Commit(head)
     checkout = librarian.checkout
-    codes = FrozenList((
+    codes = FrozenList(
         *(code for each in runs.modules for code in each.codes),
         *(code for each in runs.cases for code in each.codes),
-    ))
-    sources = FrozenOrderedDict(_sources(checkout, codes=codes))
-    tests = FrozenOrderedSet(each.path for each in runs.cases)
-    symbols = FrozenList(
+    )
+    sources = FrozenOrderedDict.of_pairs(_sources(checkout, codes=codes))
+    tests = FrozenOrderedSet.of(each.path for each in runs.cases)
+    symbols = FrozenList.of(
         symbol
-        for path in FrozenOrderedSet(sources.values())
+        for path in FrozenOrderedSet.of(sources.values())
         for symbol in librarian.symbols(str(path))
     )
     held = declared(symbols)
@@ -3685,24 +4275,26 @@ def recorded(librarian: Librarian, *, runs: SessionRuns) -> RunRecordings:
             (path for each in runs.cases for path in each.opened),
         ),
     )
-    data = FrozenOrderedDict(input_data)
+    data = FrozenOrderedDict.of_pairs(input_data)
     found = Recorded(
         commit=commit,
         started=started(held, starts=_starts(codes, sources=sources)),
-        symbols=FrozenOrderedDict((symbol.id, symbol) for symbol in symbols),
+        symbols=FrozenOrderedDict.of_pairs(
+            (symbol.id, symbol) for symbol in symbols
+        ),
         sources=sources,
         data=data,
     )
-    results = FrozenList(
+    results = FrozenList.of(
         each
         for test in tests
         for each in _recording(librarian, test=test, runs=runs, found=found)
     )
     return RunRecordings(
-        recordings=FrozenList(
+        recordings=FrozenList.of(
             each for each in results if isinstance(each, Recording)
         ),
-        unrecorded=FrozenList(
+        unrecorded=FrozenList.of(
             each for each in results if not isinstance(each, Recording)
         ),
     )
@@ -3720,3 +4312,33 @@ def record_run(
 ) -> None:
     librarian.graph.record(run, recordings=recordings)
     share_run(librarian, run=run)
+
+
+@do
+def reading_keys(
+    librarian: Librarian,
+    *,
+    since: Since | None = None,
+) -> Steps[Snapshot | KeyingRefused, OSError | Malformed]:
+    reads = ConfigReads(
+        librarian.checkout.contents,
+        tracked=librarian.checkout.tracked_files(),
+    )
+    planning = _planning(librarian.indexers, reads=reads)
+    _ = yield from _tracked_loaded(planning, repo=librarian, reads=reads)
+    prepared = _Verification(
+        plan=_index_plan(librarian.indexers, reads=reads),
+        collection=reads.collection,
+    )
+    view = yield from librarian.index.viewing()
+    with librarian.graph.pinned() as graph:
+        sources = _Sources(
+            index=view.state,
+            graph=graph,
+            checkout=librarian.checkout,
+            reads=reads,
+        )
+        found = yield from _snapshot(
+            librarian, since, sources=sources, prepared=prepared
+        )
+    return found

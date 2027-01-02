@@ -159,7 +159,7 @@ from std.collections import FrozenList, OrderedSequence
 
 
 def snapshot(rows: OrderedSequence[int]) -> OrderedSequence[int]:
-    return FrozenList(reversed(rows))
+    return FrozenList.of(reversed(rows))
 ```
 
 ## `immutable-literals`
@@ -179,7 +179,7 @@ from std.collections import FrozenList, OrderedSequence
 
 
 def defaults() -> OrderedSequence[int]:
-    return FrozenList((1,))
+    return FrozenList(1)
 ```
 
 ## `init-populate-iterate-dict`
@@ -204,7 +204,7 @@ from std.collections import FrozenOrderedDict
 
 
 def inventory(keys: Iterable[str]) -> Iterator[str]:
-    lengths = FrozenOrderedDict((key, len(key)) for key in keys)
+    lengths = FrozenOrderedDict.of_pairs((key, len(key)) for key in keys)
     return (f"{key} has {size} letters" for key, size in lengths.items())
 ```
 
@@ -229,7 +229,7 @@ from std.collections import FrozenOrderedSet, OrderedSet
 
 
 def tags(rows: Iterable[Iterable[str]]) -> OrderedSet[str]:
-    return FrozenOrderedSet(tag for row in rows for tag in row)
+    return FrozenOrderedSet.of(tag for row in rows for tag in row)
 ```
 
 ## `mapping-merge`
@@ -277,7 +277,7 @@ from std.collections import FrozenOrderedSet, OrderedSet
 
 
 def unique(rows: Iterable[str]) -> OrderedSet[str]:
-    return FrozenOrderedSet(rows)
+    return FrozenOrderedSet.of(rows)
 ```
 
 ## `parameters-are-not-mutated`
@@ -297,7 +297,7 @@ from std.collections import FrozenList, OrderedSequence
 
 
 def with_tag(tags: OrderedSequence[str]) -> OrderedSequence[str]:
-    return FrozenList((*tags, "reviewed"))
+    return FrozenList(*tags, "reviewed")
 ```
 
 ## `repeated-dict-key-assignment`
@@ -317,7 +317,7 @@ from std.collections import FrozenOrderedDict, OrderedMapping
 
 
 def normalized(fields: OrderedMapping[str, str]) -> OrderedMapping[str, str]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (name, value.strip()) for name, value in fields.items()
     )
 ```
@@ -344,7 +344,7 @@ Passes:
 ```python
 from typing import final
 
-from std.record import record, replace
+from std.record import amend, record, to
 
 
 @final
@@ -354,7 +354,7 @@ class Order:
 
 
 def charged(order: Order, fee: int) -> Order:
-    return replace(order, total=order.total + fee)
+    return amend(order, to(Order, total=order.total + fee))
 ```
 
 ## `return-concrete`
@@ -399,7 +399,7 @@ from std.collections import FrozenList, OrderedSequence
 
 
 def incremented(values: Iterable[int]) -> OrderedSequence[int]:
-    return FrozenList(value + 1 for value in values)
+    return FrozenList.of(value + 1 for value in values)
 ```
 
 ## `variadic-tuple`
@@ -417,7 +417,7 @@ from std.collections import FrozenList, OrderedSequence
 
 
 def selected(rows: OrderedSequence[int]) -> OrderedSequence[int]:
-    return FrozenList(row for row in rows if row > 0)
+    return FrozenList.of(row for row in rows if row > 0)
 ```
 
 ## `verbose-dict-update`
@@ -441,7 +441,7 @@ from std.collections import FrozenOrderedDict, OrderedMapping
 
 
 def lengths(keys: Iterable[str]) -> OrderedMapping[str, int]:
-    return FrozenOrderedDict((name, len(name)) for name in keys)
+    return FrozenOrderedDict.of_pairs((name, len(name)) for name in keys)
 ```
 
 ## `bind-in-the-test`
@@ -1488,7 +1488,7 @@ Passes:
 ```python
 from typing import final
 
-from std.record import record, replace
+from std.record import amend, record, to
 
 
 @final
@@ -1498,7 +1498,7 @@ class Ticket:
 
 
 def marked(ticket: Ticket, label: str) -> Ticket:
-    return replace(ticket, label=label)
+    return amend(ticket, to(Ticket, label=label))
 ```
 
 ## `bool-numeric-triple-guard`
@@ -2270,7 +2270,7 @@ Passes:
 ```python
 from typing import final
 
-from std.record import record, replace
+from std.record import amend, record, to
 
 
 @final
@@ -2280,7 +2280,7 @@ class Order:
 
 
 def charged(order: Order, fee: int) -> Order:
-    return replace(order, total=order.total + fee)
+    return amend(order, to(Order, total=order.total + fee))
 ```
 
 ## `redundant-coerce-to-str`
@@ -2965,7 +2965,7 @@ from std.collections import FrozenList
 
 
 def total_and_count(rows: Iterable[int]) -> tuple[int, int]:
-    values = FrozenList(rows)
+    values = FrozenList.of(rows)
     return sum(values), len(values)
 ```
 
@@ -3115,7 +3115,7 @@ from std.collections import FrozenList, OrderedMapping, OrderedSequence
 
 
 def keys(index: OrderedMapping[str, int]) -> OrderedSequence[str]:
-    return FrozenList(index)
+    return FrozenList.of(index)
 ```
 
 ## `list-map-filter`
@@ -3136,7 +3136,7 @@ from std.collections import FrozenList, OrderedSequence
 
 
 def labels(values: Iterable[int]) -> OrderedSequence[str]:
-    return FrozenList(str(value) for value in values if value > 0)
+    return FrozenList.of(str(value) for value in values if value > 0)
 ```
 
 ## `manual-dict-counter-if-else`
@@ -3208,7 +3208,7 @@ from std.collections import FrozenList, OrderedSequence
 
 
 def ordered(names: Iterable[str]) -> OrderedSequence[str]:
-    return FrozenList(sorted(name.strip() for name in names))
+    return FrozenList.of(sorted(name.strip() for name in names))
 ```
 
 ## `none-continue-in-loop`
@@ -3319,7 +3319,7 @@ LABELS: Final = FrozenOrderedDict.of({1: "open", 2: "closed"})
 
 
 def labels(codes: Iterable[int]) -> OrderedSequence[str]:
-    return FrozenList(
+    return FrozenList.of(
         label for code in codes if (label := LABELS.get(code)) is not None
     )
 ```
@@ -3339,7 +3339,7 @@ from std.collections import FrozenList, OrderedMapping, OrderedSequence
 
 
 def sorted_names(amounts: OrderedMapping[str, int]) -> OrderedSequence[str]:
-    return FrozenList(sorted(amounts))
+    return FrozenList.of(sorted(amounts))
 ```
 
 ## `sorted-key-indexed-dict-comprehension`
@@ -3358,7 +3358,7 @@ from std.collections import FrozenOrderedDict, OrderedMapping
 
 def ordered(values: OrderedMapping[str, int]) -> OrderedMapping[str, int]:
     pairs = sorted(values.items())
-    return FrozenOrderedDict(pairs)
+    return FrozenOrderedDict.of_pairs(pairs)
 ```
 
 ## `sorted-list-comprehension-wrap`
@@ -3378,7 +3378,7 @@ from std.collections import FrozenList, OrderedSequence
 
 
 def ranked(words: Iterable[str]) -> OrderedSequence[int]:
-    return FrozenList(sorted(len(word) for word in words))
+    return FrozenList.of(sorted(len(word) for word in words))
 ```
 
 ## `stateless-fields`
@@ -3523,7 +3523,7 @@ def missing(
     required: Iterable[str],
     present: OrderedSet[str],
 ) -> OrderedSequence[str]:
-    return FrozenList(item for item in required if item not in present)
+    return FrozenList.of(item for item in required if item not in present)
 ```
 
 ## `zip-pairs-by-position`

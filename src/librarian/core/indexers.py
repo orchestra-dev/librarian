@@ -39,39 +39,34 @@ class Commands:
 type Indexing = Detect | Disabled | Commands
 
 
-PYTHON_SOURCES: Final = FrozenOrderedSet[str]((".py", ".pyi"))
+PYTHON_SOURCES: Final = FrozenOrderedSet[str](".py", ".pyi")
 TSCONFIG: Final = "tsconfig.json"
 UV_LOCK: Final = "uv.lock"
 PYPROJECT: Final = "pyproject.toml"
-ENVIRONMENT_INPUTS: Final = FrozenOrderedSet((
-    UV_LOCK,
-    PYPROJECT,
-    "uv.toml",
-    ".python-version",
-))
-PYTHON_RESOLUTION: Final = FrozenOrderedSet[str]((
-    "uv.toml",
-    "pyrightconfig.json",
-    "py.typed",
-))
-SCRIPT_RESOLUTION: Final = FrozenOrderedSet[str]((
+ENVIRONMENT_INPUTS: Final = FrozenOrderedSet(
+    UV_LOCK, PYPROJECT, "uv.toml", ".python-version"
+)
+PYTHON_RESOLUTION: Final = FrozenOrderedSet[str](
+    "uv.toml", "pyrightconfig.json", "py.typed"
+)
+SCRIPT_RESOLUTION: Final = FrozenOrderedSet[str](
     "tsconfig*.json",
     "jsconfig*.json",
     "package.json",
     "package-lock.json",
     "pnpm-lock.yaml",
     "yarn.lock",
-))
-CARGO_RESOLUTION: Final = FrozenOrderedSet[str]((
+)
+CARGO_RESOLUTION: Final = FrozenOrderedSet[str](
     "Cargo.lock",
     "Cargo.toml",
     "rust-toolchain",
     "rust-toolchain.toml",
     ".cargo/config",
     ".cargo/config.toml",
-))
+)
 TSCONFIG_PROJECT: Final = f" {{workdir}}/{TSCONFIG}"
-TYPESCRIPT_SUFFIXES: Final = FrozenOrderedSet((".ts", ".tsx"))
+TYPESCRIPT_SUFFIXES: Final = FrozenOrderedSet(".ts", ".tsx")
 TYPE_ROOTS: Final = "node_modules/@types"
 EVERY_FILE: Final = "**/*"
 UV_RUN: Final = "uv run --frozen --all-packages "
@@ -97,7 +92,7 @@ RUST_INSTALL: Final = (
     f"rustup toolchain install {RUST_TOOLCHAIN} --profile minimal"
     f" --component {RUST_ANALYZER.name} --component rust-src --no-self-update"
 )
-RUST_COMPONENTS: Final = FrozenList((
+RUST_COMPONENTS: Final = FrozenList(
     "rustup",
     "component",
     "list",
@@ -105,14 +100,14 @@ RUST_COMPONENTS: Final = FrozenList((
     RUST_TOOLCHAIN,
     "--installed",
     "--quiet",
-))
+)
 RUST_ANALYZER_VERSION: Final = (
     f"rustup run {RUST_TOOLCHAIN} rust-analyzer --version"
 )
 RUST_SCIP: Final = (
     f"rustup run {RUST_TOOLCHAIN} rust-analyzer scip . --output {{output}}"
 )
-RUST_ARGUMENTS: Final = FrozenList(split(RUST_SCIP))
+RUST_ARGUMENTS: Final = FrozenList.of(split(RUST_SCIP))
 CHECKOUT_LINK: Final = "checkout"
 PYRIGHT_CONFIG: Final = "pyrightconfig.json"
 TYPED_PYTHON: Final = "3.12"
@@ -236,23 +231,16 @@ PYTHON_INDEXER: Final = Indexer(
     runtime=IndexerRuntime.UV,
     resolution=PYTHON_RESOLUTION,
 )
-INDEXERS: Final = FrozenList((
+INDEXERS: Final = FrozenList(
     PYTHON_INDEXER,
     Indexer(
         language="typescript",
         pin=SCIP_TYPESCRIPT,
         setup=FrozenList(),
         command=f"npx --yes {SCIP_TYPESCRIPT} index --output {{output}}",
-        suffixes=FrozenOrderedSet((
-            ".ts",
-            ".tsx",
-            ".mts",
-            ".cts",
-            ".js",
-            ".jsx",
-            ".mjs",
-            ".cjs",
-        )),
+        suffixes=FrozenOrderedSet(
+            ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"
+        ),
         names=FrozenOrderedSet(),
         tsconfig_support=TsconfigSupport.INFER,
         runtime=IndexerRuntime.SYSTEM,
@@ -261,19 +249,19 @@ INDEXERS: Final = FrozenList((
     Indexer(
         language="rust",
         pin=RUST_ANALYZER,
-        setup=FrozenList((RUST_INSTALL,)),
+        setup=FrozenList(RUST_INSTALL),
         command=RUST_SCIP,
-        suffixes=FrozenOrderedSet((".rs",)),
-        names=FrozenOrderedSet(("Cargo.toml",)),
+        suffixes=FrozenOrderedSet(".rs"),
+        names=FrozenOrderedSet("Cargo.toml"),
         tsconfig_support=TsconfigSupport.UNUSED,
         runtime=IndexerRuntime.SYSTEM,
         resolution=CARGO_RESOLUTION,
     ),
-))
+)
 
 
 def rust_installed(output: str) -> bool:
-    components = FrozenOrderedSet(output.splitlines())
+    components = FrozenOrderedSet.of(output.splitlines())
     prefix = RUST_ANALYZER.name + "-"
     return "rust-src" in components and any(
         f"cargo-{host}" in components
@@ -286,7 +274,7 @@ def rust_installed(output: str) -> bool:
 
 
 def wanted(files: OrderedSequence[str]) -> OrderedSequence[Indexer]:
-    return FrozenList(
+    return FrozenList.of(
         indexer
         for indexer in INDEXERS
         if any(indexer.starts_on(path) for path in files)
@@ -321,20 +309,20 @@ def _analyzer_commands() -> Iterator[tuple[FrozenList[str], Indexer]]:
         command = command_for(
             indexer, has_tsconfig=tsconfig, has_uv_lock=uv_lock
         )
-        yield FrozenList(split(command)), indexer
+        yield FrozenList.of(split(command)), indexer
 
 
-ANALYZER_COMMANDS: Final = FrozenOrderedDict(_analyzer_commands())
+ANALYZER_COMMANDS: Final = FrozenOrderedDict.of_pairs(_analyzer_commands())
 
 
 def indexer_pins(commands: Iterable[str]) -> FrozenList[IndexerPin]:
-    tokens = (FrozenList(split(command)) for command in commands)
-    pins = FrozenOrderedSet(
+    tokens = (FrozenList.of(split(command)) for command in commands)
+    pins = FrozenOrderedSet.of(
         indexer.pin
         for command in tokens
         if (indexer := ANALYZER_COMMANDS.get(command)) is not None
     )
-    return FrozenList(pins)
+    return FrozenList.of(pins)
 
 
 def environment_command(
@@ -359,7 +347,7 @@ def pyright_config(
     roots: Iterable[RepoPath] = (),
     files: Iterable[str] = (),
 ) -> PyrightConfig:
-    linked = FrozenOrderedSet((
+    linked = FrozenOrderedSet(
         *(
             str(PurePosixPath(CHECKOUT_LINK) / PurePosixPath(*path.parts))
             for path in roots
@@ -370,14 +358,14 @@ def pyright_config(
             for path in map(PurePosixPath, search_paths)
             if _linked(root, path=path)
         ),
-    ))
+    )
     return PyrightConfig(
         python_version=TYPED_PYTHON,
-        include=FrozenList(
+        include=FrozenList.of(
             str(PurePosixPath(CHECKOUT_LINK) / path) for path in files
         )
-        or FrozenList((CHECKOUT_LINK,)),
-        extra_paths=FrozenList(map(PythonSearchPath, linked)),
+        or FrozenList(CHECKOUT_LINK),
+        extra_paths=FrozenList.of(map(PythonSearchPath, linked)),
     )
 
 
@@ -400,9 +388,9 @@ def typescript_config(
     return TypescriptConfig(
         compiler_options=CompilerOptions(
             allow_js=inferred.allow_js,
-            type_roots=FrozenList((str(root / TYPE_ROOTS),)),
+            type_roots=FrozenList(str(root / TYPE_ROOTS)),
         ),
-        include=FrozenList((str(root / EVERY_FILE),)),
+        include=FrozenList(str(root / EVERY_FILE)),
     )
 
 
@@ -417,21 +405,21 @@ def plan(
     has_tsconfig: TsconfigPresence,
     has_uv_lock: UvLockPresence,
 ) -> IndexPlan:
-    all_files = FrozenList(files)
+    all_files = FrozenList.of(files)
     ready = wanted(all_files)
     environment = environment_command(ready, has_uv_lock=has_uv_lock)
     return IndexPlan(
         project=project,
-        python_files=FrozenList(
+        python_files=FrozenList.of(
             PythonSourcePath(path)
             for path in all_files
             if PYTHON_INDEXER.matches(path)
         ),
-        setup=FrozenList((
+        setup=FrozenList(
             *((UV_SYNC,) if environment else ()),
             *(step for indexer in ready for step in indexer.setup),
-        )),
-        commands=FrozenList(
+        ),
+        commands=FrozenList.of(
             command_for(
                 indexer, has_tsconfig=has_tsconfig, has_uv_lock=has_uv_lock
             )
@@ -462,26 +450,26 @@ def detected(files: OrderedSequence[str], *, project: str) -> IndexPlan:
 
 
 def dependency_identity(dependency: Dependency) -> FrozenList[str]:
-    return FrozenList((
+    return FrozenList(
         DEPENDENCY_INDEX_FORMAT,
         *dependency_plan(dependency.name).commands,
         sha256("\n".join(sorted(dependency.files)).encode()).hexdigest(),
-    ))
+    )
 
 
 def dependency_plan(project: str) -> IndexPlan:
     return IndexPlan(
         project=project,
         setup=FrozenList(),
-        commands=FrozenList((
+        commands=FrozenList(
             command_for(
                 PYTHON_INDEXER,
                 has_tsconfig=TsconfigPresence.PRESENT,
                 has_uv_lock=UvLockPresence.PRESENT,
-            ),
-        )),
+            )
+        ),
         environment=environment_command(
-            FrozenList((PYTHON_INDEXER,)), has_uv_lock=UvLockPresence.PRESENT
+            FrozenList(PYTHON_INDEXER), has_uv_lock=UvLockPresence.PRESENT
         ),
         tsconfig=None,
     )
@@ -491,7 +479,7 @@ def given(commands: Iterable[str], *, project: str) -> IndexPlan:
     return IndexPlan(
         project=project,
         setup=FrozenList(),
-        commands=FrozenList(commands),
+        commands=FrozenList.of(commands),
         environment=None,
         tsconfig=None,
     )

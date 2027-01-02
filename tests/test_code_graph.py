@@ -91,17 +91,17 @@ CHECK: Final = "tests/test_run.py::test_run"
 MOUNTED: Final = "@deps/six.py::b"
 DATA_MAP: Final = MapData(
     groups=FrozenList(),
-    symbols=FrozenList((
+    symbols=FrozenList(
         _symbol(SAVE),
         _symbol(RUN),
         _symbol(STEP, kind="class"),
         _symbol(LOAD),
         _symbol(CHECK, role=MapRole.TEST_CANDIDATE),
         _symbol(MOUNTED),
-    )),
+    ),
     changes=FrozenList(),
     tests=FrozenList(),
-    relationships=FrozenList((
+    relationships=FrozenList(
         _uses(RUN, STEP),
         _uses(RUN, LOAD),
         _uses(RUN, LOAD, evidence="scip · type"),
@@ -114,13 +114,13 @@ DATA_MAP: Final = MapData(
         _uses(RUN, MOUNTED),
         _uses("Check 1", RUN),
         _uses(RUN, "pyproject.toml"),
-    )),
-    limitations=FrozenList(("stale",)),
-    packages=FrozenList((
+    ),
+    limitations=FrozenList("stale"),
+    packages=FrozenList(
         MapPackage(name="root", root=""),
         MapPackage(name="app", root="app"),
         MapPackage(name="library", root="lib"),
-    )),
+    ),
 )
 MEASURED: Final = FrozenOrderedDict.of({
     RUN: _tokens(10),
@@ -144,7 +144,7 @@ def _link(source: int, target: int, **kinds: int) -> GraphLink:
 
 def test_files_fold_symbols_links_and_counts() -> None:
     graph = _graph(Level.FILE)
-    assert graph.nodes == FrozenList((
+    assert graph.nodes == FrozenList(
         GraphNode(
             id=GraphNodeId("app/src/run.py"),
             kind="file",
@@ -189,67 +189,64 @@ def test_files_fold_symbols_links_and_counts() -> None:
             counts=FrozenOrderedDict.of({TESTS: _tokens(8)}),
             scores=FrozenOrderedDict.of({"size": 4.0}),
         ),
-    ))
-    assert graph.links == FrozenList((
+    )
+    assert graph.links == FrozenList(
         _link(0, 1, call=2, type=1),
         _link(1, 2, call=1),
         _link(2, 1, declaration=1),
         _link(3, 0, call=1),
-    ))
-    assert graph.cycles == FrozenList((FrozenList((1, 2)),))
+    )
+    assert graph.cycles == FrozenList(FrozenList(1, 2))
 
 
 def test_the_graph_names_what_a_viewer_can_reweigh() -> None:
     graph = _graph(Level.FILE)
     assert graph.level is Level.FILE
-    assert graph.measures == FrozenList((TOKENS, LINES, *BUILT_IN))
-    assert graph.categories == FrozenList((TESTS, DATA, CODE))
+    assert graph.measures == FrozenList(TOKENS, LINES, *BUILT_IN)
+    assert graph.categories == FrozenList(TESTS, DATA, CODE)
     assert graph.scales == SIZE.scales
-    assert graph.limitations == FrozenList(("stale",))
+    assert graph.limitations == FrozenList("stale")
 
 
 def test_symbols_keep_their_kind_and_their_own_recursion() -> None:
     graph = _graph(Level.SYMBOL)
-    assert FrozenList(
+    assert FrozenList.of(
         (node.id, node.kind, node.file) for node in graph.nodes
     ) == (
-        FrozenList((
+        FrozenList(
             (RUN, "function", "app/src/run.py"),
             (STEP, "class", "app/src/run.py"),
             (LOAD, "function", "lib/load.py"),
             (SAVE, "function", "lib/save.py"),
             (CHECK, "function", "tests/test_run.py"),
-        ))
+        )
     )
     assert _link(3, 3, call=1) in graph.links
     assert _link(0, 1, call=1) in graph.links
-    assert graph.cycles == FrozenList((FrozenList((2, 3)),))
-    assert FrozenList(node.cycle for node in graph.nodes) == FrozenList((
-        None,
-        None,
-        0,
-        0,
-        None,
-    ))
+    assert graph.cycles == FrozenList(FrozenList(2, 3))
+    assert FrozenList.of(node.cycle for node in graph.nodes) == FrozenList(
+        None, None, 0, 0, None
+    )
 
 
 def test_packages_fold_by_the_innermost_root() -> None:
     graph = _graph(Level.PACKAGE)
-    assert FrozenList(
+    assert FrozenList.of(
         (node.id, node.kind, node.file, node.package, node.symbols)
         for node in graph.nodes
-    ) == FrozenList((
+    ) == FrozenList(
         ("app", "package", "app", "app", 2),
         ("library", "package", "lib", "library", 2),
         ("root", "package", "", "root", 1),
-    ))
-    assert graph.links == FrozenList((
-        _link(0, 1, call=2, type=1),
-        _link(2, 0, call=1),
-    ))
+    )
+    assert graph.links == FrozenList(
+        _link(0, 1, call=2, type=1), _link(2, 0, call=1)
+    )
     assert not graph.cycles
-    assert FrozenList((node.counts, node.scores) for node in graph.nodes) == (
-        FrozenList((
+    assert FrozenList.of(
+        (node.counts, node.scores) for node in graph.nodes
+    ) == (
+        FrozenList(
             (
                 FrozenOrderedDict.of({CODE: _tokens(15)}),
                 FrozenOrderedDict.of({"size": 15.0}),
@@ -265,28 +262,27 @@ def test_packages_fold_by_the_innermost_root() -> None:
                 FrozenOrderedDict.of({TESTS: _tokens(8)}),
                 FrozenOrderedDict.of({"size": 4.0}),
             ),
-        ))
+        )
     )
 
 
 def test_the_profile_chooses_which_files_stay_out() -> None:
-    profile = Profile(ignore=FrozenList((Glob("lib/**"), Glob("tests/**"))))
+    profile = Profile(ignore=FrozenList(Glob("lib/**"), Glob("tests/**")))
     graph = _graph(Level.FILE, profile=profile)
-    assert FrozenList(node.id for node in graph.nodes) == FrozenList((
-        "@deps/six.py",
-        "app/src/run.py",
-    ))
-    assert graph.links == FrozenList((_link(1, 0, call=1),))
+    assert FrozenList.of(node.id for node in graph.nodes) == FrozenList(
+        "@deps/six.py", "app/src/run.py"
+    )
+    assert graph.links == FrozenList(_link(1, 0, call=1))
     assert graph.scales == DEFAULT_PROFILE.scales
 
 
 def test_a_file_outside_every_package_has_none() -> None:
     data = MapData(
         groups=FrozenList(),
-        symbols=FrozenList((_symbol("a.py::f"),)),
+        symbols=FrozenList(_symbol("a.py::f")),
         changes=FrozenList(),
         tests=FrozenList(),
-        packages=FrozenList((MapPackage(name="app", root="app"),)),
+        packages=FrozenList(MapPackage(name="app", root="app")),
     )
     graph = code_graph(
         data,
@@ -294,25 +290,23 @@ def test_a_file_outside_every_package_has_none() -> None:
         profile=SIZE,
         level=Level.FILE,
     )
-    assert FrozenList(
+    assert FrozenList.of(
         (node.package, node.counts, node.scores) for node in graph.nodes
     ) == FrozenList((
-        (
-            "",
-            FrozenOrderedDict.of({CODE: FrozenOrderedDict[str, int]()}),
-            FrozenOrderedDict.of({"size": 0.0}),
-        ),
+        "",
+        FrozenOrderedDict.of({CODE: FrozenOrderedDict[str, int]()}),
+        FrozenOrderedDict.of({"size": 0.0}),
     ))
 
 
 def _links(
     *pairs: tuple[int, int],
 ) -> OrderedMapping[int, FrozenOrderedSet[int]]:
-    sources = FrozenOrderedSet(source for source, _ in pairs)
-    return FrozenOrderedDict(
+    sources = FrozenOrderedSet.of(source for source, _ in pairs)
+    return FrozenOrderedDict.of_pairs(
         (
             source,
-            FrozenOrderedSet(
+            FrozenOrderedSet.of(
                 target for start, target in pairs if start == source
             ),
         )
@@ -333,10 +327,8 @@ def test_cycles_are_the_groups_that_reach_themselves() -> None:
         (7, 7),
         (8, 0),
     )
-    assert cycles(links) == FrozenList((
-        FrozenList((1, 2)),
-        FrozenList((3, 4, 5)),
-        FrozenList((7,)),
-    ))
+    assert cycles(links) == FrozenList(
+        FrozenList(1, 2), FrozenList(3, 4, 5), FrozenList(7)
+    )
     assert not cycles(_links((0, 1), (1, 2), (0, 2)))
     assert not cycles(_links())

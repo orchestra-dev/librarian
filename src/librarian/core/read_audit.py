@@ -15,7 +15,7 @@ def uncovered(
     inputs: Iterable[Read | Lookup],
     snapshot: Snapshot,
 ) -> FrozenOrderedSet[RepoPath]:
-    observed = FrozenOrderedSet(opened)
+    observed = FrozenOrderedSet.of(opened)
     if not observed:
         return observed
     selections = (
@@ -23,7 +23,7 @@ def uncovered(
         for read in inputs
         if isinstance(read, Read) and read.aspect is not Aspect.PRESENCE
     )
-    covered = FrozenOrderedSet(
+    covered = FrozenOrderedSet.of(
         file.path
         for selection in selections
         if rooted(selection) is None

@@ -159,7 +159,7 @@ def test_a_node_two_patterns_capture_counts_once() -> None:
 
 
 def test_the_built_in_queries_compile_for_every_grammar() -> None:
-    assert not FrozenList(invalid_queries(BUILT_IN))
+    assert not FrozenList.of(invalid_queries(BUILT_IN))
     assert all(
         sorted(syntax.queries) == sorted(Grammar)
         for syntax in BUILT_IN.values()
@@ -174,7 +174,7 @@ def test_an_invalid_query_names_its_measure_and_grammar() -> None:
         })
     )
     measures = FrozenOrderedDict.of({"broken": broken})
-    match FrozenList(invalid_queries(measures)):
+    match FrozenList.of(invalid_queries(measures)):
         case [InvalidQuery(measure="broken", grammar=Grammar.RUST) as fault]:
             assert str(fault).startswith(
                 "measure broken has no valid rust query: "

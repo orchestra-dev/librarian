@@ -56,7 +56,7 @@ PINS: Final = Pins(
     librarian=Version("0.1.0"),
     python=None,
     interpreter=None,
-    indexers=FrozenList((IndexerPin(name="indexer", version="1"),)),
+    indexers=FrozenList(IndexerPin(name="indexer", version="1")),
     index=NoIndex(),
 )
 BILLING: Final = '''\
@@ -181,7 +181,7 @@ def symbol(text: str) -> SymbolId:
 
 
 def symbols(*texts: str) -> FrozenList[SymbolId]:
-    return FrozenList(map(symbol, texts))
+    return FrozenList.of(map(symbol, texts))
 
 
 def ran_case(
@@ -191,15 +191,15 @@ def ran_case(
     opened: Iterable[RepoPath] = (),
     body: Digest = UNRECORDED_BODY,
 ) -> FrozenList[CaseRecording]:
-    return FrozenList((
+    return FrozenList(
         CaseRecording(
             test=symbol(test),
             case=None,
             body=body,
-            symbols=FrozenOrderedSet(ran),
-            opened=FrozenOrderedSet(opened),
-        ),
-    ))
+            symbols=FrozenOrderedSet.of(ran),
+            opened=FrozenOrderedSet.of(opened),
+        )
+    )
 
 
 def module_ran(
@@ -212,8 +212,8 @@ def module_ran(
     return ModuleRecording(
         path=repo_path(path_text),
         body=body,
-        symbols=FrozenOrderedSet(ran),
-        opened=FrozenOrderedSet(opened),
+        symbols=FrozenOrderedSet.of(ran),
+        opened=FrozenOrderedSet.of(opened),
     )
 
 

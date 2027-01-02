@@ -19,7 +19,7 @@ from tools.measure.paired_results import Check, Results
 
 def outcome(check: str, *, scope: str) -> Results:
     return Results(
-        checks=FrozenList((
+        checks=FrozenList(
             Check(
                 record="check",
                 language="python",
@@ -29,9 +29,9 @@ def outcome(check: str, *, scope: str) -> Results:
                 status="passed",
                 reason=None,
                 findings=FrozenList(),
-            ),
-        )),
-        stages=FrozenList(("passed",)),
+            )
+        ),
+        stages=FrozenList("passed"),
         errors=FrozenList(),
         unrecognized_rows=0,
     )
@@ -74,7 +74,7 @@ def test_same_checks_require_paired_observation_before_compared() -> None:
         load=1.0,
         receipt=None,
         results=results,
-        missing=FrozenList(("raw Boolean findings",)),
+        missing=FrozenList("raw Boolean findings"),
     )
     candidate = Sample(
         status=0,
@@ -82,7 +82,7 @@ def test_same_checks_require_paired_observation_before_compared() -> None:
         load=1.0,
         receipt=None,
         results=results,
-        missing=FrozenList(("receipt coverage",)),
+        missing=FrozenList("receipt coverage"),
     )
 
     assert comparison_gaps(
@@ -95,22 +95,22 @@ def test_same_checks_require_paired_observation_before_compared() -> None:
 def test_summary_explains_coverage_gaps_and_omitted_costs() -> None:
     report = Report(
         edit="example",
-        command=FrozenList(("python", "-I", "direct")),
+        command=FrozenList("python", "-I", "direct"),
         execution=Execution(status=0, seconds=3.0, load=1.0),
         results=outcome("bool-rules", scope="."),
         checkout=Checkout(commit="head", tree="tree", index="tree"),
         boolean_observer_issue="baseline observer exited 2",
         comparison="incomparable",
-        gaps=FrozenList(("Missing test case",)),
+        gaps=FrozenList("Missing test case"),
         candidate_seconds_saved=None,
         project_revision="before-edit",
         runner_revision="baseline",
-        retained_costs=FrozenList(("index",)),
-        omitted_costs=FrozenList(("publish",)),
-        differing_costs=FrozenList(("trace",)),
+        retained_costs=FrozenList("index"),
+        omitted_costs=FrozenList("publish"),
+        differing_costs=FrozenList("trace"),
     )
 
-    assert FrozenList(summary(report).splitlines()) == FrozenList((
+    assert FrozenList.of(summary(report).splitlines()) == FrozenList(
         "example direct QA was incomparable (3.00 s)",
         "Project before-edit ran under Standards baseline.",
         "Boolean observation failed (baseline observer exited 2).",
@@ -119,4 +119,4 @@ def test_summary_explains_coverage_gaps_and_omitted_costs() -> None:
         "Omitted costs include publish.",
         "Differing costs include trace.",
         "- Missing test case",
-    ))
+    )

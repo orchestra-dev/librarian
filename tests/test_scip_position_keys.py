@@ -7,7 +7,7 @@ from librarian.core.indexers import detected
 from librarian.core.keys import Snapshot
 from librarian.core.scip import IndexMeta
 from librarian.core.tree import file_tree
-from librarian.shell.infrastructure.graph import GraphStore
+from librarian.shell.infrastructure.graph import GraphStore, updating
 from tests import position_index
 from tests.position_index import (
     PROBE,
@@ -27,7 +27,7 @@ from tests.test_scip import dependencies, dependents
 
 def _key(root: Path, *, prefix: str, value: int) -> str:
     text = position_index.probe(prefix, value)
-    plan = detected(FrozenList((PROBE,)), project="probe")
+    plan = detected(FrozenList(PROBE), project="probe")
     files = position_index.build(
         root,
         text.encode(),
@@ -37,27 +37,25 @@ def _key(root: Path, *, prefix: str, value: int) -> str:
     assert isinstance(files.built(), IndexMeta)
     index_view = files.view()
     graph = GraphStore.open(root / "graph.db")
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         _ = writer.load_index(index_view.state.stamp, contents=index_view.load)
-    _ = stored(
-        graph, FrozenOrderedDict(((PROBE, text.encode()),)), mtime_ns=value
-    )
+    _ = stored(graph, FrozenOrderedDict((PROBE, text.encode())), mtime_ns=value)
     reopened = GraphStore.open(root / "graph.db")
     caller = symbol("test_probe.py::test_value")
     target = symbol("test_probe.py::expected")
-    assert dependencies(reopened, caller) == FrozenOrderedSet((target,))
-    assert dependents(reopened, target) == FrozenOrderedSet((caller,))
+    assert dependencies(reopened, caller) == FrozenOrderedSet(target)
+    assert dependents(reopened, target) == FrozenOrderedSet(caller)
     return _test_key(reopened, text=text)
 
 
 def _test_key(reopened: GraphStore, *, text: str) -> str:
     path = repo_path(PROBE)
-    tree = file_tree(FrozenList((path,)))
+    tree = file_tree(FrozenList(path))
     view = RecordedRepo(graph=reopened, tree=tree).graph_of()
     snapshot = Snapshot(
         tree=tree,
         graph=view,
-        files=FrozenOrderedDict(((path, written(text)),)),
+        files=FrozenOrderedDict((path, written(text))),
         pins=PINS,
     )
     test = entry(view.by_id, symbol("test_probe.py::test_value"))

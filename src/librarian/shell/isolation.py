@@ -10,7 +10,9 @@ from librarian.core.hermetic import Scratch
 from librarian.core.native import LIB, LOADER
 
 LAUNCHER: Final = PurePosixPath("/usr/bin/bwrap")
-PRIVATE: Final = FrozenList(map(PurePosixPath, ("/proc", "/dev", "/scratch")))
+PRIVATE: Final = FrozenList.of(
+    map(PurePosixPath, ("/proc", "/dev", "/scratch"))
+)
 PROGRAM: Final = PurePosixPath("/tools/program")
 
 
@@ -128,7 +130,7 @@ class Namespace:
             for destination, source in self.readonly.items()
         ):
             return None
-        return FrozenList((
+        return FrozenList(
             str(LAUNCHER),
             "--unshare-all",
             "--unshare-user",
@@ -149,7 +151,7 @@ class Namespace:
             "--chdir",
             str(self.directory),
             "--",
-        ))
+        )
 
 
 def library_probe(
@@ -159,21 +161,17 @@ def library_probe(
 ) -> FrozenList[str] | None:
     discovery = Namespace(
         directory=PROGRAM.parent,
-        readonly=FrozenOrderedDict((
+        readonly=FrozenOrderedDict(
             (LOADER, root / LOADER.relative_to("/")),
             (LIB, root / LIB.relative_to("/")),
             (PROGRAM, binary),
-        )),
+        ),
     )
     prefix = discovery.prefix()
     return (
-        FrozenList((
-            *prefix,
-            str(LOADER),
-            "--inhibit-cache",
-            "--list",
-            str(PROGRAM),
-        ))
+        FrozenList(
+            *prefix, str(LOADER), "--inhibit-cache", "--list", str(PROGRAM)
+        )
         if prefix is not None
         else None
     )

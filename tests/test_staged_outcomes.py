@@ -25,11 +25,12 @@ def test_a_scope_cannot_stage_outcomes_before_the_first_commit(
     outcomes = outcomes_at(
         repository,
         environment=FrozenOrderedDict[str, str]((
-            ("LIBRARIAN_OUTCOME_SCOPE", "pr/27"),
+            "LIBRARIAN_OUTCOME_SCOPE",
+            "pr/27",
         )),
     )
 
-    outcomes.put(FrozenOrderedDict(((NEW, PASSED),)))
+    outcomes.put(FrozenOrderedDict((NEW, PASSED)))
 
     assert outcomes.noted((NEW,)).get(NEW) is None
     assert LOCAL_OUTCOMES not in repository.references
@@ -41,10 +42,11 @@ def test_staged_outcomes_stay_in_their_scope_and_revision(
     repository = init_repository(tmp_path)
     revision = outcome_commits.revision(repository, parents=FrozenList())
     environment = FrozenOrderedDict[str, str]((
-        ("LIBRARIAN_OUTCOME_SCOPE", "pr/12"),
+        "LIBRARIAN_OUTCOME_SCOPE",
+        "pr/12",
     ))
     scoped = outcomes_at(repository, environment=environment)
-    scoped.put(FrozenOrderedDict(((CONFLICT, FAILED),)))
+    scoped.put(FrozenOrderedDict((CONFLICT, FAILED)))
     assert not repository.references.get(LOCAL_OUTCOMES)
     assert (
         staged_tip(repository, revision=revision, environment=environment)
@@ -55,7 +57,8 @@ def test_staged_outcomes_stay_in_their_scope_and_revision(
             repository,
             revision=revision,
             environment=FrozenOrderedDict[str, str]((
-                ("LIBRARIAN_OUTCOME_SCOPE", "pr/13"),
+                "LIBRARIAN_OUTCOME_SCOPE",
+                "pr/13",
             )),
         )
         is None
@@ -70,14 +73,15 @@ def test_staged_outcomes_stay_in_their_scope_and_revision(
         outcomes_at(
             repository,
             environment=FrozenOrderedDict[str, str]((
-                ("LIBRARIAN_OUTCOME_SCOPE", "pr/13"),
+                "LIBRARIAN_OUTCOME_SCOPE",
+                "pr/13",
             )),
         )
         .noted((CONFLICT,))
         .get(CONFLICT)
         is None
     )
-    _ = outcome_commits.revision(repository, parents=FrozenList((revision,)))
+    _ = outcome_commits.revision(repository, parents=FrozenList(revision))
     assert (
         outcomes_at(repository, environment=environment)
         .noted((CONFLICT,))
@@ -89,7 +93,8 @@ def test_staged_outcomes_stay_in_their_scope_and_revision(
         repository,
         environment=environment
         | FrozenOrderedDict[str, str]((
-            ("LIBRARIAN_OUTCOME_REVISION", str(revision)),
+            "LIBRARIAN_OUTCOME_REVISION",
+            str(revision),
         )),
     )
     assert pinned.noted((CONFLICT,)).get(CONFLICT) == FAILED
@@ -97,14 +102,12 @@ def test_staged_outcomes_stay_in_their_scope_and_revision(
 
 def test_staged_outcomes_stay_in_the_linked_worktree(tmp_path: Path) -> None:
     repository = init_repository(tmp_path / "checkout")
-    revision = outcome_commits.revision(repository, parents=FrozenList(()))
+    revision = outcome_commits.revision(repository, parents=FrozenList())
     path = tmp_path / "other"
     _ = repository.add_worktree("other", str(path))
     other = Repository(path)
-    scope = FrozenOrderedDict[str, str]((("LIBRARIAN_OUTCOME_SCOPE", "main"),))
-    outcomes_at(other, environment=scope).put(
-        FrozenOrderedDict(((NEW, PASSED),))
-    )
+    scope = FrozenOrderedDict[str, str](("LIBRARIAN_OUTCOME_SCOPE", "main"))
+    outcomes_at(other, environment=scope).put(FrozenOrderedDict((NEW, PASSED)))
 
     assert staged_tip(other, revision=revision, environment=scope) is not None
     assert staged_tip(repository, revision=revision, environment=scope) is None
@@ -121,14 +124,14 @@ def test_published_staging_keeps_unpublished_and_newer_observations(
     tmp_path: Path,
 ) -> None:
     repository = init_repository(tmp_path)
-    revision = outcome_commits.revision(repository, parents=FrozenList(()))
-    scope = FrozenOrderedDict[str, str]((("LIBRARIAN_OUTCOME_SCOPE", "main"),))
+    revision = outcome_commits.revision(repository, parents=FrozenList())
+    scope = FrozenOrderedDict[str, str](("LIBRARIAN_OUTCOME_SCOPE", "main"))
     scoped = outcomes_at(repository, environment=scope)
-    scoped.put(FrozenOrderedDict(((NEW, PASSED),)))
+    scoped.put(FrozenOrderedDict((NEW, PASSED)))
     prior = staged_tip(repository, revision=revision, environment=scope)
     assert prior is not None
 
-    scoped.put(FrozenOrderedDict(((CONFLICT, FAILED),)))
+    scoped.put(FrozenOrderedDict((CONFLICT, FAILED)))
     current = staged_tip(repository, revision=revision, environment=scope)
     assert current is not None
     assert current != prior
@@ -147,10 +150,9 @@ def test_published_staging_keeps_unpublished_and_newer_observations(
         staged=current,
         keys=(NEW,),
     )
-    assert scoped.noted((NEW, CONFLICT)) == FrozenOrderedDict((
-        (NEW, PASSED),
-        (CONFLICT, FAILED),
-    ))
+    assert scoped.noted((NEW, CONFLICT)) == FrozenOrderedDict(
+        (NEW, PASSED), (CONFLICT, FAILED)
+    )
     assert clear_published_staging(
         repository,
         revision=revision,

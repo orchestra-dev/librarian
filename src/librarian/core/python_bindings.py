@@ -657,7 +657,7 @@ def _exports(entries: Iterable[Declaration]) -> OrderedSet[str] | None:
     for entry in entries:
         match entry.binding:
             case Defined(value=List(elts=values) | Tuple(elts=values)):
-                return FrozenOrderedSet(
+                return FrozenOrderedSet.of(
                     value.value
                     for value in values
                     if isinstance(value, Constant)
@@ -720,29 +720,29 @@ def _group_names(
 
 def _indexed(source: ModuleSource) -> ModuleBindings:
     root = Frame(owner=source.tree)
-    entries = FrozenList(
+    entries = FrozenList.of(
         _Collect(source=source).entries(source.tree, frame=root)
     )
     return ModuleBindings(
         source=source,
         root=root,
-        declarations=FrozenOrderedDict(
+        declarations=FrozenOrderedDict.of_pairs(
             _group_names(
                 entry for entry in entries if isinstance(entry, Declaration)
             )
         ),
-        definitions=FrozenOrderedDict(
+        definitions=FrozenOrderedDict.of_pairs(
             (point(entry.binding.node), entry)
             for entry in entries
             if isinstance(entry, Declaration)
             and isinstance(entry.binding, Defined)
         ),
-        uses=FrozenOrderedDict(
+        uses=FrozenOrderedDict.of_pairs(
             (site(entry.node), entry)
             for entry in entries
             if isinstance(entry, Use)
         ),
-        classes=FrozenOrderedDict(
+        classes=FrozenOrderedDict.of_pairs(
             (point(entry.node), entry)
             for entry in entries
             if isinstance(entry, ClassBody)
@@ -782,11 +782,11 @@ def _imported_modules(
 
 
 def module_imports(sources: Iterable[ModuleSource]) -> ModuleImports:
-    files = FrozenList(sources)
-    modules = FrozenOrderedSet(source.module for source in files)
+    files = FrozenList.of(sources)
+    modules = FrozenOrderedSet.of(source.module for source in files)
     return ModuleImports(
         modules=modules,
-        links=FrozenOrderedSet(
+        links=FrozenOrderedSet.of(
             (source.module, target)
             for source in files
             for target in _imported_modules(source, modules=modules)

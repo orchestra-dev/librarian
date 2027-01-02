@@ -46,10 +46,10 @@ def _local(
     return dumps(
         (
             str(name),
-            FrozenList(
+            FrozenList.of(
                 (kind_of(s), signature_of(s), body_of(s)) for s in declarations
             ),
-            FrozenList(
+            FrozenList.of(
                 (str(e.dst), e.kind, e.site, e.evidence, str(e.path))
                 for e in references
             ),
@@ -63,28 +63,28 @@ def ordered_edges(edges: Iterable[Edge]) -> FrozenList[Edge]:
         edges,
         key=attrgetter("src", "dst", "kind", "site", "evidence", "path"),
     )
-    return FrozenList(ordered_edges)
+    return FrozenList.of(ordered_edges)
 
 
 def definitions(graph: Graph) -> Iterator[Definition]:
     declared = graph.symbols ^ grouped(by=_name)
-    references = FrozenOrderedDict(
+    references = FrozenOrderedDict.of_pairs(
         (name, ordered_edges(graph.uses.get(name, ())))
         for name in sorted(declared)
     )
-    links = FrozenOrderedDict(
+    links = FrozenOrderedDict.of_pairs(
         (
             name,
-            FrozenOrderedSet(
+            FrozenOrderedSet.of(
                 edge.dst for edge in edges if edge.dst in declared
             ),
         )
         for name, edges in references.items()
     )
     groups = merkle(
-        FrozenList(links),
+        FrozenList.of(links),
         edges=links,
-        owns=FrozenOrderedDict(
+        owns=FrozenOrderedDict.of_pairs(
             (
                 name,
                 _local(

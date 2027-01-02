@@ -11,7 +11,7 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedSequence,
 )
-from std.record import replace
+from std.record import amend, to
 
 from librarian.core.agents import AgentName, Named, Session, SessionId, Subagent
 from librarian.core.claims import ClaimResult, describe
@@ -35,7 +35,9 @@ from librarian.core.recordings import UnknownModule, UnparsableTest
 from librarian.core.scip import (
     NO_CONTENTS,
     IndexContents,
+    IndexerPin,
     IndexMeta,
+    Snapshot,
     index_meta,
 )
 from librarian.core.session_runs import CaseRun, Code, ModuleRun, SessionRuns
@@ -88,7 +90,7 @@ lazy from librarian.core.check import Decision
 lazy from librarian.core.recordings import CaseRecording
 lazy from librarian.core.symbols import SymbolId
 
-INDEX: Final = FrozenList(("index",))
+INDEX: Final = FrozenList("index")
 
 
 VAT: Final = symbol("billing.py::Invoice.vat")
@@ -210,19 +212,19 @@ def _edit(
 
 
 def _conflicts(result: ClaimResult) -> FrozenList[str]:
-    return FrozenList(map(describe, result.conflicts))
+    return FrozenList.of(map(describe, result.conflicts))
 
 
 @pytest.mark.parametrize(
     ("path_text", "before", "after"),
-    FrozenList((
+    FrozenList(
         (".python-version", "3.15\n", "3.14\n"),
         (
             "uv.lock",
             "version = 1\n",
             'version = 1\n[[package]]\nname = "sample"\nversion = "1.0"\n',
         ),
-    )),
+    ),
 )
 def test_verification_refuses_pin_bytes_that_disagree_with_the_snapshot(
     path_text: str,
@@ -230,7 +232,7 @@ def test_verification_refuses_pin_bytes_that_disagree_with_the_snapshot(
     after: str,
 ) -> None:
     worktree = FakeWorktree(
-        ROOT, FrozenOrderedDict((*FILES.items(), (path_text, before)))
+        ROOT, FrozenOrderedDict(*FILES.items(), (path_text, before))
     )
     found = billing_workspace.librarian(worktree)
     worktree.after_digests = partial(worktree.write, path_text, after.encode())
@@ -285,11 +287,11 @@ def test_an_incomplete_installation_preserves_holds_until_repaired(
     assert refused.error == "could not validate the installed package metadata"
     assert not found.held(AGENT_B)
     assert found.release(AGENT_A, symbols=(TOTAL,)) == 0
-    assert found.held(AGENT_A) == FrozenList((original,))
+    assert found.held(AGENT_A) == FrozenList(original)
     billing_workspace.staged(worktree, BODY_EDIT)
     assert not found.gate(_identity("a"), notify=Notification.SKIP).allowed
     _ = path.write_bytes(content)
-    assert found.who_owns(TOTAL) == FrozenList((original,))
+    assert found.who_owns(TOTAL) == FrozenList(original)
     assert found.gate(_identity("a"), notify=Notification.SKIP).allowed
 
 
@@ -305,15 +307,21 @@ def test_an_incomplete_installation_limits_the_map_to_source_symbols(
     assert found.who_owns(TOTAL) == failed
     codemap = found.codemap()
     assert isinstance(codemap, CodeMap)
-    assert TOTAL in FrozenOrderedSet(symbol.id for symbol in codemap.symbols)
-    assert codemap.limitations == FrozenList((str(failed),))
+    assert TOTAL in FrozenOrderedSet.of(symbol.id for symbol in codemap.symbols)
+    assert codemap.limitations == FrozenList(str(failed))
     assert not codemap.relationships
 
 
 def test_a_claim_refuses_an_index_that_still_predates_the_edit() -> None:
     worktree = FakeWorktree(ROOT, FILES)
     stored = billing_workspace.billing_contents()
-    old = replace(stored, meta=replace(stored.meta, commands=INDEX))
+    old = amend(
+        stored,
+        to(
+            IndexContents,
+            meta=amend(stored.meta, to(IndexMeta[Snapshot], commands=INDEX)),
+        ),
+    )
     index = FakeIndex(
         stored=old, failed=FailedBuild(commit="0", commands=INDEX)
     )
@@ -510,7 +518,7 @@ def test_gate_leaves_index_preparation_to_the_graph_reader() -> None:
     assert found.gate(author, notify=Notification.SEND).allowed
     assert not index.log.calls
     _ = found.impact(())
-    assert index.log.calls == FrozenList((call("rebuild", ROOT),))
+    assert index.log.calls == FrozenList(call("rebuild", ROOT))
 
 
 def test_a_passed_commit_leaves_no_hold_on_what_it_changed() -> None:
@@ -553,9 +561,9 @@ def test_bodies_of_a_caller_and_its_callee_do_not_conflict() -> None:
 def test_two_body_writes_conflict() -> None:
     _, found = billing_workspace.billing()
     assert claim(found, "a", Aspect.BODY, TOTAL).ok
-    assert _conflicts(claim(found, "b", Aspect.BODY, TOTAL)) == FrozenList((
-        f"{TOTAL}: you write its body, a writes its body",
-    ))
+    assert _conflicts(claim(found, "b", Aspect.BODY, TOTAL)) == FrozenList(
+        f"{TOTAL}: you write its body, a writes its body"
+    )
 
 
 def test_members_clash_with_a_signature_but_not_a_body() -> None:
@@ -563,10 +571,10 @@ def test_members_clash_with_a_signature_but_not_a_body() -> None:
     assert claim(found, "a", Aspect.BODY, INVOICE).ok
     assert claim(found, "b", Aspect.MEMBERS, INVOICE).ok
     assert _conflicts(claim(found, "c", Aspect.SIGNATURE, INVOICE)) == (
-        FrozenList((
+        FrozenList(
             f"{INVOICE}: you write its signature, a writes its body",
             f"{INVOICE}: you write its signature, b writes its members",
-        ))
+        )
     )
 
 
@@ -574,23 +582,23 @@ def test_a_signature_change_conflicts_with_a_hold_that_uses_it() -> None:
     _, found = billing_workspace.billing()
     assert claim(found, "a", Aspect.BODY, REPORT).ok
     assert _conflicts(claim(found, "b", Aspect.SIGNATURE, TOTAL)) == (
-        FrozenList((f"{TOTAL}: you change its signature, which a reads",))
+        FrozenList(f"{TOTAL}: you change its signature, which a reads")
     )
     assert claim(found, "c", Aspect.BODY, AMOUNT).ok
-    assert _conflicts(claim(found, "d", Aspect.BODY, REPORT)) == FrozenList((
-        f"{REPORT}: you write its body, a writes its body",
-    ))
+    assert _conflicts(claim(found, "d", Aspect.BODY, REPORT)) == FrozenList(
+        f"{REPORT}: you write its body, a writes its body"
+    )
 
 
 def test_widened_reads_conflict_with_signature_writes() -> None:
     _, found = billing_workspace.billing()
     assert _read(found, "a", VAT).ok
     assert _conflicts(claim(found, "b", Aspect.SIGNATURE, VAT)) == (
-        FrozenList((f"{VAT}: you change its signature, which a reads",))
+        FrozenList(f"{VAT}: you change its signature, which a reads")
     )
     assert claim(found, "b", Aspect.SIGNATURE, TOTAL).ok
     assert _conflicts(claim(found, "a", Aspect.BODY, VAT, AMOUNT)) == (
-        FrozenList((f"{TOTAL}: b changes its signature, which you read",))
+        FrozenList(f"{TOTAL}: b changes its signature, which you read")
     )
 
 
@@ -646,7 +654,7 @@ def test_a_claim_on_a_module_reaches_its_tests_and_holds_its_definitions() -> (
     _, found = billing_workspace.billing()
     result = claim(found, "a", Aspect.BODY, MODULE)
     assert result.ok
-    assert result.tests == FrozenList((TEST_AMOUNT.path,))
+    assert result.tests == FrozenList(TEST_AMOUNT.path)
     assert claim(found, "b", Aspect.BODY, AMOUNT).conflicts
 
 
@@ -692,13 +700,13 @@ def test_edge_kinds_filter_the_graph() -> None:
         for edge in found.dependencies(REPORT, kinds=[EdgeKind.CALL])
     ] == [(REPORT, TOTAL, EdgeKind.CALL)]
     assert found.dependents(TOTAL)
-    assert not found.dependents(TOTAL, kinds=FrozenList((EdgeKind.TYPE,)))
+    assert not found.dependents(TOTAL, kinds=FrozenList(EdgeKind.TYPE))
 
 
 def test_impact_honours_depth() -> None:
     _, found = billing_workspace.billing()
-    impact = found.impact(FrozenList((TOTAL,)), depth=1)
-    assert impact.reach == FrozenOrderedDict(((AMOUNT, 1), (REPORT, 1)))
+    impact = found.impact(FrozenList(TOTAL), depth=1)
+    assert impact.reach == FrozenOrderedDict((AMOUNT, 1), (REPORT, 1))
     assert not impact.tests
 
 
@@ -720,16 +728,16 @@ def test_the_map_marks_committed_changes_and_their_tests() -> None:
     assert isinstance(codemap, CodeMap)
     assert not codemap.unmapped
     assert (
-        FrozenList(
+        FrozenList.of(
             (change.symbol_id, type(change)) for change in codemap.changes
         ),
         codemap.impact.candidates,
         AMOUNT in codemap.impact.reach,
-        FrozenOrderedSet(target.id for target in codemap.symbols)
-        >= FrozenOrderedSet((TOTAL, REPORT)),
+        FrozenOrderedSet.of(target.id for target in codemap.symbols)
+        >= FrozenOrderedSet(TOTAL, REPORT),
     ) == (
-        FrozenList(((TOTAL, SignatureChanged),)),
-        FrozenList((TEST_AMOUNT,)),
+        FrozenList((TOTAL, SignatureChanged)),
+        FrozenList(TEST_AMOUNT),
         True,
         True,
     )
@@ -767,10 +775,10 @@ def test_the_map_counts_sources_only_for_the_measures_it_is_given() -> None:
     assert isinstance(plain, CodeMap)
     assert isinstance(measured, CodeMap)
     assert not plain.counts
-    names = FrozenOrderedSet(str(symbol.id) for symbol in measured.symbols)
+    names = FrozenOrderedSet.of(str(symbol.id) for symbol in measured.symbols)
     assert str(TOTAL) in measured.counts
     assert all(name in names for name in measured.counts)
-    assert replace(measured, counts=plain.counts) == plain
+    assert amend(measured, to(CodeMap, counts=plain.counts)) == plain
 
 
 def test_opening_a_map_with_no_index_keeps_the_symbols_without_running_a_build() -> (
@@ -780,7 +788,7 @@ def test_opening_a_map_with_no_index_keeps_the_symbols_without_running_a_build()
     found = billing_workspace.librarian(FakeWorktree(ROOT, FILES), index, INDEX)
     codemap = found.codemap()
     assert isinstance(codemap, CodeMap)
-    assert TOTAL in FrozenOrderedSet(symbol.id for symbol in codemap.symbols)
+    assert TOTAL in FrozenOrderedSet.of(symbol.id for symbol in codemap.symbols)
     assert not index.log.calls
 
 
@@ -791,13 +799,13 @@ def test_reading_a_stale_graph_rebuilds_the_index_in_the_background() -> None:
     )
     found = billing_workspace.librarian(FakeWorktree(ROOT, FILES), index, INDEX)
     _ = found.impact(())
-    assert index.log.calls == FrozenList((call("rebuild", ROOT),))
+    assert index.log.calls == FrozenList(call("rebuild", ROOT))
 
 
 def test_reading_the_graph_waits_on_a_failed_build_until_its_sources_change() -> (
     None
 ):
-    failed = FailedBuild(commit="0", commands=FrozenList(("index",)))
+    failed = FailedBuild(commit="0", commands=FrozenList("index"))
     index = FakeIndex(
         stored=billing_workspace.billing_contents(),
         presence=IndexPresence.MISSING,
@@ -811,7 +819,7 @@ def test_reading_the_graph_waits_on_a_failed_build_until_its_sources_change() ->
     worktree.stage()
     worktree.commit()
     _ = found.impact(())
-    assert index.log.calls == FrozenList((call("rebuild", ROOT),))
+    assert index.log.calls == FrozenList(call("rebuild", ROOT))
 
 
 def test_an_index_build_runs_in_the_tracked_tree_on_the_sources_at_head() -> (
@@ -819,19 +827,19 @@ def test_an_index_build_runs_in_the_tracked_tree_on_the_sources_at_head() -> (
 ):
     index = FakeIndex(stored=NO_CONTENTS, presence=IndexPresence.MISSING)
     worktree = FakeWorktree(
-        ROOT, FrozenOrderedDict((*FILES.items(), ("README.md", "# billing\n")))
+        ROOT, FrozenOrderedDict(*FILES.items(), ("README.md", "# billing\n"))
     )
     _ = billing_workspace.librarian(worktree, index, INDEX).build_index()
     sources = BuildSources(
         commit="0",
-        tracked=FrozenOrderedSet((*FILES, "README.md")),
-        sources=FrozenOrderedDict(
+        tracked=FrozenOrderedSet(*FILES, "README.md"),
+        sources=FrozenOrderedDict.of_pairs(
             (path, text.encode()) for path, text in FILES.items()
         ),
     )
-    assert index.log.calls == FrozenList((
-        call("build", Path(TREE_ROOT), sources),
-    ))
+    assert index.log.calls == FrozenList(
+        call("build", Path(TREE_ROOT), sources)
+    )
 
 
 def _planned(librarian: Librarian) -> IndexPlan:
@@ -842,7 +850,9 @@ def _planned(librarian: Librarian) -> IndexPlan:
 
 def test_an_untracked_manifest_or_lock_cannot_switch_the_index_plan() -> None:
     worktree = FakeWorktree(ROOT, FILES)
-    detected = replace(billing_workspace.librarian(worktree), indexers=Detect())
+    detected = amend(
+        billing_workspace.librarian(worktree), to(Librarian, indexers=Detect())
+    )
     before = _planned(detected)
     worktree.write(PYPROJECT, b'[project]\nname = "ignored"\n')
     worktree.write("uv.lock", b"version = 1\n")
@@ -856,31 +866,30 @@ def test_an_untracked_manifest_or_lock_cannot_switch_the_index_plan() -> None:
 def test_the_index_uses_the_active_pytest_paths_in_declaration_order() -> None:
     worktree = FakeWorktree(
         ROOT,
-        FrozenOrderedDict((
+        FrozenOrderedDict(
             *FILES.items(),
             ("lib one/app.py", ""),
             ("lib2/other.py", ""),
             (PYPROJECT, '[tool.pytest]\npythonpath = ["lib2", "lib one"]\n'),
-        )),
+        ),
     )
-    librarian = replace(
-        billing_workspace.librarian(worktree), indexers=Detect()
+    librarian = amend(
+        billing_workspace.librarian(worktree), to(Librarian, indexers=Detect())
     )
-    declared = FrozenList((repo_path("lib2"), repo_path("lib one")))
+    declared = FrozenList(repo_path("lib2"), repo_path("lib one"))
     assert _planned(librarian).python_roots == declared
     worktree.write("pytest.ini", b'[pytest]\npythonpath = "lib one" ./lib2/\n')
     assert _planned(librarian).python_roots == declared
     worktree.stage()
-    assert _planned(librarian).python_roots == FrozenList(reversed(declared))
+    assert _planned(librarian).python_roots == FrozenList.of(reversed(declared))
 
 
 def test_the_index_names_the_project_from_its_pyproject() -> None:
     named = FakeWorktree(
         ROOT,
-        FrozenOrderedDict((
-            *FILES.items(),
-            ("pyproject.toml", '[project]\nname = "billing"\n'),
-        )),
+        FrozenOrderedDict(
+            *FILES.items(), ("pyproject.toml", '[project]\nname = "billing"\n')
+        ),
     )
     project = billing_workspace.librarian(named, commands=INDEX)
     assert _planned(project).project == "billing"
@@ -892,8 +901,8 @@ def test_the_index_names_the_project_from_its_pyproject() -> None:
 def test_an_index_build_leaves_a_current_index_alone() -> None:
     current = index_meta(
         "0",
-        commands=FrozenList(("index",)),
-        sources=FrozenOrderedDict(
+        commands=FrozenList("index"),
+        sources=FrozenOrderedDict.of_pairs(
             (path, text.encode()) for path, text in FILES.items()
         ),
     )
@@ -907,8 +916,8 @@ def test_an_index_build_leaves_a_current_index_alone() -> None:
 def test_an_index_build_rebuilds_an_index_behind_an_uncommitted_edit() -> None:
     current = index_meta(
         "0",
-        commands=FrozenList(("index",)),
-        sources=FrozenOrderedDict(
+        commands=FrozenList("index"),
+        sources=FrozenOrderedDict.of_pairs(
             (path, text.encode()) for path, text in FILES.items()
         ),
     )
@@ -916,19 +925,21 @@ def test_an_index_build_rebuilds_an_index_behind_an_uncommitted_edit() -> None:
     worktree = FakeWorktree(ROOT, FILES)
     worktree.write(P, b"RATE = 2\n")
     _ = billing_workspace.librarian(worktree, index, INDEX).build_index()
-    assert FrozenList(call.method for call in index.log.calls) == ("build",)
+    assert FrozenList.of(call.method for call in index.log.calls) == ("build",)
 
 
 def test_keying_refuses_a_rust_index_built_with_another_analyzer() -> None:
-    commands = FrozenList((RUST_SCIP,))
+    commands = FrozenList(RUST_SCIP)
     built: IndexMeta = IndexMeta(
         commit="0",
         files=FrozenList(),
         commands=commands,
-        indexers=FrozenList((replace(RUST_ANALYZER, version="other"),)),
+        indexers=FrozenList(
+            amend(RUST_ANALYZER, to(IndexerPin, version="other"))
+        ),
     )
     index = FakeIndex(
-        stored=replace(NO_CONTENTS, meta=built),
+        stored=amend(NO_CONTENTS, to(IndexContents, meta=built)),
         failed=FailedBuild(commit="0", commands=commands),
     )
     fake_worktree = FakeWorktree(ROOT, FrozenOrderedDict())
@@ -938,18 +949,18 @@ def test_keying_refuses_a_rust_index_built_with_another_analyzer() -> None:
 
 def test_reading_the_graph_rebuilds_an_index_built_by_other_indexers() -> None:
     built: IndexMeta = IndexMeta(
-        commit=None, files=FrozenList(), commands=FrozenList(("other",))
+        commit=None, files=FrozenList(), commands=FrozenList("other")
     )
     index = FakeIndex(stored=IndexContents(edges=FrozenList(), meta=built))
     found = billing_workspace.librarian(
         FakeWorktree(ROOT, FILES), index, ("mine",)
     )
     _ = found.impact(())
-    assert index.log.calls == FrozenList((call("rebuild", ROOT),))
+    assert index.log.calls == FrozenList(call("rebuild", ROOT))
 
 
 def test_rust_holds_across_agents() -> None:
-    worktree = FakeWorktree(ROOT, FrozenOrderedDict((("lib.rs", RS),)))
+    worktree = FakeWorktree(ROOT, FrozenOrderedDict(("lib.rs", RS)))
     found = billing_workspace.librarian(worktree, FakeIndex(stored=NO_CONTENTS))
     body = RS.replace("total(&self.items)", "total(&self.items) * 1.0").encode()
     field = RS.replace(
@@ -966,7 +977,7 @@ def _codes(
     path_text: str,
     *codes: tuple[str, int],
 ) -> OrderedSequence[Code]:
-    return FrozenList(
+    return FrozenList.of(
         Code(
             co_filename=str(ROOT / path_text), co_name=name, co_firstlineno=line
         )
@@ -977,12 +988,12 @@ def _codes(
 def _calc() -> tuple[FakeWorktree, Librarian]:
     worktree = FakeWorktree(
         ROOT,
-        FrozenOrderedDict((
+        FrozenOrderedDict(
             ("calc.py", CALC),
             ("test_calc.py", TEST_CALC),
             ("data.json", "{}"),
             ("__pycache__/calc.cpython-315.pyc", ""),
-        )),
+        ),
     )
     return worktree, billing_workspace.librarian(
         worktree, FakeIndex(stored=NO_CONTENTS)
@@ -1004,26 +1015,26 @@ def _runs(
     path = ROOT / "test_calc.py"
     imported = _codes("test_calc.py", (MODULE_CODE, 1))
     return SessionRuns(
-        modules=FrozenList(
+        modules=FrozenList.of(
             (
                 ModuleRun(
                     path=path,
-                    codes=FrozenList(imported),
+                    codes=FrozenList.of(imported),
                     opened=FrozenOrderedSet(),
                 ),
             )
             if module is ModuleRunState.INCLUDED
             else ()
         ),
-        cases=FrozenList((
+        cases=FrozenList(
             CaseRun(
                 path=path,
                 test=test,
                 case=None,
-                codes=FrozenList(codes),
-                opened=FrozenOrderedSet(opened),
-            ),
-        )),
+                codes=FrozenList.of(codes),
+                opened=FrozenOrderedSet.of(opened),
+            )
+        ),
     )
 
 
@@ -1038,7 +1049,7 @@ def _recorded(
     assert ran.unrecorded == FrozenList()
     found.graph.record("run", recordings=ran.recordings)
     [recording] = found.graph.shared_of("run")
-    assert recording.module.symbols == FrozenOrderedSet(
+    assert recording.module.symbols == FrozenOrderedSet.of(
         symbols("test_calc.py::<toplevel>")
     )
     [case] = (
@@ -1058,15 +1069,15 @@ def test_a_run_reports_each_test_it_could_not_record() -> None:
         found,
         runs=_runs(ran, test="test_double", module=ModuleRunState.OMITTED),
     )
-    assert missing.unrecorded == FrozenList((
-        UnknownTest(test=symbol(f"{TEST_FILE}::test_missing")),
-    ))
-    assert unparsable.unrecorded == FrozenList((
-        UnparsableTest(path=TEST_FILE, test="a..b"),
-    ))
+    assert missing.unrecorded == FrozenList(
+        UnknownTest(test=symbol(f"{TEST_FILE}::test_missing"))
+    )
+    assert unparsable.unrecorded == FrozenList(
+        UnparsableTest(path=TEST_FILE, test="a..b")
+    )
     assert unimported == RunRecordings(
         recordings=FrozenList(),
-        unrecorded=FrozenList((UnknownModule(path=TEST_FILE),)),
+        unrecorded=FrozenList(UnknownModule(path=TEST_FILE)),
     )
 
 
@@ -1090,7 +1101,7 @@ def test_a_run_records_what_each_test_function_ran_and_opened() -> None:
         ROOT / "x",
     )
     first = _recorded(found, ran, test="test_double", opened=opened)
-    assert first.symbols == FrozenOrderedSet(
+    assert first.symbols == FrozenOrderedSet.of(
         symbols(
             "calc.py::<toplevel>",
             "calc.py::RATE",
@@ -1099,14 +1110,14 @@ def test_a_run_records_what_each_test_function_ran_and_opened() -> None:
             "test_calc.py::test_double",
         )
     )
-    assert first.opened == FrozenOrderedSet((repo_path("data.json"),))
+    assert first.opened == FrozenOrderedSet(repo_path("data.json"))
     assert first.body == _body(TEST_CALC, "test_double")
     worktree.write("test_calc.py", UNCALLED.encode())
     worktree.stage()
     worktree.commit()
     rerun = _codes("test_calc.py", (MODULE_CODE, 1), ("test_nothing", 1))
     second = _recorded(found, rerun, test="test_nothing")
-    assert second.symbols == FrozenOrderedSet(
+    assert second.symbols == FrozenOrderedSet.of(
         symbols("test_calc.py::<toplevel>", "test_calc.py::test_nothing")
     )
     assert second.body == _body(UNCALLED, "test_nothing")
@@ -1129,12 +1140,12 @@ def test_a_duplicate_package_name_still_grants_claims_and_says_so() -> None:
     manifest = '{"name": "@fixture/core"}'
     worktree = FakeWorktree(
         ROOT,
-        FrozenOrderedDict((
+        FrozenOrderedDict(
             ("package.json", '{"workspaces": ["packages/*"]}'),
             ("packages/core/package.json", manifest),
             ("packages/copy/package.json", manifest),
             (P, BILLING),
-        )),
+        ),
     )
     result = claim(
         billing_workspace.librarian(worktree), "a", Aspect.BODY, TOTAL
