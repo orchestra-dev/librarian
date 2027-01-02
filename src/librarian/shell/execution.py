@@ -1,4 +1,5 @@
 from contextlib import ExitStack, contextmanager
+from enum import Enum, auto
 from functools import partial
 from time import sleep
 from typing import Final, final
@@ -56,6 +57,15 @@ type Task[P] = Callable[[P, Output], int]
 NO_DEPENDENTS: Final = FrozenOrderedSet[str]()
 
 
+class Staging(Enum):
+    IN_TURN = auto()
+    TOGETHER = auto()
+
+
+def _at[P](_: None, output: Output, /, *, task: Task[P], stage: P) -> int:
+    return task(stage, output)
+
+
 def _redirect[P](
     write: workers.Write,
     tell: workers.Write,
@@ -84,13 +94,13 @@ class Workers:
         with self._slots.expand() as count:
             yield count
 
-    def _group[P](
+    def _group[K, P](
         self,
-        tasks: OrderedMapping[str, Task[P]],
+        tasks: OrderedMapping[K, Task[P]],
         *,
         stage: P,
         output: Output,
-    ) -> Iterator[tuple[str, int]]:
+    ) -> Iterator[tuple[K, int]]:
         if not tasks:
             return
         slots = self._slots
@@ -147,6 +157,47 @@ class Workers:
             (name, statuses.get(name, workers.UNFINISHED)) for name in tasks
         )
 
+    def _together[P](
+        self,
+        tasks: OrderedMapping[str, Task[P]],
+        *,
+        stages: OrderedSequence[P],
+        output: Output,
+        last: OrderedSet[str],
+    ) -> OrderedMapping[str, int]:
+        every = FrozenOrderedDict[tuple[str, int], Task[None]].of_pairs(
+            ((name, number), partial(_at, task=task, stage=stage))
+            for number, stage in enumerate(stages)
+            for name, task in tasks.items()
+        )
+        statuses = FrozenOrderedDict.of_pairs(
+            result
+            for group in (
+                FrozenOrderedDict.of_pairs(
+                    ((name, number), task)
+                    for (name, number), task in every.items()
+                    if name not in last
+                ),
+                FrozenOrderedDict.of_pairs(
+                    ((name, number), task)
+                    for (name, number), task in every.items()
+                    if name in last
+                ),
+            )
+            for result in self._group(group, stage=None, output=output)
+        )
+        return FrozenOrderedDict.of_pairs(
+            (
+                name,
+                max(
+                    statuses.get((name, number), workers.UNFINISHED)
+                    for number, _ in enumerate(stages)
+                ),
+            )
+            for name in tasks
+            if stages
+        )
+
     def run[P](
         self,
         tasks: OrderedMapping[str, Task[P]],
@@ -154,7 +205,12 @@ class Workers:
         stages: OrderedSequence[P],
         output: Output,
         last: OrderedSet[str] = NO_DEPENDENTS,
+        staging: Staging = Staging.IN_TURN,
     ) -> OrderedMapping[str, int]:
+        if staging is Staging.TOGETHER:
+            return self._together(
+                tasks, stages=stages, output=output, last=last
+            )
         for stage in stages:
             statuses = self._stage(tasks, stage=stage, output=output, last=last)
             if any(statuses.values()):

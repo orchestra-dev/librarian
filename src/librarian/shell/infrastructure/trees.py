@@ -71,7 +71,6 @@ from librarian.shell.infrastructure.shared.files import (
     STATE_DIR,
     Removal,
     directories_below,
-    ensure_directory,
     exclusively,
     interruptible,
     read_optional,
@@ -262,12 +261,18 @@ async def _removed(root: Path, *, path_names: Iterable[str]) -> Ok[None]:
     return Ok(None)
 
 
-def _scratch(folder: Path) -> Scratch:
-    ensure_directory(folder)
+@do
+def _scratched(folder: Path) -> Steps[Scratch, Never]:
+    _ = yield from directories_below(folder.parent, folder)
     scratch = Scratch.within(PurePosixPath(folder))
     for path in scratch.folders():
-        ensure_directory(Path(path))
+        each = Path(path)
+        _ = yield from directories_below(each.parent, each)
     return scratch
+
+
+def _scratch(folder: Path) -> Scratch:
+    return value(_scratched(folder) > run)
 
 
 @effect.effect
@@ -445,6 +450,10 @@ class ProjectionMode(Enum):
     REBUILD = "rebuild"
     VERIFY = "verify"
     UPDATE = "update"
+
+
+def tree_under(repository: Repository, *, git_dir: Path) -> TrackedTree:
+    return TrackedTree(repository=repository, path=git_dir / STATE_DIR / TREE)
 
 
 @final
@@ -766,10 +775,8 @@ class TrackedTree:
 
     @classmethod
     def of(cls, repository: Repository) -> TrackedTree:
-        return cls(
-            repository=repository,
-            path=resolved(Path(repository.path)) / STATE_DIR / TREE,
-        )
+        git_dir = resolved(Path(repository.path))
+        return tree_under(repository, git_dir=git_dir)
 
     @property
     def root(self) -> Path:

@@ -29,8 +29,11 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedMapping,
 )
-from std.record import stateful
-from std.result import Err, Ok, catching
+from std.effect import do
+from std.files import resolved_path
+from std.record import record, stateful
+from std.result import Err, Ok, catching, raised
+lazy from std.effect import Steps
 
 from librarian.core.diff import StagedFile
 from librarian.core.digests import Digest, FileDigest, blob_id
@@ -44,13 +47,13 @@ from librarian.core.tree import (
 )
 from librarian.shell.file_reads import read_all, stat_all
 from librarian.shell.infrastructure.shared.files import (
-    STATE_DIR,
     common_git_dir,
-    ensure_parents,
     read_optional,
     resolved,
-    worktree_state,
+    shared_git_dir,
+    state_file,
 )
+from librarian.shell.runtime import run
 from librarian.shell.tracked_files import tracked_digests, unchanged
 lazy from librarian.core.codemap import NoMergeBase
 lazy from librarian.shell.process_environment import EnvironmentVariables
@@ -211,6 +214,33 @@ class _WorkingFiles(ABC):
 
 
 @final
+@record
+class Places:
+    git_dir: Path
+    graph: Path
+    holds: Path
+
+
+@do
+def _places(
+    repository: Repository,
+    *,
+    root: Path,
+    override: str | None,
+) -> Steps[Places, OSError]:
+    own = Path(repository.path)
+    git_dir = yield from (own >> resolved_path)
+    graph = yield from state_file(
+        root, git_dir=own, override=override, name=DATABASE
+    )
+    shared = yield from shared_git_dir(own)
+    holds = yield from state_file(
+        root, git_dir=shared, override=override, name=DATABASE
+    )
+    return Places(git_dir=git_dir, graph=graph, holds=holds)
+
+
+@final
 @stateful
 class Checkout(_WorkingFiles):
     repository: Repository
@@ -241,20 +271,9 @@ class Checkout(_WorkingFiles):
     def is_root(self, start: Path) -> bool:
         return self.root == resolved(start)
 
-    def _database(self, git_dir: Path, *, override: str | None) -> Path:
-        if override:
-            path = Path(override)
-            ensure_parents(path.parent)
-            return path
-        state = git_dir / STATE_DIR
-        worktree_state(self.root, git_dir=git_dir, path=state)
-        return state / DATABASE
-
-    def holds_database(self, override: str | None) -> Path:
-        return self._database(self.shared_dir(), override=override)
-
-    def graph_database(self, override: str | None) -> Path:
-        return self._database(Path(self.repository.path), override=override)
+    def places(self, override: str | None) -> Places:
+        placing = _places(self.repository, root=self.root, override=override)
+        return raised(placing > run)
 
     @override
     def _index(self) -> Index:

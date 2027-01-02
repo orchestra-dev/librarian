@@ -25,7 +25,7 @@ def _remove_worktree(
     checkout: Checkout,
     removal: Removal,
 ) -> None:
-    state = checkout.graph_database(None).parent
+    state = checkout.places(None).graph.parent
     rmtree(checkout.root)
     if removal is Removal.PRUNED:
         Repository(repo).lookup_worktree("linked").prune()
@@ -44,13 +44,13 @@ def test_delayed_writers_cannot_restore_a_removed_worktree(
     add_worktree(repo, "linked", linked)
     checkout = checkout_fixture.checkout(linked)
     tree = TrackedTree.of(checkout.repository)
-    database = checkout.graph_database(None)
+    database = checkout.places(None).graph
     index = IndexFiles.beside(database, override=None, cache=repo / "cache")
     _ = tree.synced()
     assert not index.busy()
     _remove_worktree(repo, checkout=checkout, removal=removal)
     with pytest.raises(FileNotFoundError):
-        _ = checkout.graph_database(None)
+        _ = checkout.places(None).graph
     with pytest.raises(FileNotFoundError):
         _ = tree.synced()
     with pytest.raises(FileNotFoundError):
@@ -63,7 +63,8 @@ def test_delayed_writers_cannot_restore_a_removed_worktree(
 def test_explicit_state_paths_can_create_their_parents(repo: Path) -> None:
     custom = repo / "elsewhere" / "db" / "graph.db"
     override = repo / "other" / "nested" / "index.scip"
-    assert checkout_fixture.checkout(repo).graph_database(str(custom)) == custom
+    places = checkout_fixture.checkout(repo).places(str(custom))
+    assert places.graph == custom
     assert custom.parent.is_dir()
     index = IndexFiles.beside(
         custom, override=str(override), cache=repo / "cache"

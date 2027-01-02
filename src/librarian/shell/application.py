@@ -214,7 +214,7 @@ from librarian.shell.infrastructure.index.store import (
 from librarian.shell.infrastructure.installed import InstalledFiles
 from librarian.shell.infrastructure.inventory import read_inventory
 from librarian.shell.infrastructure.notes.store import RecordingNotes
-from librarian.shell.infrastructure.trees import SYNC_COMMAND, TrackedTree
+from librarian.shell.infrastructure.trees import SYNC_COMMAND, tree_under
 from librarian.shell.installations import (
     InstallationError,
     Inventory,
@@ -3050,10 +3050,10 @@ class Librarian(_Repository):
             discovery is Discovery.ROOT and not checkout.is_root(start)
         ):
             return None
-        override = environment.get(DB_ENV)
-        path = checkout.graph_database(override)
-        tree = TrackedTree.of(checkout.repository)
-        holds = HoldStore(path=checkout.holds_database(override))
+        places = checkout.places(environment.get(DB_ENV))
+        path = places.graph
+        tree = tree_under(checkout.repository, git_dir=places.git_dir)
+        holds = HoldStore(path=places.holds)
         index = IndexFiles.beside(
             path,
             override=environment.get(INDEX_ENV),
