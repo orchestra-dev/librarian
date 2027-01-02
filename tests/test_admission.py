@@ -57,10 +57,9 @@ def test_a_later_request_cannot_take_the_slot_from_a_waiter(
         waiting = Waiting(blocked=queued.set, check=_continue)
         release = partial(flock, holder, LOCK_UN)
         later = Waiting(blocked=release, check=_continue)
-        entered = effect.collected((
-            in_turn(lock, enter("first"), notices=waiting),
-            _after(queued, in_turn(lock, enter("second"), notices=later)),
-        ))
+        first = in_turn(lock, enter("first"), notices=waiting)
+        second = in_turn(lock, enter("second"), notices=later)
+        entered = effect.collected((first, _after(queued, second)))
         assert (entered > run) == Ok(FrozenList(None, None))
     assert log.calls == FrozenList(call("first"), call("second"))
 
