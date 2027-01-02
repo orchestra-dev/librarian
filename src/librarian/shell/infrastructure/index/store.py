@@ -20,6 +20,7 @@ from std.collections import (
     OrderedSequence,
 )
 from std.command import CommandFailed, detached
+from std.effect import settled
 from std.files import renamed, write
 from std.record import amend, record, stateful, to
 from std.result import (
@@ -1425,7 +1426,9 @@ class _IndexBuild:
 class IndexView:
     state: IndexState
     load: Callable[[], IndexInput]
+    loading: Callable[[], Effect[None, OSError]]
     superseded: Callable[[], bool]
+    superseding: Callable[[], Effect[bool]]
     working: ParsedFiles = FrozenOrderedDict()
 
     def contents(self) -> IndexContents:
@@ -1470,22 +1473,43 @@ def _supplied_index(
     )
 
 
-def _mounted_index(
-    analysis: Analysis,
-    *,
-    mounts: OrderedSequence[_Mount],
-    database: Path | None,
-    decode: DocumentReader,
-) -> IndexDocuments:
-    return index_documents(
-        IndexPart(data=analysis.data, stored=analysis.stored),
-        mounted=FrozenList.of(
-            mount.part for mount in mounts if mount.part is not None
-        ),
-        database=database,
-        decode=decode,
-        parsed=analysis.parsed,
-    )
+@final
+class _Mounted:
+    def __init__(
+        self,
+        analysis: Analysis,
+        *,
+        mounts: OrderedSequence[_Mount],
+        database: Path | None,
+        decode: DocumentReader,
+    ) -> None:
+        self.analysis: Final = analysis
+        self.mounts: Final = mounts
+        self.database: Final = database
+        self.decode: Final = decode
+        self._data: bytes | None = None
+
+    def load(self) -> IndexDocuments:
+        data = self._data if self._data is not None else self.analysis.data
+        return index_documents(
+            IndexPart(data=data, stored=self.analysis.stored),
+            mounted=FrozenList.of(
+                mount.part for mount in self.mounts if mount.part is not None
+            ),
+            database=self.database,
+            decode=self.decode,
+            parsed=self.analysis.parsed,
+        )
+
+    def _keep(self, data: bytes) -> None:
+        self._data = data
+
+    def loading(self) -> Effect[None, OSError]:
+        return self.analysis.payload.validated() >> self._keep
+
+
+def _nothing_to_load() -> Effect[None, OSError]:
+    return settled(Ok(None))
 
 
 @final
@@ -1652,6 +1676,9 @@ def _index_view(
     seen = found.seen
     catalog = seen.catalog
     superseded = partial(index.store.superseded, catalog, stamp=seen.stamp)
+    superseding = partial(
+        index.store.files.superseded, catalog, stamp=seen.stamp
+    )
     analysis = seen.found
     if analysis is None:
         problem, inputs = seen.reported
@@ -1663,7 +1690,9 @@ def _index_view(
                 database=index.documents_db,
                 decode=decode,
             ),
+            loading=_nothing_to_load,
             superseded=superseded,
+            superseding=superseding,
             state=IndexState(
                 stamp=f"supplied/{content_digest(data)}"
                 if data is not None
@@ -1678,16 +1707,15 @@ def _index_view(
     mounts = _mounts(
         index.cache.located(analysis.dependencies), found=found.mounts
     )
+    mounted = _Mounted(
+        analysis, mounts=mounts, database=index.documents_db, decode=decode
+    )
     return IndexView(
         superseded=superseded,
+        superseding=superseding,
         working=analysis.parsed.working,
-        load=partial(
-            _mounted_index,
-            analysis,
-            mounts=mounts,
-            database=index.documents_db,
-            decode=decode,
-        ),
+        load=mounted.load,
+        loading=mounted.loading,
         state=IndexState(
             stamp=STAMP_SEPARATOR.join((
                 analysis.entry.generation,

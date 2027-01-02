@@ -123,6 +123,16 @@ class FakeReads:
         found = self._worktree.digests(tree, status=status)
         return settled(Ok(found))
 
+    def stats(
+        self,
+        path_names: Iterable[str],
+    ) -> Effect[OrderedMapping[str, FileStat]]:
+        found = FrozenOrderedDict.of_pairs(
+            (path, FileStat(mtime_ns=_stamp(data), size=len(data)))
+            for path, data in self._worktree.contents(path_names).items()
+        )
+        return settled(Ok(found))
+
 
 class _WorkingCopy(ABC):
     def __init__(self, root: Path, files: OrderedMapping[str, str]) -> None:
@@ -244,12 +254,6 @@ class FakeWorktree(_WorkingCopy):
             (path, data)
             for path in wanted
             if (data := self._files.get(path)) is not None
-        )
-
-    def stats(self, path_names: Iterable[str]) -> OrderedMapping[str, FileStat]:
-        return FrozenOrderedDict.of_pairs(
-            (path, FileStat(mtime_ns=_stamp(data), size=len(data)))
-            for path, data in self.contents(path_names).items()
         )
 
     def tree(
@@ -572,8 +576,22 @@ class _GraphState(ABC):
             FrozenOrderedDict()
         )
 
-    def updating(self) -> AbstractContextManager[_GraphState]:
+    def update(
+        self,
+        _parser: Digest | None,
+    ) -> AbstractContextManager[_GraphState]:
         return nullcontext(self)
+
+    def wants_index(self, stamp: str) -> bool:
+        return self._stamp != stamp
+
+    def unread(
+        self,
+        present: OrderedMapping[str, FileStat],
+        *,
+        status: WorktreeStatus,
+    ) -> OrderedMapping[str, FileStat]:
+        return to_read(self._files, present=present, status=status)
 
     def load_index(
         self,
@@ -750,6 +768,14 @@ class FakeView:
     @staticmethod
     def superseded() -> bool:
         return False
+
+    @staticmethod
+    def loading() -> Effect[None, OSError]:
+        return settled(Ok(None))
+
+    @staticmethod
+    def superseding() -> Effect[bool]:
+        return settled(Ok(False))
 
 
 class IndexPresence(Enum):
