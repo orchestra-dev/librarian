@@ -875,9 +875,14 @@ class PytestRunner:
         *,
         root: Path,
         directory: Path,
+        repository: Path | None = None,
     ) -> pytest_audit.PytestAudit:
         return pytest_audit.prepare(
-            units, snapshot=self.keys.session, root=root, directory=directory
+            units,
+            snapshot=self.keys.session,
+            root=root,
+            directory=directory,
+            repository=repository,
         )
 
     def audit(

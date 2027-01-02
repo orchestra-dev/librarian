@@ -298,13 +298,11 @@ def _execution(
     return content_digest(document.encode())
 
 
-def _required(unit: Unit, *, part: Part) -> Requirement | None:
+def _required(unit: Unit) -> Requirement | None:
     match unit.subject:
         case Mutant():
             return Requirement.MUTATION_WITNESS
-        case TestCase(case=None) if (
-            not part.path.parts and unit.check.tool.name == "pytest"
-        ):
+        case TestCase(case=None) if unit.check.tool.name == "pytest":
             return None
         case TestCase() | NamedTest():
             return Requirement.TEST_AUDIT
@@ -383,7 +381,7 @@ class Resolution:
             unit=unit,
             scope=target.scope,
             fingerprint=fingerprint,
-            required=self.blocked.get(unit) or _required(unit, part=self.part),
+            required=self.blocked.get(unit) or _required(unit),
         )
 
     def _scan_error(self, request: FileScan, *, name: str) -> Refusal | None:

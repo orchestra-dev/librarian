@@ -23,6 +23,7 @@ from librarian.core.units import Check, Recorded, TestCase, Tool, Unit
 from librarian.shell.pytest_audit_trail import (
     AUDIT_INPUTS,
     READ_TRAIL,
+    REPOSITORY,
     SESSION,
     TEST_RESULTS,
     TRAIL,
@@ -87,11 +88,19 @@ class PytestAudit:
     root: Path
     trail: Path
     session: str
+    repository: Path | None = None
+
+    @property
+    def tracked(self) -> Path:
+        found = self.repository
+        return found if found is not None else self.root
 
     @property
     def environment(self) -> FrozenOrderedDict[str, str]:
         return FrozenOrderedDict(
-            (TRAIL, str(self.trail)), (SESSION, self.session)
+            (TRAIL, str(self.trail)),
+            (SESSION, self.session),
+            (REPOSITORY, str(self.tracked)),
         )
 
 
@@ -114,6 +123,7 @@ def prepare(
     snapshot: Snapshot,
     root: Path,
     directory: Path,
+    repository: Path | None = None,
 ) -> PytestAudit:
     session = token_hex(16)
     trail = directory.absolute() / f"librarian-reads-{session}.json"
@@ -131,6 +141,7 @@ def prepare(
         root=root.absolute(),
         trail=trail,
         session=session,
+        repository=repository.absolute() if repository is not None else None,
     )
 
 
@@ -145,7 +156,7 @@ def _load(execution: PytestRun) -> ReadTrail:
     request = execution.request
     match request.trail >> read(READ_TRAIL) > run:
         case Ok(trail) if (
-            trail.root == str(request.root)
+            trail.root == str(request.tracked)
             and trail.session == request.session
             and trail.status == execution.status
         ):
@@ -154,7 +165,7 @@ def _load(execution: PytestRun) -> ReadTrail:
             pass
     return ReadTrail(
         version=1,
-        root=str(request.root),
+        root=str(request.tracked),
         session=request.session,
         status=execution.status,
         cases=FrozenList(),
