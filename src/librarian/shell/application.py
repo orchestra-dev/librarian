@@ -3590,7 +3590,7 @@ class _ClaimGraph:
     def _attempting(self, index: IndexFiles) -> Steps[Preparation, _Unbuilt]:
         repo = yield from blocking.call(partial(self._repository, index))
         attempt = amend(self, to(_ClaimGraph, repo=repo))
-        prepared = yield from attempt._building()
+        prepared = yield from attempt.building()
         return prepared
 
     def _recheck(self, taken: BuildSources) -> None:
@@ -3647,7 +3647,7 @@ class _ClaimGraph:
         return built
 
     @do
-    def _building(self) -> Steps[Preparation, OSError | Malformed]:
+    def building(self) -> Steps[Preparation, OSError | Malformed]:
         match (yield from _installed(self._built())):
             case EnvironmentFailed() as failure:
                 return failure
@@ -3673,7 +3673,7 @@ class _ClaimGraph:
         return PreparedGraph(stamp=view.state.stamp)
 
     def build(self) -> Preparation:
-        return _started(self._building())
+        return _started(self.building())
 
 
 @final

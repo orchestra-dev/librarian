@@ -13,12 +13,12 @@ lazy from std.effect import Effect, Steps
 
 from librarian.core.index_view import IndexActivity
 from librarian.shell.index_progress import track, tracked
-lazy from librarian.shell.index_progress import StageUpdate
 from librarian.shell.infrastructure.shared.files import (
     free_claim,
     released,
     writer_busy,
 )
+lazy from librarian.shell.index_progress import StageUpdate
 
 ACTIVITY: Final = Json(IndexActivity, tags=Tags.OMITTED)
 
