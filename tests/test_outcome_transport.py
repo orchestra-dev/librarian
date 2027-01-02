@@ -282,7 +282,7 @@ class NotesBackup:
 
 
 def _git_at(path: Path, *arguments: str) -> str:
-    return start_process(
+    running = start_process(
         Process(
             arguments=FrozenList("git", f"--git-dir={path}", *arguments),
             cwd=path,
@@ -290,6 +290,7 @@ def _git_at(path: Path, *arguments: str) -> str:
             output=ProcessOutput.CAPTURE,
         )
     )
+    return raised(running > run)
 
 
 def _backup(server: Repository, path: Path) -> NotesBackup:

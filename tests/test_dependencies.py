@@ -5,6 +5,7 @@ from typing import Final
 
 import pytest
 from pygit2 import Repository
+from std import blocking
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -12,9 +13,11 @@ from std.collections import (
     OrderedMapping,
     OrderedSet,
 )
+from std.effect import settled
 from std.record import amend, field, stateful, to
-from std.result import raised
+from std.result import Ok, raised
 from std.runtime import run
+lazy from std.effect import Effect
 
 from librarian.core import agents, units
 from librarian.core.agents import AgentName
@@ -246,9 +249,9 @@ class DependencyIndexer:
         _root: Path,
         /,
         **_options: object,
-    ) -> FrozenList[bytes]:
+    ) -> Effect[FrozenList[bytes]]:
         self.log.add("index")
-        return FrozenList(self.data)
+        return settled(Ok(FrozenList(self.data)))
 
     def index_runs(self) -> int:
         return sum(1 for each in self.log.calls if each.method == "index")
@@ -258,9 +261,9 @@ class DependencyIndexer:
             1 for each in self.log.calls if each.method == "index_dependency"
         )
 
-    def prepare(self, _root: Path, /, *, plan: IndexPlan) -> PythonEnvironment:
+    def prepare(self, _root: Path, /, *, plan: IndexPlan) -> Effect[PythonEnvironment]:
         _ = plan
-        return self.environment
+        return settled(Ok(self.environment))
 
     def index_dependency(
         self,
@@ -271,11 +274,12 @@ class DependencyIndexer:
         environment: PythonEnvironment,
         source: Path,
         output: Path,
-    ) -> None:
+    ) -> Effect[None]:
         assert environment == self.environment
         base = read_optional(source / BASE_FILE)
         self.log.add("index_dependency", dependency.name, dependency.pin, base)
         _ = output.write_bytes(STD_INDEX)
+        return settled(Ok(None))
 
 
 TWO: Final = 2
@@ -1113,6 +1117,7 @@ def test_a_run_requires_the_dependency_files_used_to_key_it(
     found = _opened(root, cache=tmp_path / "cache", indexer=DependencyIndexer())
     snapshot = _snapshot(found)
 
+    @blocking.step
     def install(process: Process) -> str:
         target = Path(entry(process.environment, "UV_PROJECT_ENVIRONMENT"))
         _ = copytree(root / ".venv", target)

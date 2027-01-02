@@ -98,8 +98,10 @@ def _record(repo: Path, *, scratch: Path) -> None:
         installs=indexer_cache(environ),
         venv=scratch / "venv",
     )
-    prepared = indexer.prepare(root, plan=chosen)
-    outputs = indexer.index(root, plan=chosen, output=output, prepared=prepared)
+    prepared = raised(indexer.prepare(root, plan=chosen) > run)
+    outputs = raised(
+        indexer.index(root, plan=chosen, output=output, prepared=prepared) > run
+    )
     index = b"".join(outputs)
     indexers = FrozenList.of(_tools(index))
     if not chosen.commands or len(chosen.commands) != len(indexers):

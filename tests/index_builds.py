@@ -6,10 +6,12 @@ lazy from collections.abc import Callable, Iterable
 
 from std import blocking
 from std.collections import FrozenList, FrozenOrderedDict
+from std.effect import settled
 from std.record import amend, record, to
-from std.result import raised
+from std.result import Ok, raised
 from std.runtime import run
 lazy from std.collections import OrderedMapping, OrderedSequence
+lazy from std.effect import Effect
 
 from librarian.core.digests import content_digest
 from librarian.core.indexers import (
@@ -88,7 +90,7 @@ class FakeStarter:
     replies: FrozenOrderedDict[Invocation, Reply]
     journal: Path
 
-    def __call__(self, process: Command) -> str:
+    def __call__(self, process: Command) -> Effect[str]:
         arguments = process.arguments
         target = output(arguments)
         normalized = FrozenList.of(
@@ -104,7 +106,7 @@ class FakeStarter:
             _ = journal.write(join(normalized) + "\n")
         if target is not None:
             _ = target.write_bytes(reply.output)
-        return reply.stdout
+        return settled(Ok(reply.stdout))
 
 
 def files(tmp_path: Path) -> IndexFiles:
@@ -247,7 +249,7 @@ class ShopIndex:
         plan: IndexPlan,
         prepared: PythonEnvironment,
         **_options: object,
-    ) -> FrozenList[bytes]:
+    ) -> Effect[FrozenList[bytes]]:
         _ = prepared
         self.log.add("index", plan.python_files, plan.commands)
         item = (
@@ -257,11 +259,11 @@ class ShopIndex:
         )
         if plan.python_files == SHOP.python_files:
             if plan.commands == PYTHON_SHOP.commands:
-                return FrozenList(index(USE, item))
-            return FrozenList(index(USE, item), index(UI))
+                return settled(Ok(FrozenList(index(USE, item))))
+            return settled(Ok(FrozenList(index(USE, item), index(UI))))
         if self.partial_output is not None:
-            return FrozenList(self.partial_output)
-        return FrozenList(index(item, USE))
+            return settled(Ok(FrozenList(self.partial_output)))
+        return settled(Ok(FrozenList(index(item, USE))))
 
     def index_dependency(
         self,
@@ -270,9 +272,10 @@ class ShopIndex:
         *,
         output: Path,
         **_options: object,
-    ) -> None:
+    ) -> Effect[None]:
         self.log.add("index_dependency")
         _ = output.write_bytes(b"")
+        return settled(Ok(None))
 
 
 def shop(root: Path) -> None:

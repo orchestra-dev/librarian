@@ -19,7 +19,6 @@ from os import (
 )
 from pathlib import Path
 from shutil import rmtree
-from time import sleep
 from typing import Final, final
 lazy from collections.abc import Callable, Generator
 
@@ -316,36 +315,11 @@ async def reserve(
                     pass
 
 
-@contextmanager
-def interruptible(
-    lock: Path,
-    *,
-    blocked: Callable[[], None],
-    check: Callable[[], None],
-    resumed: Callable[[], None] | None = None,
-) -> Generator[int]:
-    with ExitStack() as owner:
-        with ExitStack() as waiter:
-            turn = value(_queued(lock, owner=owner, waiter=waiter) > run)
-            match turn.attempt > run:
-                case Err():
-                    blocked()
-                    check()
-                    while isinstance(turn.attempt > run, Err):
-                        sleep(LOCK_POLL_SECONDS)
-                        check()
-                    if resumed is not None:
-                        resumed()
-                case _:
-                    pass
-        check()
-        yield turn.descriptor
-
-
 @stateful
 class Waiting:
     blocked: Callable[[], None]
     check: Callable[[], None]
+    resumed: Callable[[], None] | None = None
 
 
 @effect.catching(OSError)
@@ -361,6 +335,8 @@ async def _admitted(lock: Path, *, owner: ExitStack, notices: Waiting) -> None:
         while isinstance(await turn.attempt, Err):
             await asyncio.sleep(LOCK_POLL_SECONDS)
             notices.check()
+    if notices.resumed is not None:
+        _ = await blocking.call(notices.resumed)
 
 
 @do

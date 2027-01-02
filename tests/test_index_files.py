@@ -9,10 +9,12 @@ from typing import Final, final
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
+from std.effect import settled
 from std.record import amend, record, to
-from std.result import raised
+from std.result import Ok, raised
 from std.runtime import run
 lazy from std.collections import OrderedMapping
+lazy from std.effect import Effect
 
 from librarian.core.digests import Digest
 from librarian.core.graph import NO_INDEX
@@ -354,9 +356,9 @@ class CountingIndex:
         _root: Path,
         /,
         **_options: object,
-    ) -> FrozenList[bytes]:
+    ) -> Effect[FrozenList[bytes]]:
         self.log.add("index")
-        return FrozenList(billing_index())
+        return settled(Ok(FrozenList(billing_index())))
 
     def index_dependency(
         self,
@@ -365,9 +367,10 @@ class CountingIndex:
         *,
         output: Path,
         **_options: object,
-    ) -> None:
+    ) -> Effect[None]:
         self.log.add("index_dependency")
         _ = output.write_bytes(b"")
+        return settled(Ok(None))
 
     def starts(self) -> int:
         return len(self.log.calls)
@@ -379,7 +382,7 @@ class ReportingIndex:
     dependencies: bytes = b""
 
     @staticmethod
-    def prepare(root: Path, /, *, plan: IndexPlan) -> PythonEnvironment:
+    def prepare(root: Path, /, *, plan: IndexPlan) -> Effect[PythonEnvironment]:
         return fixture_environment(root, plan=plan)
 
     def index(
@@ -387,10 +390,10 @@ class ReportingIndex:
         _root: Path,
         /,
         **_options: object,
-    ) -> FrozenList[bytes]:
+    ) -> Effect[FrozenList[bytes]]:
         error = field_bytes(6, field_int(1, 1))
         encoded_index = index(doc(self.reporting, error), doc("unindexed.py"))
-        return FrozenList(encoded_index)
+        return settled(Ok(FrozenList(encoded_index)))
 
     def index_dependency(
         self,
@@ -399,8 +402,9 @@ class ReportingIndex:
         *,
         output: Path,
         **_options: object,
-    ) -> None:
+    ) -> Effect[None]:
         _ = output.write_bytes(self.dependencies)
+        return settled(Ok(None))
 
 
 def test_a_build_records_the_files_its_index_reports_errors_in(

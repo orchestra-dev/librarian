@@ -3,11 +3,13 @@ from os import scandir, utime
 from pathlib import Path, PurePosixPath
 from sys import implementation
 from typing import Final
-lazy from collections.abc import Callable
 
 import pytest
+from std import blocking
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.effect import do
 from std.record import amend, to
+lazy from std.effect import Steps
 
 from librarian.core.hermetic import (
     EnvironmentFailed,
@@ -40,6 +42,11 @@ from tests.support import entry, init, stage, write_file
 from tests.tracked_trees import (
     UV_SYNC,
 )
+lazy from librarian.shell.infrastructure.shared.processes import (
+    Process,
+    Start,
+    Stopped,
+)
 
 
 def _run(keys: Keys) -> TreeRun:
@@ -55,7 +62,7 @@ def _run(keys: Keys) -> TreeRun:
 def _keyed(
     root: Path,
     *,
-    starts: Callable[[Command], str] | None = None,
+    starts: Start | None = None,
 ) -> Keys:
     revised_librarian_at = amend(
         librarian_at(root),
@@ -115,6 +122,7 @@ def test_a_keyed_run_requires_the_same_set_of_files(tmp_path: Path) -> None:
 def test_a_run_validates_the_actual_installation_before_handing_it_over(
     tmp_path: Path,
 ) -> None:
+    @blocking.step
     def install(process: Command) -> str:
         write_file(process.cwd, "a.py", "A = 27\n")
         return ""
@@ -224,6 +232,7 @@ def test_a_run_syncs_the_environment_from_the_lock_in_the_tree(
 def test_a_run_loads_the_hermetic_profile_where_hypothesis_is_locked(
     tmp_path: Path,
 ) -> None:
+    @blocking.step
     def install(process: Command) -> str:
         venv = Path(entry(process.environment, "UV_PROJECT_ENVIRONMENT"))
         installed = "lib/python3.15/site-packages/hypothesis-6.0.dist-info"
@@ -353,6 +362,7 @@ def test_writable_output_is_independent_of_the_read_only_tree() -> None:
 def test_unavailable_namespaces_leave_a_fixed_tree_run_without_reuse(
     tmp_path: Path,
 ) -> None:
+    @blocking.step(catching=OSError)
     def start(process: Command) -> str:
         if process.arguments != UV_SYNC:
             raise FileNotFoundError
@@ -375,6 +385,7 @@ def test_namespace_fallback_executes_pytest_with_an_exact_environment(
 ) -> None:
     log = CallLog()
 
+    @blocking.step(catching=OSError)
     def start(process: Command) -> str:
         executable, *_ = process.arguments
         if executable == "/usr/bin/bwrap":
@@ -395,7 +406,8 @@ def test_namespace_fallback_executes_pytest_with_an_exact_environment(
     )
 
 
-def _syncing_tool(log: CallLog) -> Callable[[Command], str]:
+def _syncing_tool(log: CallLog) -> Start:
+    @blocking.step
     def sync(process: Command) -> str:
         log.add("sync", process.arguments)
         lock = (process.cwd / "uv.lock").read_text()
@@ -458,11 +470,13 @@ def _local_project(
     root: Path,
     log: CallLog,
     *,
-    compile_sources: Callable[[Command], str] = tracked_trees.failed_start,
+    compile_sources: Start = tracked_trees.failed_start,
 ) -> Keys:
-    def install(process: Command) -> str:
+    @do
+    def install(process: Process) -> Steps[str, Stopped]:
         if "compileall" in process.arguments:
-            return compile_sources(process)
+            compiled = yield from compile_sources(process)
+            return compiled
         if "UV_PROJECT_ENVIRONMENT" not in process.environment:
             return _INTERPRETER
         venv = Path(entry(process.environment, "UV_PROJECT_ENVIRONMENT"))
@@ -494,6 +508,7 @@ def _bytecode(source: Path) -> Path:
     return relative.with_suffix(f".{implementation.cache_tag}.pyc")
 
 
+@blocking.step
 def _compiler(process: Command) -> str:
     python, *_ = process.arguments
     package = Path(python).parent.parent / _PROVIDER

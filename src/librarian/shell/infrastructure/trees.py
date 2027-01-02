@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 from shlex import split
 from shutil import copyfile
 from stat import S_ISDIR, S_ISLNK, S_ISREG, S_IXUSR
-from subprocess import CalledProcessError, SubprocessError
+from subprocess import CalledProcessError
 from typing import Final, Never, assert_never
 lazy from collections.abc import Callable, Generator, Iterable, Iterator
 lazy from os import stat_result
@@ -393,15 +393,14 @@ def _sandbox(found: TreeRun, *, scratch: Scratch, start: Start) -> TreeRun:
     ).prefix()
     if prefix is None:
         return found
-    match catching(OSError, SubprocessError)(start)(
-        Process(
-            arguments=FrozenList(*prefix, python, "-I", "-S", "-c", "pass"),
-            cwd=Path(found.root),
-            environment=found.environment,
-            output=ProcessOutput.SILENT,
-            inherit=Inherit.NONE,
-        )
-    ):
+    probe = Process(
+        arguments=FrozenList(*prefix, python, "-I", "-S", "-c", "pass"),
+        cwd=Path(found.root),
+        environment=found.environment,
+        output=ProcessOutput.SILENT,
+        inherit=Inherit.NONE,
+    )
+    match start(probe) > run:
         case Err():
             return found
         case _:
@@ -432,7 +431,7 @@ def _executed(
         output=ProcessOutput.SILENT,
         inherit=Inherit.NONE,
     )
-    match catching(OSError, CalledProcessError)(start)(process):
+    match start(process) > run:
         case Ok():
             return PytestResult(exit_code=0, limitation=found.limitation)
         case Err(error=CalledProcessError(returncode=status)):
@@ -685,15 +684,14 @@ class _Projection:
                 return command
             case _:
                 pass
-        match catching(OSError, SubprocessError)(self.owner.start)(
-            Process(
-                arguments=command,
-                cwd=self.owner.root,
-                environment=uv_environment(self.owner.venv),
-                output=ProcessOutput.CAPTURE,
-                inherit=Inherit.TOOLCHAIN,
-            )
-        ):
+        syncing = Process(
+            arguments=command,
+            cwd=self.owner.root,
+            environment=uv_environment(self.owner.venv),
+            output=ProcessOutput.CAPTURE,
+            inherit=Inherit.TOOLCHAIN,
+        )
+        match self.owner.start(syncing) > run:
             case Err():
                 return EnvironmentFailed(command=command)
             case _:
@@ -802,20 +800,20 @@ class TrackedTree:
         python = self.venv / "bin" / "python"
         if not python.exists():
             return None
-        printed = catching(OSError, SubprocessError)(self.start)(
-            Process(
-                arguments=FrozenList(
-                    str(python), "-I", "-S", "-c", INTERPRETER_PROBE
-                ),
-                cwd=self.path,
-                environment=FrozenOrderedDict(),
-                output=ProcessOutput.CAPTURE,
-                inherit=Inherit.NONE,
-            )
+        probe = Process(
+            arguments=FrozenList(
+                str(python), "-I", "-S", "-c", INTERPRETER_PROBE
+            ),
+            cwd=self.path,
+            environment=FrozenOrderedDict(),
+            output=ProcessOutput.CAPTURE,
+            inherit=Inherit.NONE,
         )
-        return (
-            interpreter_of(printed.value) if isinstance(printed, Ok) else None
-        )
+        match self.start(probe) > run:
+            case Ok(printed):
+                return interpreter_of(printed)
+            case _:
+                return None
 
     def _state(self) -> Effect[None, OSError]:
         return tree_state(

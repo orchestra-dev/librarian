@@ -1,6 +1,7 @@
 from functools import cache
 from itertools import chain
 from pathlib import Path, PurePosixPath
+from shutil import which
 from stat import S_ISREG
 from typing import Final
 lazy from collections.abc import Callable, Iterable, Iterator
@@ -8,7 +9,14 @@ lazy from os import stat_result
 
 from std import blocking, effect
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.files import File, FileKind, ensured_directory, unlinked
+from std.effect import Steps, collected, do
+from std.files import (
+    File,
+    FileKind,
+    ensured_directory,
+    resolved_path,
+    unlinked,
+)
 from std.record import amend, record, to
 from std.result import Err, FailureError, Ok, catching, raised
 lazy from std.collections import OrderedSequence
@@ -49,21 +57,31 @@ from librarian.shell.runtime import run
 lazy from librarian.core.indexers import BuildSources, IndexPlan
 lazy from librarian.shell.file_reads import DirectoryReads
 lazy from librarian.shell.infrastructure.index.inputs import ProjectInputs
-lazy from librarian.shell.infrastructure.shared.processes import Start
+lazy from librarian.shell.infrastructure.shared.processes import Start, Stopped
 
 SYSTEM: Final = PurePosixPath("/")
 OUTPUT: Final = PurePosixPath("/output")
 
 
+@blocking.step
+def node_program(search: str) -> Path | None:
+    found = which("node", path=search)
+    if found is None or not Path(found).is_absolute():
+        return None
+    return Path(found)
+
+
+@do
 def shared_libraries(
     binary: Path,
     *,
     start: Start,
-) -> Iterator[tuple[PurePosixPath, Path]]:
+) -> Steps[FrozenOrderedDict[PurePosixPath, Path], Stopped]:
     arguments = library_probe(PurePosixPath(binary), root=SYSTEM)
     if arguments is None:
-        raise OSError(binary)
-    text = start(
+        refused = yield from Err(OSError(binary))
+        return refused
+    text = yield from start(
         Process(
             arguments=arguments,
             cwd=binary.parent,
@@ -74,11 +92,14 @@ def shared_libraries(
     )
     match shared_objects(text.encode()):
         case None:
-            raise OSError(binary)
+            unreadable = yield from Err(OSError(binary))
+            return unreadable
         case libraries:
-            yield from (
-                (guest, resolved(Path(path)))
-                for guest, path in libraries.items()
+            places = yield from collected(
+                Path(path) >> resolved_path for path in libraries.values()
+            )
+            return FrozenOrderedDict.of_pairs(
+                zip(libraries, places, strict=True)
             )
 
 
@@ -395,18 +416,20 @@ class CommandProjection:
         view = self.runtime.namespace(project=project, controls=controls)
         return amend(view, to(Namespace, scratch_source=PurePosixPath(output)))
 
+    @do
     def processes(
         self,
-        arguments: OrderedSequence[str],
-        *,
         staging: Path,
+        *,
+        arguments: OrderedSequence[str],
         configuration: Controls,
-    ) -> Iterator[Process]:
+    ) -> Steps[FrozenList[Process], OSError]:
         context = self.runtime
-        view = raised(self._place(staging, configuration=configuration) > run)
+        view = yield from self._place(staging, configuration=configuration)
         prefix = view.prefix()
         if prefix is None:
-            raise OSError(staging)
+            refused = yield from Err(OSError(staging))
+            return refused
         indexer = Process(
             arguments=FrozenList(
                 *prefix, str(context.node), str(context.program), *arguments
@@ -416,12 +439,13 @@ class CommandProjection:
             inherit=Inherit.NONE,
             output=ProcessOutput.DIAGNOSTIC,
         )
-        if context.probe:
-            yield amend(
-                indexer,
-                to(Process, arguments=FrozenList(*prefix, *context.probe)),
-            )
-        yield indexer
+        if not context.probe:
+            return FrozenList(indexer)
+        probe = amend(
+            indexer,
+            to(Process, arguments=FrozenList(*prefix, *context.probe)),
+        )
+        return FrozenList(probe, indexer)
 
 
 def distinct(runtime: NodeRuntime) -> bool:

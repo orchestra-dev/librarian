@@ -209,7 +209,7 @@ class _Bytecode:
                 "--",
                 *sources,
             )
-            _ = start(
+            compiling = start(
                 Process(
                     arguments=arguments,
                     cwd=folder,
@@ -218,6 +218,7 @@ class _Bytecode:
                     inherit=Inherit.NONE,
                 )
             )
+            _ = raised(compiling > run)
             raised(renamed(target, to=self.directory) > run)
 
 
