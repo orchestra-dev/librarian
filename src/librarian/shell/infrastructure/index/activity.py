@@ -1,23 +1,40 @@
 from contextlib import ExitStack, contextmanager
+from functools import partial
 from time import time
-from typing import Final, final
+from typing import Final, Never, final
 lazy from collections.abc import Callable, Generator
 lazy from pathlib import Path
 
+from std import blocking
 from std.codec import Json, Tags
 from std.effect import do
 from std.files import optional, read, unlinked, write
 from std.record import field, stateful
 from std.result import Err, Ok, catching
 from std.schema import Malformed
-lazy from std.effect import Steps
+lazy from std.effect import Effect, Steps
 
 from librarian.core.index_view import IndexActivity
-from librarian.shell.index_progress import tracking
-from librarian.shell.infrastructure.shared.files import available, writer_busy
+from librarian.shell.index_progress import track, tracked, tracking
+from librarian.shell.infrastructure.shared.files import (
+    available,
+    free_claim,
+    released,
+    writer_busy,
+)
 from librarian.shell.runtime import run
 
 ACTIVITY: Final = Json(IndexActivity, tags=Tags.OMITTED)
+
+
+@do
+def _stopped(
+    descriptor: int,
+    *,
+    previous: Callable[[str], None] | None,
+) -> Steps[None, Never]:
+    track(previous)
+    yield from released(descriptor)
 
 
 @final
@@ -48,6 +65,19 @@ class IndexMonitor:
                 _ = self.path >> unlinked > run
             case _:
                 pass
+
+    @do
+    def recorded[T, E](self, work: Effect[T, E]) -> Steps[T, E]:
+        descriptor = yield from (free_claim(self._lock) | Ok(None))
+        if descriptor is None:
+            done = yield from work
+            return done
+        starting = partial(self._update, "Reading compiler inputs")
+        yield from blocking.call(starting)
+        stopping = _stopped(descriptor, previous=tracked())
+        track(self._update)
+        done = yield from work.ensuring(stopping)
+        return done
 
     @contextmanager
     def recording(self) -> Generator[None]:

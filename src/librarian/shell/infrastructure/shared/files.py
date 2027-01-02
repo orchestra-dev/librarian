@@ -176,6 +176,19 @@ def scratch_directory(
         remove_tree(folder, mode=Removal.BEST_EFFORT)
 
 
+@do
+def scratch[T, E](
+    work: Callable[[Path], Effect[T, E]],
+    *,
+    prefix: str,
+    inside: Path,
+) -> Steps[T, E | OSError]:
+    folder = yield from allocate_directory(prefix=prefix, inside=inside)
+    cleanup = removed_tree(folder, mode=Removal.BEST_EFFORT)
+    done = yield from work(folder).ensuring(cleanup)
+    return done
+
+
 @contextmanager
 def _descriptor(
     lock: Path,
@@ -362,6 +375,28 @@ def exclusively[T, E](lock: Path, work: Effect[T, E]) -> Steps[T, E]:
     descriptor = yield from blocking.call(opening)
     closing = blocking.call(partial(close, descriptor))
     done = yield from _after(descriptor, work).ensuring(closing)
+    return done
+
+
+def free_claim(lock: Path) -> Effect[int | None, OSError]:
+    flags = O_WRONLY | O_APPEND | O_CREAT
+    claim = _claimed(lock, mode=LOCK_EX | LOCK_NB, flags=flags)
+    return claim.on(BlockingIOError) | Ok(None)
+
+
+def released(descriptor: int) -> Effect[None]:
+    return blocking.call(partial(close, descriptor))
+
+
+@do
+def when_free[T, E](
+    lock: Path,
+    work: Effect[T, E],
+) -> Steps[T | None, E | OSError]:
+    descriptor = yield from free_claim(lock)
+    if descriptor is None:
+        return None
+    done = yield from work.ensuring(released(descriptor))
     return done
 
 

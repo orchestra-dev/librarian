@@ -1,4 +1,3 @@
-from contextlib import AbstractContextManager, nullcontext
 from functools import partial
 from itertools import chain
 from logging import getLogger
@@ -6,12 +5,11 @@ from pathlib import Path, PurePosixPath
 from sqlite3 import DatabaseError
 from subprocess import CalledProcessError, SubprocessError
 from sys import executable
-from typing import Final, Protocol, assert_never, final, override
+from typing import Final, Never, Protocol, assert_never, final, override
 lazy from collections.abc import Callable, Iterable, Iterator
-lazy from sqlite3 import Connection
 
-from std import stream
-from std.codec import Json, Tags, Utf8
+from std import blocking, stream
+from std.codec import Utf8
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -20,20 +18,17 @@ from std.collections import (
     OrderedSequence,
 )
 from std.command import CommandFailed, detached
-from std.effect import settled
+from std.effect import Steps, do, settled
 from std.files import renamed, write
 from std.record import amend, record, stateful, to
 from std.result import (
     Err,
     FailureError,
     Ok,
-    Steps,
     catching,
-    do,
     raised,
     value,
 )
-from std.schema import Malformed
 lazy from std.effect import Effect
 lazy from std.result import Result
 
@@ -87,7 +82,6 @@ from librarian.core.resync import IndexPolicy
 from librarian.core.scip import (
     NO_CONTENTS,
     Decoded,
-    Document,
     IndexContents,
     IndexManifest,
     IndexMeta,
@@ -101,7 +95,9 @@ from librarian.core.scip import (
     unchanged,
 )
 from librarian.shell.file_reads import (
+    FILE_BYTES,
     FILE_LSTAT,
+    observed_below,
     read_all,
 )
 from librarian.shell.history_objects import HistoryError, Object
@@ -114,7 +110,7 @@ from librarian.shell.index_inputs import (
     IndexInput,
     ParsedInputs,
 )
-from librarian.shell.index_progress import record_stage, report
+from librarian.shell.index_progress import followed, record_stage, report
 from librarian.shell.index_wire import (
     SNAPSHOT,
     DependencyIndex,
@@ -129,8 +125,10 @@ from librarian.shell.infrastructure.index.analyses import (
     Analysis,
     AnalysisFiles,
     Fresh,
+    Placed,
     Publication,
     Seen,
+    Unsaved,
 )
 from librarian.shell.infrastructure.index.catalog import (
     Catalog,
@@ -148,6 +146,11 @@ from librarian.shell.infrastructure.index.commands import (
     RustAnalyzerVersionError,
     staging_for,
 )
+from librarian.shell.infrastructure.index.documents import (
+    TABLE,
+    DocumentReader,
+    read_document,
+)
 from librarian.shell.infrastructure.index.inputs import stage_dependency
 from librarian.shell.infrastructure.index.proofs import (
     CommandStore,
@@ -161,14 +164,16 @@ from librarian.shell.infrastructure.index.views import (
     mount_reads,
     view_read,
 )
-from librarian.shell.infrastructure.shared.database import selected, transaction
+from librarian.shell.infrastructure.shared.database import transaction
 from librarian.shell.infrastructure.shared.files import (
     available,
     cache_home,
     ensure_parents,
     read_optional,
     same_place,
+    scratch,
     waiting,
+    when_free,
 )
 from librarian.shell.process_environment import EnvironmentVariables
 from librarian.shell.runtime import run
@@ -179,84 +184,6 @@ lazy from librarian.core.indexers import Build, BuildSources, IndexPlan
 lazy from librarian.core.scip import IndexRevision
 lazy from librarian.core.sync import ParsedFiles
 lazy from librarian.shell.infrastructure.index.runtime import ProjectedIndex
-
-type DocumentReader = Callable[[bytes], Decoded[Document]]
-
-DOCUMENT: Final = Json(Document, tags=Tags.OMITTED)
-type Payload = tuple[bytes, Digest] | None
-TABLE: Final = "CREATE TABLE IF NOT EXISTS scip_documents_v5 (digest BLOB PRIMARY KEY, payload BLOB NOT NULL, proof TEXT NOT NULL) WITHOUT ROWID"
-
-
-def _document_proof(parser: Digest, *, digest: bytes, payload: bytes) -> Digest:
-    return chunks_digest((parser.encode(), digest, payload))
-
-
-def _cached_document(
-    db: Connection,
-    *,
-    digest: bytes,
-    parser: Digest,
-) -> Document | None:
-    cached = _validated_document(db, digest=digest, parser=parser)
-    match cached:
-        case Ok():
-            return cached.value
-        case _:
-            pass
-    getLogger(__name__).warning(
-        "Rebuilding invalid cached SCIP document: %s",
-        cached.error.message,
-    )
-    return None
-
-
-@do
-def _validated_document(
-    db: Connection,
-    *,
-    digest: bytes,
-    parser: Digest,
-) -> Steps[Document | None, Malformed]:
-    row = yield from selected(
-        db.execute(
-            "SELECT payload, proof FROM scip_documents_v5 WHERE digest = ?",
-            (digest,),
-        ),
-        schema=Payload,
-    )
-    if row is None:
-        return None
-    payload, proof = row
-    if proof != _document_proof(parser, digest=digest, payload=payload):
-        return None
-    text = yield from Utf8.parse(payload)
-    document = yield from DOCUMENT.parse(text)
-    return document
-
-
-def _read_document(
-    data: bytes,
-    *,
-    db: Connection,
-    decode: DocumentReader,
-    digest: bytes,
-    parser: Digest,
-) -> Decoded[Document]:
-    if cached := _cached_document(db, digest=digest, parser=parser):
-        return Ok(cached)
-    found = decode(data)
-    match found:
-        case Ok():
-            payload = raised(DOCUMENT.render(found.value)).encode()
-            proof = _document_proof(parser, digest=digest, payload=payload)
-            _ = db.execute(
-                "INSERT OR REPLACE INTO scip_documents_v5 VALUES (?, ?, ?)",
-                (digest, payload, proof),
-            )
-        case _:
-            pass
-    return found
-
 
 SOURCE: Final = "source"
 STAMP_SEPARATOR: Final = ";"
@@ -373,7 +300,7 @@ class _IndexReader:
                 (
                     node.id,
                     unwrapped(
-                        _read_document(
+                        read_document(
                             node.data,
                             db=db,
                             decode=self.decode,
@@ -979,16 +906,6 @@ class _Job:
             ),
         )
 
-    def parser_intact(self) -> bool:
-        return self.identity.context.parser == parser_digest()
-
-    def invalidated(self) -> IndexFailure | None:
-        if not self.inputs_intact():
-            return IndexFailure(stage=IndexStage.INPUTS)
-        if not self.parser_intact():
-            return IndexFailure(stage=IndexStage.PARSER)
-        return None
-
     def compatible(self, analysis: Analysis) -> bool:
         recorded = analysis.stored.meta
         return (
@@ -997,13 +914,6 @@ class _Job:
             and compatible_index(recorded)
             and self.identity.matches(recorded)
             and analysis.dependencies == self.mounted
-        )
-
-    def retained(self, store: AnalysisStore) -> Analysis | None:
-        return store.first(
-            partial(_candidates, job=self),
-            commit=self.taken.commit,
-            accept=partial(_reusable, job=self),
         )
 
     def analyzed(
@@ -1175,16 +1085,18 @@ def _reusable(found: Analysis, *, job: _Job) -> bool:
     )
 
 
-def _validated_inputs(
+@do
+def _validating(
     root: Path,
     *,
     taken: BuildSources,
     indexer: Indexer,
-) -> Digest | IndexFailure | None:
+) -> Steps[Digest | IndexFailure | None, Never]:
     inputs = taken.sources | taken.settings
-    if read_all(root, inputs) != inputs:
+    found = yield from observed_below(root, inputs, read=FILE_BYTES)
+    if found != inputs:
         return IndexFailure(stage=IndexStage.SOURCES)
-    parser = parser_digest()
+    parser = yield from parser_digested()
     match indexer:
         case ProcessIndexer(policy=IndexPolicy.CLAIM) if parser is None:
             return IndexFailure(stage=IndexStage.PARSER)
@@ -1206,17 +1118,32 @@ def _environment(
     return NO_ENVIRONMENT
 
 
+@do
+def _invalidated(job: _Job) -> Steps[IndexFailure | None, Never]:
+    intact = yield from blocking.call(job.inputs_intact)
+    if not intact:
+        return IndexFailure(stage=IndexStage.INPUTS)
+    parser = yield from parser_digested()
+    if job.identity.context.parser != parser:
+        return IndexFailure(stage=IndexStage.PARSER)
+    return None
+
+
 @final
 @stateful
 class _IndexBuild:
     owner: IndexFiles
 
-    def recording(self, indexer: Indexer) -> AbstractContextManager[None]:
+    def recorded[T, E](
+        self,
+        indexer: Indexer,
+        work: Effect[T, E],
+    ) -> Effect[T, E]:
         match indexer:
             case ProcessIndexer(policy=IndexPolicy.CLAIM):
-                return self.owner.store.monitor.recording()
+                return self.owner.store.monitor.recorded(work)
             case _:
-                return nullcontext()
+                return work
 
     def _mounted(
         self,
@@ -1270,6 +1197,23 @@ class _IndexBuild:
                     return None
 
         return prior
+
+    def _drafted(
+        self,
+        root: Path,
+        *,
+        plan: IndexPlan,
+        indexer: Indexer,
+        taken: BuildSources,
+        parser: Digest | None,
+    ) -> _Job | IndexFailure:
+        match self._prepared(
+            root, plan=plan, indexer=indexer, taken=taken, parser=parser
+        ):
+            case Err(error):
+                return _failure(IndexStage.PREPARATION, error)
+            case ready:
+                return ready.value
 
     @catching(OSError, SubprocessError, FailureError)
     def _prepared(
@@ -1337,7 +1281,6 @@ class _IndexBuild:
             and supports_documents(plan)
             else None
         )
-        previous = self.owner.store.current()
         return _Job(
             root=root,
             plan=plan,
@@ -1345,80 +1288,133 @@ class _IndexBuild:
             indexer=prepared,
             mounted=mounted,
             identity=identity,
-            previous=previous,
+            previous=None,
             proofs=proofs,
             commands=commands,
             history=self._source_history(
-                captured, previous=previous, commands=commands
+                captured, previous=None, commands=commands
             ),
             prepared=environment if plan.environment is not None else None,
         )
 
-    def build(
+    @do
+    def _since_previous(self, draft: _Job) -> Steps[_Job, Never]:
+        store = self.owner.store
+        previous = yield from store.analyses.current(parser=parser_digested())
+        history = self._source_history(
+            draft.taken, previous=previous, commands=draft.commands
+        )
+        return amend(draft, to(_Job, previous=previous, history=history))
+
+    @do
+    def building(
         self,
         root: Path,
         *,
         plan: IndexPlan,
         indexer: Indexer,
         taken: BuildSources,
-    ) -> Published | IndexFailure:
-        match _validated_inputs(root, taken=taken, indexer=indexer):
+    ) -> Steps[Published | IndexFailure, Unsaved]:
+        match (yield from _validating(root, taken=taken, indexer=indexer)):
             case IndexFailure() as failure:
                 return failure
             case parser:
                 pass
-        match self._prepared(
-            root, plan=plan, indexer=indexer, taken=taken, parser=parser
-        ):
-            case Err(error):
-                return _failure(IndexStage.PREPARATION, error)
-            case ready:
-                match ready.value:
-                    case IndexFailure() as failure:
-                        return failure
-                    case job:
-                        pass
-        if retained := job.retained(self.owner.store):
-            if changed := job.invalidated():
-                return changed
-            self.owner.store.select(retained.entry, commit=taken.commit)
-            return Published(entry=retained.entry)
-        return self._indexed(job.with_proofs(), taken=taken)
+        drafting = partial(
+            self._drafted,
+            root,
+            plan=plan,
+            indexer=indexer,
+            taken=taken,
+            parser=parser,
+        )
+        match (yield from blocking.call(drafting)):
+            case IndexFailure() as failure:
+                return failure
+            case draft:
+                job = yield from self._since_previous(draft)
+        store = self.owner.store
+        retained = yield from store.analyses.first(
+            partial(_candidates, job=job),
+            commit=job.taken.commit,
+            parser=parser_digested(),
+            accept=partial(_reusable, job=job),
+        )
+        if retained is None:
+            proven = yield from blocking.call(job.with_proofs)
+            done = yield from scratch(
+                partial(self._indexing, job=proven, taken=taken),
+                prefix=f".{store.path.name}-",
+                inside=store.path.parent,
+            )
+            return done
+        if changed := (yield from _invalidated(job)):
+            return changed
+        yield from store.files.select(retained.entry, commit=taken.commit)
+        return Published(entry=retained.entry)
 
-    def _indexed(
+    @do
+    def captured[E](
         self,
-        job: _Job,
+        request: BuildRequest,
         *,
+        sourcing: Effect[BuildSources, E],
+    ) -> Steps[tuple[BuildSources, Published | IndexFailure], E | Unsaved]:
+        taken = yield from sourcing
+        result = yield from self.building(
+            request.root,
+            plan=request.plan,
+            indexer=request.indexer,
+            taken=taken,
+        )
+        return taken, result
+
+    @do
+    def _indexing(
+        self,
+        work: Path,
+        *,
+        job: _Job,
         taken: BuildSources,
-    ) -> Published | IndexFailure:
-        with staging_for(self.owner.store.path) as work:
-            staging = work / STAGING
-            match job.analyzed(taken, staging=staging):
-                case IndexFailure() as failure:
-                    return failure
-                case analyzed:
-                    product = analyzed.publication
-            if not job.parser_intact():
-                return IndexFailure(stage=IndexStage.PARSER)
-            record_stage("Publishing the validated compiler index")
-            publish = catching(OSError, FailureError)(self.owner.store.publish)
-            match publish(
-                Staged(path=staging, data=product.data),
-                identity=job.identity.exact,
-                meta=product.meta,
-                dependencies=job.mounted,
-                parsed=ParsedInputs(
-                    documents=FrozenOrderedDict.of_pairs(
-                        (item.digest, item.document) for item in product.decoded
+    ) -> Steps[Published | IndexFailure, Never]:
+        staging = work / STAGING
+        analyzing = partial(job.analyzed, taken, staging=staging)
+        match (yield from blocking.call(analyzing)):
+            case IndexFailure() as failure:
+                return failure
+            case analyzed:
+                product = analyzed.publication
+        parser = yield from parser_digested()
+        if job.identity.context.parser != parser:
+            return IndexFailure(stage=IndexStage.PARSER)
+        record_stage("Publishing the validated compiler index")
+        revision = product.meta.revision
+        request = Publication(
+            staging=staging,
+            identity=job.identity.exact,
+            meta=product.meta,
+            dependencies=job.mounted,
+            parser=revision.context.parser if revision is not None else parser,
+            data=product.data,
+        )
+        match (yield from self.owner.store.analyses.publish(request).merged()):
+            case Placed() as placed:
+                generation = placed.entry.generation
+                remembering = partial(analyzed.remember, generation, job=job)
+                yield from blocking.call(remembering)
+                return Published(
+                    entry=placed.entry,
+                    parsed=ParsedInputs(
+                        documents=FrozenOrderedDict.of_pairs(
+                            (item.digest, item.document)
+                            for item in product.decoded
+                        ),
+                        working=product.working,
+                        snapshots=placed.snapshots,
                     ),
-                    working=product.working,
-                ),
-            ):
-                case Err():
-                    return IndexFailure(stage=IndexStage.PUBLICATION)
-                case published:
-                    analyzed.remember(published.value.entry.generation, job=job)
-                    return published.value
+                )
+            case _:
+                return IndexFailure(stage=IndexStage.PUBLICATION)
 
 
 @final
@@ -1574,7 +1570,7 @@ class IndexFiles:
         *,
         decode: DocumentReader = document,
     ) -> Effect[IndexView]:
-        return self._viewing(decode=decode, published=None)
+        return _viewing(self, decode=decode, published=None)
 
     def view(
         self,
@@ -1582,26 +1578,6 @@ class IndexFiles:
         decode: DocumentReader = document,
     ) -> IndexView:
         return value(self.viewing(decode=decode) > run)
-
-    def _viewing(
-        self,
-        *,
-        decode: DocumentReader,
-        published: Published | None,
-        failure: IndexFailure | None = None,
-    ) -> Effect[IndexView]:
-        seeing = self.store.analyses.seen(
-            parser=parser_digested(), fresh=_fresh_inputs(published)
-        )
-        reading = view_read(
-            seeing,
-            supplied=self.supplied,
-            catalog=self.store.catalog_path,
-            entries=self.cache.entries,
-        )
-        return reading >> _index_view(
-            index=self, decode=decode, failure=failure
-        )
 
     def built(self) -> IndexManifest | None:
         found = self.store.current()
@@ -1637,32 +1613,82 @@ class IndexFiles:
         indexer: Indexer,
         snapshot: Callable[[], BuildSources],
     ) -> IndexView | None:
-        with available(self.store.lock_path) as free:
-            if not free:
-                return None
-            builder = _IndexBuild(owner=self)
-            with builder.recording(indexer):
-                taken = snapshot()
-                result = builder.build(
-                    root, plan=plan, indexer=indexer, taken=taken
-                )
-            match result:
-                case IndexFailure() as failure:
-                    self.store.failure(
-                        FailedBuild(
-                            commit=taken.commit, commands=plan.commands
-                        ),
-                        problem=failure,
-                        inputs=attempted_inputs(taken, plan=plan),
-                    )
-                    getLogger(__name__).warning("%s", failure)
-                    published = None
-                case published:
-                    failure = None
-        viewing = self._viewing(
-            decode=document, published=published, failure=failure
-        )
-        return value(viewing > run)
+        request = BuildRequest(root=root, plan=plan, indexer=indexer)
+        work = building(self, request, sourcing=blocking.call(snapshot))
+        return raised(followed(work) > run)
+
+
+def _viewing(
+    index: IndexFiles,
+    *,
+    decode: DocumentReader,
+    published: Published | None,
+    failure: IndexFailure | None = None,
+) -> Effect[IndexView]:
+    seeing = index.store.analyses.seen(
+        parser=parser_digested(), fresh=_fresh_inputs(published)
+    )
+    reading = view_read(
+        seeing,
+        supplied=index.supplied,
+        catalog=index.store.catalog_path,
+        entries=index.cache.entries,
+    )
+    return reading >> _index_view(index=index, decode=decode, failure=failure)
+
+
+@final
+@stateful
+class BuildRequest:
+    root: Path
+    plan: IndexPlan
+    indexer: Indexer
+
+
+@do
+def _attempted[E](
+    index: IndexFiles,
+    request: BuildRequest,
+    *,
+    sourcing: Effect[BuildSources, E],
+) -> Steps[Published | IndexFailure, E | Unsaved]:
+    builder = _IndexBuild(owner=index)
+    plan = request.plan
+    taken, result = yield from builder.recorded(
+        request.indexer, builder.captured(request, sourcing=sourcing)
+    )
+    match result:
+        case IndexFailure() as failure:
+            yield from index.store.files.failure(
+                FailedBuild(commit=taken.commit, commands=plan.commands),
+                problem=failure,
+                inputs=attempted_inputs(taken, plan=plan),
+            )
+            getLogger(__name__).warning("%s", failure)
+        case _:
+            pass
+    return result
+
+
+@do
+def building[E](
+    index: IndexFiles,
+    request: BuildRequest,
+    *,
+    sourcing: Effect[BuildSources, E],
+) -> Steps[IndexView | None, E | Unsaved]:
+    attempt = _attempted(index, request, sourcing=sourcing)
+    match (yield from when_free(index.store.lock_path, attempt)):
+        case None:
+            return None
+        case IndexFailure() as failure:
+            published = None
+        case published:
+            failure = None
+    view = yield from _viewing(
+        index, decode=document, published=published, failure=failure
+    )
+    return view
 
 
 @stream.step
