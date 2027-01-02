@@ -25,7 +25,7 @@ lazy from os import O_PATH, stat_result
 
 from std import blocking, effect
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.files import FileKind
+from std.files import FileKind, resolved_path
 from std.record import stateful
 from std.result import Err, Ok, Result, catching, raised, value
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
@@ -217,12 +217,21 @@ def _selection(
     return _Query(path, parents=_parents(names), capture=exceptions)
 
 
-def binary_digest(source: Path, stamp: str) -> bytes:
-    material = raised(sha256(source) > run)
+def _unchanged_material(material: str, *, source: Path, stamp: str) -> bytes:
     after = raised(FILE_LSTAT(source))
     if not S_ISREG(after.st_mode) or file_stamp(after) != stamp:
         raise OSError(source)
     return material.encode()
+
+
+def binary_digest(source: Path, stamp: str) -> bytes:
+    material = raised(sha256(source) > run)
+    return _unchanged_material(material, source=source, stamp=stamp)
+
+
+def own_binary_digest(source: Path, stamp: str) -> bytes:
+    material = raised(_own_sha256(source) > run)
+    return _unchanged_material(material, source=source, stamp=stamp)
 
 
 @final
@@ -526,3 +535,11 @@ async def sha256(path: Path) -> str:
         digest = partial(file_digest, file, "sha256")
         hashed = value(await blocking.call(digest))
         return hashed.hexdigest()
+
+
+@effect.catching(OSError)
+async def _own_sha256(path: Path) -> str:
+    actual = raised(await (path >> resolved_path))
+    if actual != path:
+        raise OSError(path)
+    return raised(await sha256(path))
