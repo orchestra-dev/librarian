@@ -164,6 +164,7 @@ class Publication:
     meta: IndexUpdate
     dependencies: FrozenList[DependencyIndex]
     parser: Digest | None
+    data: bytes | None = None
 
 
 @do
@@ -319,6 +320,8 @@ class AnalysisFiles:
     @do
     def publish(self, request: Publication) -> Steps[Placed, Unsaved]:
         meta = request.meta
+        if request.data is not None:
+            _ = yield from (request.data >> write(bytes) >> request.staging)
         matches = meta.data is not None and (
             yield from _matches(request.staging, digest=meta.data)
         )

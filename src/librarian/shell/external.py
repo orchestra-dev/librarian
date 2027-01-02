@@ -26,9 +26,9 @@ from librarian.core.process_inputs import (
 from librarian.shell.file_reads import (
     FILE_BYTES,
     FILE_LSTAT,
-    binary_digest,
     directory_entries,
     file_stamp,
+    own_binary_digest,
 )
 from librarian.shell.infrastructure.shared.files import resolved
 from librarian.shell.process_inputs import (
@@ -155,16 +155,26 @@ def _tree(source: InputTree) -> bytes:
     return dumps(inputs).encode()
 
 
+def _own_binary(reads: DirectoryReads, *, source: Path, stamp: str) -> bytes:
+    if resolved(source) != source:
+        raise OSError(source)
+    return reads.binary(source, stamp)
+
+
 def runtime_file(
     source: Path,
     *,
     reads: DirectoryReads | None,
 ) -> Iterator[bytes]:
     version = raised(FILE_LSTAT(source))
-    if not S_ISREG(version.st_mode) or resolved(source) != source:
+    if not S_ISREG(version.st_mode):
         raise OSError(source)
-    read = reads.binary if reads is not None else binary_digest
-    digest = read(source, file_stamp(version))
+    stamp = file_stamp(version)
+    digest = (
+        _own_binary(reads, source=source, stamp=stamp)
+        if reads is not None
+        else own_binary_digest(source, stamp)
+    )
     yield from source_chunks(str(source), data=digest)
     yield from source_chunks("mode", data=str(version.st_mode).encode())
 

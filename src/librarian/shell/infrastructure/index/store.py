@@ -439,6 +439,13 @@ class Published:
     parsed: ParsedInputs = NO_INPUTS
 
 
+@final
+@record
+class Staged:
+    path: Path
+    data: bytes
+
+
 def _fresh_inputs(published: Published | None) -> Fresh | None:
     return (
         Fresh(entry=published.entry, parsed=published.parsed)
@@ -529,24 +536,30 @@ class AnalysisStore:
 
     def publish(
         self,
-        staging: Path,
+        staging: Path | Staged,
         *,
         identity: Digest,
         meta: IndexUpdate,
         dependencies: OrderedSequence[DependencyIndex],
         parsed: ParsedInputs = NO_INPUTS,
     ) -> Published:
+        match staging:
+            case Staged(path=path, data=data):
+                pass
+            case path:
+                data = None
         parser = (
             meta.revision.context.parser
             if meta.revision is not None
             else parser_digest()
         )
         request = Publication(
-            staging=staging,
+            staging=path,
             identity=identity,
             meta=meta,
             dependencies=FrozenList(dependencies),
             parser=parser,
+            data=data,
         )
         placed = raised(self.analyses.publish(request) > run)
         return Published(
@@ -1386,14 +1399,9 @@ class _IndexBuild:
             if not job.parser_intact():
                 return IndexFailure(stage=IndexStage.PARSER)
             record_stage("Publishing the validated compiler index")
-            match product.data >> write(bytes) >> staging > run:
-                case Err():
-                    return IndexFailure(stage=IndexStage.PUBLICATION)
-                case _:
-                    pass
             publish = catching(OSError, FailureError)(self.owner.store.publish)
             match publish(
-                staging,
+                Staged(path=staging, data=product.data),
                 identity=job.identity.exact,
                 meta=product.meta,
                 dependencies=job.mounted,
