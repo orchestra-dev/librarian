@@ -10,9 +10,9 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
     OrderedSet,
-    grouped,
 )
-from std.record import amend, record, to
+from std.consumers import grouped, related
+from std.record import record, replace
 from tree_sitter import Node
 
 from librarian.core.collection import (
@@ -22,7 +22,6 @@ from librarian.core.collection import (
     collected_name,
 )
 from librarian.core.edges import Edge, EdgeKind, Evidence, of_kinds
-from librarian.core.grouping import group
 from librarian.core.imports import (
     WHOLE_MODULE,
     Anchor,
@@ -37,7 +36,7 @@ from librarian.core.languages import (
     python_parameters,
     text,
 )
-from librarian.core.packages import NO_PACKAGES, PackageGraph
+from librarian.core.packages import NO_PACKAGES
 from librarian.core.selection import CONFTESTS, conftests, modules_of
 from librarian.core.symbols import (
     TOPLEVEL,
@@ -102,7 +101,7 @@ class FixtureSites:
     requests: FrozenList[FixtureRequest]
 
     def module_lookups(self) -> Iterator[FixtureRequest]:
-        sites = grouped(self.requests, by=_kind)
+        sites = self.requests ^ grouped(by=_kind)
         return (
             request
             for request in sites.get(RequestKind.LOOKUP, NO_REQUESTS)
@@ -512,15 +511,13 @@ def _plugins(
     if not loaders:
         return FrozenOrderedDict()
     layout = modules_of(tree)
-    packages = amend(
-        NO_PACKAGES, to(PackageGraph, python_roots=collection.python_roots)
-    )
-    return group(
+    packages = replace(NO_PACKAGES, python_roots=collection.python_roots)
+    return (
         (req.requester.path, path)
         for req in loaders
         for file in module_files(req.name, layout=layout, packages=packages)
         if isinstance(path := parse_path(file), RepoPath)
-    )
+    ) ^ related()
 
 
 def _loaded(
@@ -633,7 +630,9 @@ NO_NAMES: Final = FrozenOrderedSet[str]()
 def plugin_imports(
     requests: Iterable[FixtureRequest],
 ) -> Iterator[ImportedPath]:
-    plugins = grouped(requests, by=_kind).get(RequestKind.PLUGIN, NO_REQUESTS)
+    plugins = (requests ^ grouped(by=_kind)).get(
+        RequestKind.PLUGIN, NO_REQUESTS
+    )
     return (
         ImportedPath(
             owner=plugin.requester,
@@ -669,17 +668,17 @@ def fixture_edges(
     collection: PytestDiscovery = DEFAULT_DISCOVERY,
     inherited: OrderedSequence[Edge] = NO_INHERITANCE,
 ) -> OrderedSequence[Edge]:
-    sites = grouped(requests, by=_kind)
+    sites = requests ^ grouped(by=_kind)
     plugins = _plugins(
         sites.get(RequestKind.PLUGIN, NO_REQUESTS),
         tree=tree,
         collection=collection,
     )
     defined = FrozenOrderedSet(fixture.id for fixture in fixtures)
-    lookups = group(
+    lookups = (
         (req.requester, req.name)
         for req in sites.get(RequestKind.LOOKUP, NO_REQUESTS)
-    )
+    ) ^ related()
     members = (
         req.requester for req in sites.get(RequestKind.MEMBER, NO_REQUESTS)
     )
@@ -689,7 +688,7 @@ def fixture_edges(
         if _requester(source, defined=defined, collection=collection)
     )
     bases = of_kinds(inherited, kinds=FrozenList((EdgeKind.IMPLEMENTS,)))
-    parents_by_class = group(
+    parents_by_class = (
         chain(
             ((edge.src, edge.dst) for edge in bases),
             (
@@ -697,14 +696,16 @@ def fixture_edges(
                 for req in sites.get(RequestKind.BASE, NO_REQUESTS)
             ),
         )
+        ^ related()
     )
     scopes = _Scopes(
         parents=FrozenOrderedDict.of(parents_by_class),
         applied=FrozenOrderedDict.of(
-            group(
+            (
                 (req.requester, req.name)
                 for req in sites.get(RequestKind.APPLIED, NO_REQUESTS)
             )
+            ^ related()
         ),
         fixtures=FrozenOrderedDict(
             ((_parent(each.id), each.name), each.id) for each in fixtures

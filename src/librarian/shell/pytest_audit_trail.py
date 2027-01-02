@@ -19,6 +19,7 @@ class AuditGap(StrEnum):
     UNSUPPORTED_RUN = auto()
     SUBPROCESS = auto()
     NATIVE_IO = auto()
+    NETWORK = auto()
     UNRESOLVED_PATH = auto()
     CONCURRENT_IO = auto()
 
@@ -52,6 +53,7 @@ class CaseResult(StrEnum):
 class Case:
     test: WireId
     result: CaseResult
+    gaps: FrozenList[AuditGap] = FrozenList()
 
 
 @final

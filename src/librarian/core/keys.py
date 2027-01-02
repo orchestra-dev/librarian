@@ -1,21 +1,26 @@
 from enum import StrEnum, auto
 from shlex import split
 from typing import Final, NewType, final, override
-lazy from collections.abc import Iterable, Iterator
+lazy from collections.abc import Iterable
 
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import amend, record, to
+from std.consumers import related
+from std.record import record, replace
 from std.result import Ok, catching
-lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
+lazy from std.collections import (
+    OrderedMapping,
+    OrderedSequence,
+    OrderedSet,
+    Relation,
+)
 
 from librarian.core import symbols
 from librarian.core.collection import DEFAULT_DISCOVERY
 from librarian.core.declarations import NO_DECLARATIONS, NO_LITERALS
 from librarian.core.digests import Mode, tree_ids
 from librarian.core.edges import Edge, Evidence
-from librarian.core.grouping import group
 from librarian.core.indexers import (
     FailedBuild,
     expected_index_input,
@@ -145,7 +150,7 @@ class AnalyzerInputs:
     settings: FrozenList[AnalyzerSetting] = FrozenList()
 
     def pinned(self, pins: Pins) -> Pins:
-        return amend(pins, to(Pins, index=self.index, indexers=self.indexers))
+        return replace(pins, index=self.index, indexers=self.indexers)
 
 
 @final
@@ -280,21 +285,15 @@ class Snapshot:
                 return held if held is not None else Untracked(path=file.path)
 
 
-type Edges = OrderedMapping[SymbolId, FrozenOrderedSet[Edge]]
+type Edges = Relation[SymbolId, Edge]
 
 
-def _resolved(
-    edges: Edges,
-) -> Iterator[tuple[SymbolId, FrozenOrderedSet[Edge]]]:
-    yield from (
-        (symbol, kept)
-        for symbol, found in edges.items()
-        if (
-            kept := FrozenOrderedSet(
-                edge for edge in found if edge.evidence is not Evidence.NAME
-            )
-        )
-    )
+def _resolved(edges: Edges) -> Edges:
+    return (
+        (symbol, edge)
+        for symbol, edge in edges.pairs()
+        if edge.evidence is not Evidence.NAME
+    ) ^ related()
 
 
 def without_names(snapshot: Snapshot) -> Snapshot:
@@ -307,23 +306,17 @@ def without_names(snapshot: Snapshot) -> Snapshot:
     )
     if not guesses:
         return snapshot
-    uses = FrozenOrderedDict(_resolved(graph.uses))
-    users = FrozenOrderedDict(_resolved(graph.users))
-    new_graph = amend(
+    uses = _resolved(graph.uses)
+    users = _resolved(graph.users)
+    new_graph = replace(
         graph,
-        to(
-            Graph,
-            uses=uses,
-            users=users,
-        ),
+        uses=uses,
+        users=users,
     )
-    return amend(
+    return replace(
         snapshot,
-        to(
-            Snapshot,
-            name_edges=snapshot.name_edges | guesses,
-            graph=new_graph,
-        ),
+        name_edges=snapshot.name_edges | guesses,
+        graph=new_graph,
     )
 
 
@@ -379,12 +372,13 @@ def index_behind(
 
 def lock_of(locked: Iterable[Locked]) -> Lock:
     listed = FrozenList(locked)
-    versions = group(
+    versions = (
         FrozenList(
             (each.name, Version(each.version))
             for each in listed
             if each.version is not None
         )
+        ^ related()
     )
     return FrozenOrderedDict(
         (name, versions.get(name, NO_VERSIONS))

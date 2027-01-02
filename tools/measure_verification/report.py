@@ -5,7 +5,8 @@ from typing import Final, final, override
 lazy from collections.abc import Iterator
 
 from std.codec import Json, Tags
-from std.collections import FrozenList, FrozenOrderedDict, grouped
+from std.collections import FrozenList, FrozenOrderedDict
+from std.consumers import grouped
 from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSequence
 
@@ -212,14 +213,9 @@ def _phase_name(pair: tuple[str, float]) -> str:
 
 
 def _phases(scenario: Scenario, samples: OrderedSequence[Sample]) -> str:
-    phases = grouped(
-        (
-            pair
-            for sample in samples
-            for pair in sample.incremental.phases.items()
-        ),
-        by=_phase_name,
-    )
+    phases = (
+        pair for sample in samples for pair in sample.incremental.phases.items()
+    ) ^ grouped(by=_phase_name)
     phase_times = (
         f"{phase} {median(seconds for _, seconds in times):.3f}s"
         for phase, times in phases.items()

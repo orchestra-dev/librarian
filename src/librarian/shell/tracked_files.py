@@ -15,7 +15,7 @@ from std.effect import do, effect
 from std.record import record
 from std.result import Err, Ok, Result, catching, raised, value
 lazy from std.collections import OrderedMapping
-lazy from std.effect import Steps
+lazy from std.effect import Effect, Steps
 
 from librarian.core.dependencies import Dependency
 from librarian.core.digests import (
@@ -273,11 +273,20 @@ def _tracked(
     )
 
 
+def digests_of(
+    root: Path,
+    paths: Iterable[RepoPath],
+    *,
+    indexed: OrderedMapping[str, Digest] = NO_BLOBS,
+) -> Effect[FrozenOrderedDict[RepoPath, FileDigest]]:
+    names = FrozenOrderedDict((str(path), path) for path in paths)
+    return _tracked(root, names, indexed=indexed)
+
+
 def tracked_digests(
     root: Path,
     paths: Iterable[RepoPath],
     *,
     indexed: OrderedMapping[str, Digest] = NO_BLOBS,
 ) -> FrozenOrderedDict[RepoPath, FileDigest]:
-    names = FrozenOrderedDict((str(path), path) for path in paths)
-    return value(_tracked(root, names, indexed=indexed) > run)
+    return value(digests_of(root, paths, indexed=indexed) > run)

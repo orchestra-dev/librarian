@@ -6,7 +6,8 @@ from typing import assert_never, final
 lazy from collections.abc import Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import amend, record, to
+from std.consumers import related
+from std.record import record, replace
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.closures import connected
@@ -17,7 +18,6 @@ from librarian.core.digests import (
     source_chunks,
 )
 from librarian.core.file_queries import FileQueries
-from librarian.core.grouping import group
 from librarian.core.hermetic import ProcessEvidence
 lazy from librarian.core.verification import LocalBinding
 
@@ -189,11 +189,11 @@ class FileAnalysis:
         self,
         changes: OrderedSet[PurePosixPath],
     ) -> OrderedSet[PurePosixPath]:
-        consumers = group(
+        consumers = (
             (provider, subject)
             for subject, providers in self.imports.items()
             for provider in providers
-        )
+        ) ^ related()
         affected = connected(changes, edges=consumers)
         if any(path in affected for path in self.shared):
             return FrozenOrderedSet(self.imports)
@@ -337,18 +337,13 @@ class Recheck:
             for name, digest in self.analysis.interfaces.items()
             if name not in update.imports
         )
-        analysis = amend(
+        analysis = replace(
             self.analysis,
-            to(
-                FileAnalysis,
-                checked=update.checked,
-                imports=self.analysis.imports | update.imports,
-                interfaces=retained | update.interfaces,
-            ),
+            checked=update.checked,
+            imports=self.analysis.imports | update.imports,
+            interfaces=retained | update.interfaces,
         )
-        result = amend(
-            fresh, to(ExternalResult, queries=combined, analysis=analysis)
-        )
+        result = replace(fresh, queries=combined, analysis=analysis)
         return result if result.covered() else None
 
 

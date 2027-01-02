@@ -102,6 +102,7 @@ from librarian.shell.file_reads import (
     FILE_LSTAT,
     file_stamp,
     read_all,
+    stat_paths,
 )
 from librarian.shell.history_objects import HistoryError, Object
 from librarian.shell.index_command import REBUILD
@@ -160,7 +161,7 @@ from librarian.shell.infrastructure.shared.files import (
     cache_home,
     ensure_parents,
     read_optional,
-    resolved,
+    same_place,
     stat_optional,
     waiting,
 )
@@ -558,10 +559,11 @@ class AnalysisStore:
 
 
 def _index_stamp(path: Path, meta: Path) -> str:
-    data = stat_optional(path)
+    stats = stat_paths(FrozenOrderedDict((("data", path), ("meta", meta))))
+    data = stats.get("data")
     if data is None or not S_ISREG(data.st_mode):
         return NO_INDEX
-    found = stat_optional(meta)
+    found = stats.get("meta")
     return (
         f"{file_stamp(found)}:{file_stamp(data)}"
         if found is not None and S_ISREG(found.st_mode)
@@ -1493,9 +1495,7 @@ class IndexFiles:
             store=AnalysisStore(path=path),
             supplied=path if override else None,
             cache=DependencyIndexes(path=cache),
-            documents_db=None
-            if resolved(path) == resolved(documents)
-            else documents,
+            documents_db=None if same_place(path, documents) else documents,
         )
 
     def mounted_dependencies(self) -> Iterator[Dependency]:

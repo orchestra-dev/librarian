@@ -10,12 +10,11 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedMapping,
     OrderedSequence,
-    grouped,
 )
-from std.record import amend, record, to
+from std.consumers import grouped, related
+from std.record import record, replace
 
 from librarian.core.closures import connected
-from librarian.core.grouping import group
 from librarian.core.keys import Key
 
 NO_SUCCESSORS: Final = FrozenList[int]()
@@ -40,7 +39,7 @@ def _get[V](table: _Table[V], node: int) -> V | None:
 
 
 def _put[V](table: _Table[V], entries: Iterable[tuple[int, V]]) -> _Table[V]:
-    buckets = grouped(entries, by=_bucket)
+    buckets = entries ^ grouped(by=_bucket)
     return table | FrozenOrderedDict(
         (
             bucket,
@@ -127,13 +126,10 @@ def _closed(state: _State, *, depth: int, graph: _Graph) -> _State:
         separators=(",", ":"),
     )
     digest = Key(sha256(document.encode()).hexdigest())
-    return amend(
+    return replace(
         state,
-        to(
-            _State,
-            stack=state.stack[:depth],
-            closed=_put(state.closed, ((member, digest) for member in members)),
-        ),
+        stack=state.stack[:depth],
+        closed=_put(state.closed, ((member, digest) for member in members)),
     )
 
 
@@ -145,22 +141,19 @@ def _entered(
     graph: _Graph,
 ) -> _State:
     index = state.entered
-    return amend(
+    return replace(
         state,
-        to(
-            _State,
-            entered=index + 1,
-            frames=_Frame(
-                successors=graph.successors.get(node, NO_SUCCESSORS),
-                index=index,
-                low=index,
-                at=0,
-                depth=len(state.stack),
-                below=below,
-            ),
-            stack=FrozenList((*state.stack, node)),
-            opened=_put(state.opened, ((node, index),)),
+        entered=index + 1,
+        frames=_Frame(
+            successors=graph.successors.get(node, NO_SUCCESSORS),
+            index=index,
+            low=index,
+            at=0,
+            depth=len(state.stack),
+            below=below,
         ),
+        stack=FrozenList((*state.stack, node)),
+        opened=_put(state.opened, ((node, index),)),
     )
 
 
@@ -198,10 +191,10 @@ def _followed(state: _State, *, frame: _Frame, graph: _Graph) -> _State:
 def _started(state: _State, *, graph: _Graph) -> _State:
     match graph.starts[state.started : state.started + 1]:
         case (start,) if _get(state.opened, start) is not None:
-            return amend(state, to(_State, started=state.started + 1))
+            return replace(state, started=state.started + 1)
         case (start,):
             return _entered(
-                amend(state, to(_State, started=state.started + 1)),
+                replace(state, started=state.started + 1),
                 node=start,
                 below=None,
                 graph=graph,
@@ -302,11 +295,12 @@ def callers_of[K](
     edges: OrderedMapping[K, FrozenOrderedSet[K]],
 ) -> FrozenOrderedDict[K, FrozenOrderedSet[K]]:
     return FrozenOrderedDict.of(
-        group(
+        (
             (target, node)
             for node, targets in edges.items()
             for target in targets
         )
+        ^ related()
     )
 
 

@@ -6,8 +6,8 @@ from std.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
-    grouped,
 )
+from std.consumers import grouped
 from std.record import record
 from std.result import Ok
 lazy from std.collections import OrderedMapping, OrderedSet
@@ -64,7 +64,7 @@ def _missing(
     *,
     versions: Versions,
 ) -> Iterator[RunName]:
-    for path, candidates in grouped(names, by=_path).items():
+    for path, candidates in (names ^ grouped(by=_path)).items():
         wanted = FrozenOrderedSet(candidates)
         matched = FrozenOrderedSet(
             found
@@ -162,7 +162,7 @@ def retained(
             ),
             (
                 (about, "".join(row.text for row in same))
-                for about, same in grouped(kept, by=_subject).items()
+                for about, same in (kept ^ grouped(by=_subject)).items()
             ),
         )
     )

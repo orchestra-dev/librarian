@@ -9,11 +9,11 @@ from std.collections import (
     FrozenOrderedDict,
     FrozenOrderedSet,
 )
-from std.record import amend, record, stateful, to
+from std.consumers import related
+from std.record import record, replace, stateful
 from tree_sitter import Node
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
-from librarian.core.grouping import group
 from librarian.core.languages import (
     TSX,
     TYPESCRIPT,
@@ -371,7 +371,7 @@ def _joined_use(head: _Use, *, tail: _Use) -> _Use:
 
 
 def _rebound(uses: Iterable[_Use], *, binds: Binding) -> OrderedSequence[_Use]:
-    return FrozenList(amend(use, to(_Use, binds=binds)) for use in uses)
+    return FrozenList(replace(use, binds=binds) for use in uses)
 
 
 def _use_paths(node: Node) -> OrderedSequence[_Use]:
@@ -504,12 +504,12 @@ def _rust(source_name: str, *, node: Node) -> OrderedSequence[_Candidate]:
     root = _crate_root(source_name)
     module = _module_of(source_name, root=root)
     paths = _use_paths(node.child_by_field_name("argument") or node)
-    targets = group(
+    targets = (
         (target, use.binds)
         for use in paths
         if use.segments
         for target in _rust_targets(use.segments, module=module)
-    )
+    ) ^ related()
     return FrozenList(
         _Candidate(
             target=str(root / target) if anchor is Anchor.REPO else target,
@@ -616,7 +616,7 @@ def _members(
     if member is None:
         return
     name = text(member)
-    yield amend(read, to(_Read, member=name, qualifier=qualifier))
+    yield replace(read, member=name, qualifier=qualifier)
     yield from _members(
         parent,
         read=read,
@@ -657,12 +657,12 @@ def _named_uses(
 ) -> _Reads:
     if not names:
         return FrozenOrderedDict()
-    return group(
+    return (
         (name, read)
         for node in parsed.sites.identifiers
         if (name := text(node)) in names and _unqualified(node, parsed=parsed)
         for read in _read_by(node, owners=parsed.owners, spec=parsed.spec)
-    )
+    ) ^ related()
 
 
 def _users(
@@ -717,7 +717,7 @@ class _Statement:
                     pass
             for name in _bound_names(path.binds):
                 if deferred:
-                    yield amend(original, to(ImportedPath, deferred=name))
+                    yield replace(original, deferred=name)
                 yield from (
                     _read_site(original, read=read)
                     for read in uses.get(name, ())
@@ -729,14 +729,11 @@ class _Statement:
 
 
 def _read_site(original: ImportedPath, *, read: _Read) -> ImportedPath:
-    return amend(
+    return replace(
         original,
-        to(
-            ImportedPath,
-            owner=read.owner,
-            member=read.member or original.member,
-            users=UsedBy(symbols=FrozenOrderedSet((read.owner, read.user))),
-        ),
+        owner=read.owner,
+        member=read.member or original.member,
+        users=UsedBy(symbols=FrozenOrderedSet((read.owner, read.user))),
     )
 
 
@@ -790,13 +787,13 @@ def imported_paths(parsed: ParsedSource) -> OrderedSequence[ImportedPath]:
     sites = chain.from_iterable(
         statement.sites(uses=uses, spec=spec) for statement in found
     )
-    joined = group(
+    joined = (
         (
             (site.owner, site.target, site.anchor, site.deferred, site.member),
             site.users,
         )
         for site in sites
-    )
+    ) ^ related()
     return FrozenList(
         ImportedPath(
             owner=owner,
@@ -884,10 +881,11 @@ def _splits(module_name: str) -> OrderedSequence[tuple[str, str]]:
 def _roots_by_target(
     files: Iterable[str],
 ) -> FrozenOrderedDict[str, FrozenOrderedSet[str]]:
-    grouped = group(
+    grouped = (
         FrozenList(
             (target, root) for path in files for root, target in _splits(path)
         )
+        ^ related()
     )
     return FrozenOrderedDict.of(grouped)
 
@@ -959,13 +957,13 @@ def uncertain_targets(
     )
     if len(roots) == 1:
         return
-    providers = group(
+    providers = (
         (_python_module_name(target), root)
         for target, directories in layout.found_under.items()
         if target.endswith((".py", ".pyi"))
         for directory in directories
         if (root := roots.get(directory)) is not None
-    )
+    ) ^ related()
     common = FrozenOrderedSet(
         root
         for root in declared
@@ -1114,11 +1112,12 @@ def _by_path(
         tuple[str, ThirdParty], FrozenOrderedSet[ImportUsers]
     ],
 ) -> Iterator[tuple[str, PartyUsers]]:
-    grouped = group(
+    grouped = (
         FrozenList(
             (path, (party, _joined_users(each)))
             for (path, party), each in users.items()
         )
+        ^ related()
     )
     yield from (
         (path, FrozenOrderedDict(parties)) for path, parties in grouped.items()
@@ -1147,10 +1146,11 @@ def resolved(
         if (party := _third_party(found, packages=packages)) is not None
     )
     local = FrozenOrderedSet(key for key, _, hit in candidates if hit)
-    grouped = group(
+    grouped = (
         FrozenList(
             (key, users) for key, users, _ in candidates if key not in local
         )
+        ^ related()
     )
     by_path = _by_path(grouped)
     return Resolved(

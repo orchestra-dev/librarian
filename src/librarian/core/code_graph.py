@@ -9,16 +9,14 @@ from std.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
-    grouped,
-    tally,
 )
-from std.record import amend, record, to
+from std.consumers import grouped, related, tallied
+from std.record import record, replace
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.closures import connected, fixed_point
 from librarian.core.codemap import MapFile, MapPackage
 from librarian.core.dependency_graph import Resolution
-from librarian.core.grouping import group
 from librarian.core.measures import NO_COUNTS
 from librarian.core.profiles import CODE, Subject, matches, measure_names
 lazy from librarian.core.codemap import MapData, MapSymbol
@@ -157,8 +155,8 @@ def _category_of(placed: _Placed) -> str:
 
 
 def _total(counts: Iterable[Counts]) -> Counts:
-    amounts = grouped(
-        (pair for found in counts for pair in found.items()), by=_name
+    amounts = (pair for found in counts for pair in found.items()) ^ grouped(
+        by=_name
     )
     return FrozenOrderedDict(
         (name, sum(amount for _, amount in pairs))
@@ -197,7 +195,7 @@ def _graph_node(
     kind, file = _described(members, level=level)
     counts = FrozenOrderedDict(
         (category, _total(each.counts for each in found))
-        for category, found in grouped(members, by=_category_of).items()
+        for category, found in (members ^ grouped(by=_category_of)).items()
     )
     packages = FrozenOrderedSet(each.package.name for each in members)
     kinds = sorted(each.symbol.kind for each in members)
@@ -207,7 +205,7 @@ def _graph_node(
         file=file,
         package=next(iter(packages), ""),
         symbols=len(members),
-        kinds=tally(kinds),
+        kinds=(kinds ^ tallied()),
         counts=counts,
         scores=FrozenOrderedDict.of(profile.scores(counts)),
     )
@@ -247,18 +245,18 @@ def _ends(pair: tuple[tuple[int, int], str]) -> tuple[int, int]:
 def _graph_links(
     linked: Iterable[tuple[tuple[int, int], str]],
 ) -> Iterator[GraphLink]:
-    by_ends = grouped(linked, by=_ends)
+    by_ends = linked ^ grouped(by=_ends)
     for (source, target), found in sorted(by_ends.items()):
-        kinds = tally(sorted(kind for _, kind in found))
+        kinds = sorted(kind for _, kind in found) ^ tallied()
         yield GraphLink(source=source, target=target, kinds=kinds)
 
 
 def _reversed(links: Links) -> Links:
-    return group(
+    return (
         (target, source)
         for source, targets in links.items()
         for target in targets
-    )
+    ) ^ related()
 
 
 def _trimmed(links: Links, _: None = None) -> Links:
@@ -312,7 +310,7 @@ def cycles(links: Links) -> FrozenList[FrozenList[int]]:
 
 
 def _cycled(node: GraphNode, *, cycle: int | None) -> GraphNode:
-    return amend(node, to(GraphNode, cycle=cycle))
+    return replace(node, cycle=cycle)
 
 
 def _categories(profile: Profile) -> OrderedSet[str]:
@@ -327,7 +325,7 @@ def code_graph(
     level: Level,
 ) -> CodeGraph:
     placed = _placed(data, measured=measured, profile=profile, level=level)
-    members = sorted(grouped(placed, by=_node_of).items())
+    members = sorted((placed ^ grouped(by=_node_of)).items())
     places = FrozenOrderedDict(
         (str(each.symbol.id), place)
         for place, (_, found) in enumerate(members)
@@ -335,7 +333,7 @@ def code_graph(
     )
     linked = _linked(data, places=places, level=level)
     links = FrozenList(_graph_links(linked))
-    found = cycles(group((link.source, link.target) for link in links))
+    found = cycles(((link.source, link.target) for link in links) ^ related())
     cycle_of = FrozenOrderedDict(
         (node, cycle) for cycle, nodes in enumerate(found) for node in nodes
     )

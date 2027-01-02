@@ -12,7 +12,8 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.record import amend, asdict, record, to
+from std.consumers import related
+from std.record import asdict, record, replace
 lazy from std.collections import OrderedSet
 
 from librarian.core.agents import AgentName
@@ -25,7 +26,6 @@ from librarian.core.closures import (
 )
 from librarian.core.digests import Digest, FileDigest
 from librarian.core.edges import ALL_KINDS
-from librarian.core.grouping import group, regrouped
 from librarian.core.hermetic import (
     ProcessProfile,
     RunnerProfile,
@@ -33,6 +33,7 @@ from librarian.core.hermetic import (
 )
 from librarian.core.keys import NO_READERS, AnalyzerInputs, Invocation, Key
 from librarian.core.selection import (
+    Direction,
     Exactly,
     One,
     Settings,
@@ -67,7 +68,6 @@ lazy from librarian.core.selection import (
     Graph,
     Links,
     Node,
-    Relation,
     Selection,
 )
 lazy from librarian.core.symbols import (
@@ -122,25 +122,17 @@ class EditScope:
     position_readers: FrozenOrderedSet[SymbolId] = NO_READERS
 
     def with_uses(self, uses: Graph) -> EditScope:
-        defines = regrouped(
-            uses.defines,
-            removed=(),
-            added=((symbol.id.path, symbol) for symbol in self.graph.symbols),
+        defines = uses.defines.including(
+            (symbol.id.path, symbol) for symbol in self.graph.symbols
         )
-        return amend(
+        return replace(
             self,
-            to(
-                EditScope,
-                graph=amend(
-                    uses,
-                    to(
-                        Graph,
-                        symbols=uses.symbols | self.graph.symbols,
-                        by_id=uses.by_id | self.graph.by_id,
-                        defines=defines,
-                        configs=self.graph.configs,
-                    ),
-                ),
+            graph=replace(
+                uses,
+                symbols=uses.symbols | self.graph.symbols,
+                by_id=uses.by_id | self.graph.by_id,
+                defines=defines,
+                configs=self.graph.configs,
             ),
         )
 
@@ -269,7 +261,7 @@ def agent_claim(
 
 
 def widened(claim: Claim, *, wider: OrderedSequence[Read]) -> Claim:
-    return amend(claim, to(Claim, reads=FrozenList((*claim.reads, *wider))))
+    return replace(claim, reads=FrozenList((*claim.reads, *wider)))
 
 
 def overlaps(subject: Subject, *, other: Subject) -> bool:
@@ -778,7 +770,7 @@ def _flat_digest(read: Read, *, snapshot: ReadScope) -> Key:
 @final
 @record
 class _Over:
-    relation: Relation
+    relation: Direction
     aspect: Aspect
 
 
@@ -982,7 +974,7 @@ def _merkles(
     snapshot: ReadScope,
     previous: ReadVersions,
 ) -> ReadVersions:
-    by_over = group(FrozenList((each.over, each) for each in walked))
+    by_over = FrozenList((each.over, each) for each in walked) ^ related()
     return FrozenOrderedDict(
         (
             over,
@@ -1173,7 +1165,7 @@ def read_traces(
 ) -> OrderedMapping[Read, ReadTrace]:
     unique = FrozenOrderedSet(reads)
     walked = _walked(unique, snapshot=snapshot)
-    by_over = group((each.over, each) for each in walked.values())
+    by_over = ((each.over, each) for each in walked.values()) ^ related()
     evidence = FrozenOrderedDict(
         pair
         for over, walks in by_over.items()

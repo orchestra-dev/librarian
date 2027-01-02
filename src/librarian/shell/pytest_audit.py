@@ -6,13 +6,13 @@ lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.consumers import related
 from std.files import read, write
 from std.record import record
 from std.result import Ok, raised
 lazy from std.collections import OrderedSet
 
 from librarian.core.capabilities import restrictions
-from librarian.core.grouping import group
 from librarian.core.holds import Read
 from librarian.core.outcomes import Evidence, Observed, Passed
 from librarian.core.probes import Presence, lookup_presences
@@ -207,11 +207,15 @@ class _Evidence:
             return AuditedUnit(
                 key=key, status=AuditStatus.UNDECLARED_READS, undeclared=missing
             )
+        found_identity = self.cases.get(identity, FrozenOrderedSet())
+        own = chain.from_iterable(case.gaps for case in found_identity)
+        seen = FrozenOrderedSet(chain(self.trail.gaps, own))
         if any(
-            gap in self.trail.gaps
+            gap in seen
             for gap in (
                 AuditGap.SUBPROCESS,
                 AuditGap.NATIVE_IO,
+                AuditGap.NETWORK,
                 AuditGap.UNRESOLVED_PATH,
                 AuditGap.CONCURRENT_IO,
             )
@@ -219,7 +223,6 @@ class _Evidence:
             return AuditedUnit(key=key, status=AuditStatus.UNRESOLVED_READS)
         if blocked := self.blocked.get(unit):
             return AuditedUnit(key=blocked, status=AuditStatus.UNKEYABLE)
-        found_identity = self.cases.get(identity, FrozenOrderedSet())
         status = _status(found_identity, trail=self.trail)
         return AuditedUnit(key=key, status=status)
 
@@ -262,10 +265,10 @@ def assess(
         trail=report,
         keyed=keyed,
         cases=FrozenOrderedDict.of(
-            group((case.test, case) for case in report.cases)
+            ((case.test, case) for case in report.cases) ^ related()
         ),
         opened=FrozenOrderedDict.of(
-            group((read.test, read.path) for read in report.reads)
+            ((read.test, read.path) for read in report.reads) ^ related()
         ),
         snapshot=snapshot,
     )

@@ -8,8 +8,8 @@ from std.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
-    grouped,
 )
+from std.consumers import grouped
 from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSet
 
@@ -659,6 +659,6 @@ def planned_graph(
         declaration_error=products
         if isinstance(products, Misdeclared)
         else None,
-        by_consumer=grouped(relationships, by=_consumer),
-        by_input=grouped(relationships, by=_input),
+        by_consumer=(relationships ^ grouped(by=_consumer)),
+        by_input=(relationships ^ grouped(by=_input)),
     )

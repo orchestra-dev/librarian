@@ -14,12 +14,12 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
+from std.consumers import related
 from std.record import record
 from std.result import Err, Ok, Result
 lazy from std.codec import JsonValue, TomlValue
 
 from librarian.core.digests import Digest
-from librarian.core.grouping import group
 from librarian.core.imports import Ecosystem
 from librarian.core.symbols import ID_SEPARATOR
 from librarian.core.tree import File, RepoPath
@@ -221,8 +221,9 @@ def _items(
     )
     if not values or len(named) != len(values):
         return None
-    positions = group(
+    positions = (
         FrozenList((name, index) for index, (name, _) in enumerate(named))
+        ^ related()
     )
     entries = FrozenOrderedDict(enumerate(values))
     return FrozenOrderedDict(

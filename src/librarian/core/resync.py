@@ -9,7 +9,6 @@ lazy from std.collections import OrderedMapping, OrderedSet
 
 from librarian.core.digests import Mode
 from librarian.core.edges import Evidence
-from librarian.core.grouping import regrouped
 from librarian.core.indexers import index_setting
 from librarian.core.keys import Snapshot
 from librarian.core.lockfiles import Configs, third_party_paths
@@ -216,15 +215,11 @@ def resynced(
     graph, tree = snapshot.graph, snapshot.tree
     stale = _stale_edges(graph, paths=rows.paths)
     edges = FrozenList(chain(rows.touching, rows.fixtures))
-    defines = regrouped(
-        graph.defines,
-        removed=FrozenList(
-            (path, symbol)
-            for path in rows.paths
-            for symbol in graph.defines.get(path, ())
-        ),
-        added=FrozenList((symbol.id.path, symbol) for symbol in rows.symbols),
-    )
+    defines = graph.defines.without(
+        (path, symbol)
+        for path in rows.paths
+        for symbol in graph.defines.at(path)
+    ).including((symbol.id.path, symbol) for symbol in rows.symbols)
     flattened_values = chain.from_iterable(defines.values())
     symbols = FrozenOrderedSet(flattened_values)
     combined = chain(
@@ -236,15 +231,11 @@ def resynced(
         third_party_paths(rows.imports.third_party).items(),
     )
     imports = FrozenOrderedDict(combined)
-    uses = regrouped(
-        graph.uses,
-        removed=FrozenList((edge.src, edge) for edge in stale),
-        added=FrozenList((edge.src, edge) for edge in edges),
+    uses = graph.uses.without((edge.src, edge) for edge in stale).including(
+        (edge.src, edge) for edge in edges
     )
-    users = regrouped(
-        graph.users,
-        removed=FrozenList((edge.dst, edge) for edge in stale),
-        added=FrozenList((edge.dst, edge) for edge in edges),
+    users = graph.users.without((edge.dst, edge) for edge in stale).including(
+        (edge.dst, edge) for edge in edges
     )
     return Snapshot(
         tree=tree,

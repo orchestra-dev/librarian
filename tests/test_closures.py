@@ -5,8 +5,8 @@ from std.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
-    tally,
 )
+from std.consumers import tallied
 
 from librarian.core.closures import (
     Closures,
@@ -126,8 +126,12 @@ def test_only_requested_dependencies_are_expanded_once_per_graph() -> None:
         "a.py::f", "a.py::g", "b.py::k"
     )
     _ = closure(symbols("a.py::g"), closures=view)
-    assert tally(visited.calls) == tally(
-        call("links", each) for each in symbols("a.py::f", "a.py::g", "b.py::k")
+    assert (visited.calls ^ tallied()) == (
+        (
+            call("links", each)
+            for each in symbols("a.py::f", "a.py::g", "b.py::k")
+        )
+        ^ tallied()
     )
 
 

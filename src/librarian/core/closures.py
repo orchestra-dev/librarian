@@ -9,10 +9,10 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedMapping,
 )
+from std.consumers import related
 from std.record import record
 lazy from std.collections import OrderedCollection, OrderedSequence, OrderedSet
 
-from librarian.core.grouping import group
 lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.tree import RepoPath
 
@@ -118,9 +118,9 @@ def members(mask: int, *, closures: Closures) -> FrozenList[SymbolId]:
 
 
 def by_path(closures: Closures) -> OrderedMapping[RepoPath, int]:
-    grouped = group(
+    grouped = (
         (each.path, bit) for each, bit in closures.positions.items()
-    )
+    ) ^ related()
     return FrozenOrderedDict(
         (path, _mask(bits)) for path, bits in sorted(grouped.items())
     )

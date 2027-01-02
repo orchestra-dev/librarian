@@ -27,11 +27,11 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
+from std.consumers import related
 from std.record import stateful
 from std.result import Err, Ok, catching
 lazy from std.collections import OrderedSet
 
-from librarian.core.grouping import group
 from librarian.core.observations import (
     Kind,
     Refused,
@@ -428,11 +428,11 @@ class RecordingNotes:
 
     def put(self, recordings: Iterable[Recording]) -> None:
         now = int(self.clock())
-        lines = group(
+        lines = (
             line
             for each in recordings
             for line in run_lines(each, noted_at=now)
-        )
+        ) ^ related()
         if not lines:
             return
         _noted_at_once(

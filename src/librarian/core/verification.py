@@ -8,9 +8,9 @@ from std.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
-    duplicates,
 )
-from std.record import amend, field, record, to
+from std.consumers import duplicated
+from std.record import field, record, replace
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.declarations import AlwaysRuns
@@ -94,7 +94,7 @@ def _scan_check(
         for name, item in rules.items()
         for entry in _entries(name, item=item)
     )
-    return amend(check, to(Check, rule=RuleGroup(rules=base + members)))
+    return replace(check, rule=RuleGroup(rules=base + members))
 
 
 def rule_scope(rule: str, *, path: RepoPath) -> ScopeName:
@@ -107,9 +107,7 @@ def _grouped(scan: FileScan, *, part: Part) -> Target:
     return Target(
         scope=ScopeName(str(part.path) or "."),
         unit=Unit(
-            check=amend(
-                check, to(Check, reach=Local(inputs=Included(paths=paths)))
-            ),
+            check=replace(check, reach=Local(inputs=Included(paths=paths))),
             subject=InPart(part=part),
         ),
     )
@@ -467,7 +465,7 @@ class Resolution:
                         reason="duplicate subject name",
                     )
                     for name, group in work.items()
-                    if duplicates((item.scope for item in group), at_most=1)
+                    if ((item.scope for item in group) ^ duplicated(at_most=1))
                 ),
             )),
         )
