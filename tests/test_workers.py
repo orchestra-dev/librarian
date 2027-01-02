@@ -9,7 +9,7 @@ lazy from pathlib import Path
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
-from librarian.shell.execution import Output, Workers
+from librarian.shell.execution import Output, Staging, Workers
 lazy from librarian.shell.execution import Task
 
 STAGES: Final = FrozenList(("fast", "slow"))
@@ -240,3 +240,32 @@ def test_a_task_cannot_exit_the_coordinator_with_success(
     assert "SystemExit: 0" in lines.getvalue()
     assert "fast last end" in lines.getvalue()
     assert "slow" not in lines.getvalue()
+
+
+def test_stages_together_run_every_stage_and_keep_the_worst_status(
+    tmp_path: Path,
+) -> None:
+    lines = StringIO()
+    tasks = FrozenOrderedDict[str, Task[str]]((
+        ("root", partial(_say, name="root")),
+        ("one", partial(_say, name="one", status=3)),
+        ("two", partial(_say, name="two")),
+    ))
+    statuses = Workers(folder=tmp_path, size=2).run(
+        tasks,
+        stages=STAGES,
+        output=_collected(lines),
+        last=FrozenOrderedSet(("root",)),
+        staging=Staging.TOGETHER,
+    )
+    assert FrozenList(statuses.items()) == (("root", 0), ("one", 3), ("two", 0))
+    told = lines.getvalue().splitlines()
+    starts = FrozenList(line for line in told if line.endswith(" start"))
+    assert starts == (
+        "fast one start",
+        "fast two start",
+        "slow one start",
+        "slow two start",
+        "fast root start",
+        "slow root start",
+    )
