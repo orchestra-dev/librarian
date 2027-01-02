@@ -23,7 +23,7 @@ class Options:
 
 def bundle() -> bytes:
     compiled = raised(
-        executed(FrozenList(("npm", "run", "--silent", "bundle")), cwd=VIEWER)
+        executed(FrozenList("npm", "run", "--silent", "bundle"), cwd=VIEWER)
         > run
     )
     if compiled.stderr:

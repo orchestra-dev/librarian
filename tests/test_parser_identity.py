@@ -8,7 +8,7 @@ from librarian.shell.syntax import ParserIdentity
 
 
 def _contents(modules: OrderedMapping[str, Path]) -> OrderedMapping[str, bytes]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (name, path.read_bytes()) for name, path in modules.items()
     )
 
@@ -18,7 +18,7 @@ def test_another_installation_can_link_and_unlink_a_loaded_parser(
 ) -> None:
     binding = tmp_path / "parser.so"
     _ = binding.write_bytes(b"original")
-    files = FrozenOrderedDict[str, Path]((("parser", binding),))
+    files = FrozenOrderedDict[str, Path](("parser", binding))
     loaded = ParserIdentity.read(files)
     sibling = tmp_path / "other.so"
     sibling.hardlink_to(binding)
@@ -32,7 +32,7 @@ def test_a_changed_parser_cannot_replace_the_loaded_identity(
 ) -> None:
     binding = tmp_path / "parser.so"
     _ = binding.write_bytes(b"original")
-    files = FrozenOrderedDict[str, Path]((("parser", binding),))
+    files = FrozenOrderedDict[str, Path](("parser", binding))
     loaded = ParserIdentity.read(files)
     sibling = tmp_path / "other.so"
     sibling.hardlink_to(binding)
@@ -41,7 +41,7 @@ def test_a_changed_parser_cannot_replace_the_loaded_identity(
     assert loaded.current(files) is None
     _ = sibling.write_bytes(b"original")
     assert loaded.current(files) == loaded.digest
-    assert loaded.current(FrozenOrderedDict((("parser", sibling),))) is None
+    assert loaded.current(FrozenOrderedDict(("parser", sibling))) is None
     binding.unlink()
     observed = catching(OSError)(loaded.current)
     assert isinstance(observed(files), Err)
@@ -52,7 +52,7 @@ def test_a_link_during_capture_requires_a_stable_second_read(
 ) -> None:
     source = tmp_path / "parser.so"
     _ = source.write_bytes(b"original")
-    files = FrozenOrderedDict[str, Path]((("parser", source),))
+    files = FrozenOrderedDict[str, Path](("parser", source))
     link = tmp_path / "link"
 
     def shared(
@@ -85,7 +85,7 @@ def test_a_change_during_parser_capture_cannot_establish_a_new_identity(
 ) -> None:
     source = tmp_path / "parser.so"
     _ = source.write_bytes(b"original")
-    files = FrozenOrderedDict[str, Path]((("parser", source),))
+    files = FrozenOrderedDict[str, Path](("parser", source))
 
     def edited(
         modules: OrderedMapping[str, Path],

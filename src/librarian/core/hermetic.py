@@ -12,8 +12,8 @@ from librarian.core.digests import Digest, FileDigest, content_digest
 lazy from librarian.core.tree import RepoPath
 
 HERMETIC_PLUGIN: Final = "librarian_hermetic"
-PYTEST: Final = FrozenList(("-m", "pytest"))
-NO_CACHE: Final = FrozenList(("-p", "no:cacheprovider"))
+PYTEST: Final = FrozenList("-m", "pytest")
+NO_CACHE: Final = FrozenList("-p", "no:cacheprovider")
 SYSTEM_PATH: Final = "/usr/bin:/bin"
 LOCALE: Final = "C.UTF-8"
 
@@ -26,13 +26,13 @@ class ProcessEvidence:
     files: FrozenOrderedDict[PurePosixPath, FileDigest]
 
     def fingerprint(self) -> Digest:
-        entries = FrozenList(
+        entries = FrozenList.of(
             (str(path), file.mode, file.content)
             for path, file in self.files.items()
         )
         inputs = (
             self.invocation,
-            FrozenList(map(str, self.directories)),
+            FrozenList.of(map(str, self.directories)),
             entries,
         )
         return content_digest(dumps(inputs, separators=(",", ":")).encode())
@@ -189,7 +189,7 @@ def process_limitation(
     dependencies: ProcessEvidence | None = None,
 ) -> RequiresExecution:
     return RequiresExecution(
-        inputs=FrozenOrderedSet(
+        inputs=FrozenOrderedSet.of(
             effect
             for effect in InputEffect
             if not effect.controlled(isolation, dependencies=dependencies)
@@ -207,7 +207,7 @@ def uncontrolled(profile: ExecutionProfile) -> RequiresExecution | None:
             return process_limitation(profile, isolation=profile.isolation)
         case _:
             pass
-    inputs = FrozenOrderedSet(
+    inputs = FrozenOrderedSet.of(
         name
         for name in InputEffect
         if (found := profile.inputs.get(name)) is None
@@ -234,7 +234,7 @@ class Scratch:
         )
 
     def folders(self) -> FrozenList[PurePosixPath]:
-        return FrozenList((self.home, self.tmp, self.pycache, self.hypothesis))
+        return FrozenList(self.home, self.tmp, self.pycache, self.hypothesis)
 
 
 @final
@@ -290,7 +290,7 @@ type Unrunnable = EnvironmentFailed
 
 
 def _plugin(plugins: PurePosixPath | None) -> FrozenOrderedDict[str, str]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (("PYTHONPATH", str(plugins)),) if plugins is not None else ()
     )
 
@@ -305,13 +305,13 @@ def tree_run(
 ) -> TreeRun:
     return TreeRun(
         root=root,
-        command=FrozenList((
+        command=FrozenList(
             str(venv / "bin" / "python"),
             *PYTEST,
             *NO_CACHE,
             *(("-p", HERMETIC_PLUGIN) if plugins is not None else ()),
-        )),
-        environment=FrozenOrderedDict((
+        ),
+        environment=FrozenOrderedDict(
             ("PATH", f"{venv / 'bin'}:{SYSTEM_PATH}"),
             ("HOME", str(scratch.home)),
             ("TMPDIR", str(scratch.tmp)),
@@ -325,7 +325,7 @@ def tree_run(
             ("GIT_CEILING_DIRECTORIES", str(root.parent)),
             ("HYPOTHESIS_STORAGE_DIRECTORY", str(scratch.hypothesis)),
             *_plugin(plugins).items(),
-        )),
+        ),
         requested=profile,
         isolation=Isolation.TRACKED_TREE,
         limitation=process_limitation(

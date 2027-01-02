@@ -87,7 +87,7 @@ def _in(keys: Keys, path_text: str) -> InFile:
 
 
 def _units(keys: Keys) -> OrderedSequence[Unit]:
-    return FrozenList(
+    return FrozenList.of(
         Unit(
             check=unit_plans.check(keys, unit_plans.file_rule(keys, rule)),
             subject=_in(keys, path),
@@ -98,7 +98,7 @@ def _units(keys: Keys) -> OrderedSequence[Unit]:
 
 
 def _keyed(keys: Keys) -> FrozenList[UnitKey]:
-    return FrozenList(keys.analysis.static_unit_keys(_units(keys)).values())
+    return FrozenList.of(keys.analysis.static_unit_keys(_units(keys)).values())
 
 
 def _one(
@@ -134,7 +134,7 @@ def test_rechecking_the_same_reads_reuses_digests_but_keys_the_current_tool() ->
     after = fresh.reads.key((changed,))
     assert after.digests is before.digests
     assert entry(after.keys, changed) != entry(before.keys, sample)
-    assert FrozenList(after.keys) == (changed,)
+    assert FrozenList.of(after.keys) == (changed,)
 
 
 def test_a_new_file_digest_cannot_reuse_read_analysis_on_the_same_graph() -> (
@@ -194,7 +194,7 @@ def test_a_unit_gets_its_finding_back_until_its_subject_changes() -> None:
     keys = unit_plans.open_keys(outcomes=outcomes)
     key = _one(keys)
     assert isinstance(key, str)
-    keys.observe_all(FrozenOrderedDict(((key, unit_plans.failed()),)))
+    keys.observe_all(FrozenOrderedDict((key, unit_plans.failed())))
     unrelated = unit_plans.open_keys(("c.py", "z = 4\n"), outcomes=outcomes)
     assert _one(unrelated) == key
     assert entry(unrelated.outcomes((key,)), key) == unit_plans.failed()
@@ -202,12 +202,12 @@ def test_a_unit_gets_its_finding_back_until_its_subject_changes() -> None:
     rekeyed = _one(edited)
     assert isinstance(rekeyed, str)
     assert rekeyed != key
-    assert edited.outcomes((rekeyed,)) == FrozenOrderedDict(((rekeyed, None),))
+    assert edited.outcomes((rekeyed,)) == FrozenOrderedDict((rekeyed, None))
 
 
 def test_units_of_one_rule_on_one_file_key_apart_from_the_others() -> None:
     keyed = _keyed(unit_plans.open_keys())
-    assert len(FrozenOrderedSet(keyed)) == len(keyed)
+    assert len(FrozenOrderedSet.of(keyed)) == len(keyed)
 
 
 def test_editing_one_rule_file_changes_only_that_rules_unit_keys() -> None:
@@ -217,11 +217,11 @@ def test_editing_one_rule_file_changes_only_that_rules_unit_keys() -> None:
         LONG,
         "id: long\nseverity: error\n",
     )).analysis.static_unit_keys(_units(keys))
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         (unit.check.rule, unit.subject)
         for unit, key in before.items()
         if after.get(unit) != key
-    ) == FrozenOrderedSet(
+    ) == FrozenOrderedSet.of(
         (unit_plans.file_rule(keys, LONG), _in(keys, path)) for path in SUBJECTS
     )
 
@@ -254,11 +254,11 @@ def test_a_code_rule_unit_key_stays_when_code_it_does_not_call_changes() -> (
 def _grouped(keys: Keys, *, tool: str = "lint") -> UnitKey:
     code = entry(keys.session.graph.by_id, symbol("checks.py::rule"))
     rule = RuleGroup(
-        rules=FrozenList((
+        rules=FrozenList(
             RuleTool(id=RuleId(tool)),
             unit_plans.file_rule(keys, LONG),
             RuleCode(symbol=code),
-        )),
+        ),
     )
     unit = Unit(check=unit_plans.check(keys, rule), subject=_in(keys, "a.py"))
     return entry(keys.analysis.static_unit_keys((unit,)), unit)
@@ -372,7 +372,7 @@ def test_a_unit_whose_config_names_no_symbol_keys_as_the_unknown_name() -> None:
     input_check = unit_plans.check(keys, unit_plans.file_rule(keys, LONG))
     check = replace(
         input_check,
-        config=FrozenList((Settings(of=missing, under=under),)),
+        config=FrozenList(Settings(of=missing, under=under)),
     )
     unit = Unit(check=check, subject=_in(keys, "a.py"))
     found = keys.analysis.static_unit_keys((unit,))
@@ -390,7 +390,7 @@ def _mutant(
         check=replace(
             unit_plans.check(keys, RuleTool(id=RuleId("mutmut"))),
             tool=Tool(name=ToolName("mutmut"), version=Version("3.0.0")),
-            invocation=Invocation(arguments=FrozenList(("mutmut", "run"))),
+            invocation=Invocation(arguments=FrozenList("mutmut", "run")),
             reach=Composed(by=unit_plans.pytest_check(keys)),
         ),
         subject=Mutant(
@@ -431,9 +431,9 @@ def test_a_mutant_key_stays_when_a_test_that_cannot_reach_it_changes() -> None:
 
 def test_mutations_of_one_symbol_key_apart() -> None:
     keys = unit_plans.open_keys()
-    units = FrozenList((_mutant(keys), _mutant(keys, occurrence=1)))
+    units = FrozenList(_mutant(keys), _mutant(keys, occurrence=1))
     found = keys.analysis.static_unit_keys(units)
-    unique_values = FrozenOrderedSet(found.values())
+    unique_values = FrozenOrderedSet.of(found.values())
     assert len(unique_values) == len(units)
 
 
@@ -448,7 +448,7 @@ def test_a_static_key_without_a_profile_cannot_reuse_a_result() -> None:
     unit = next(iterator_units)
     static = entry(keys.analysis.static_unit_keys((unit,)), unit)
     assert isinstance(static, str)
-    keys.observe_all(FrozenOrderedDict(((static, unit_plans.failed()),)))
+    keys.observe_all(FrozenOrderedDict((static, unit_plans.failed())))
     assert entry(keys.unit_keys((unit,)), unit) == AlwaysRuns(
         execution=MissingProfile()
     )
@@ -478,7 +478,7 @@ def test_a_runner_reports_an_unavailable_profile_even_with_a_matching_result() -
     unit = replace(base, check=replace(base.check, execution=profile))
     key = entry(keys.unit_keys((unit,), enforced=(profile,)), unit)
     assert isinstance(key, str)
-    keys.observe_all(FrozenOrderedDict(((key, unit_plans.failed()),)))
+    keys.observe_all(FrozenOrderedDict((key, unit_plans.failed())))
     blocked = AlwaysRuns(execution=ProfileUnavailable(recipe=profile.recipe))
     assert entry(keys.unit_keys((unit,)), unit) == blocked
     explained = entry(keys.analysis.explain((unit,)), unit)
@@ -514,7 +514,7 @@ def test_an_omitted_runner_input_requires_execution() -> None:
     profile = replace(unit_plans.runner_profile(), inputs=FrozenOrderedDict())
     unit = replace(base, check=replace(base.check, execution=profile))
     assert entry(keys.unit_keys((unit,)), unit) == AlwaysRuns(
-        execution=RequiresExecution(inputs=FrozenOrderedSet(InputEffect))
+        execution=RequiresExecution(inputs=FrozenOrderedSet.of(InputEffect))
     )
 
 
@@ -538,7 +538,8 @@ def test_a_process_requires_execution_even_when_the_requested_isolation_succeeds
     assert process_limitation(
         requested, isolation=Isolation.HOST
     ) == RequiresExecution(
-        inputs=FrozenOrderedSet(InputEffect), unavailable=Isolation.NAMESPACES
+        inputs=FrozenOrderedSet.of(InputEffect),
+        unavailable=Isolation.NAMESPACES,
     )
 
 
@@ -571,7 +572,7 @@ def test_a_composed_check_keys_its_covering_profiles_versioned_inputs() -> None:
     base = _composed_by(keys, check)
     outer = replace(
         profile,
-        inputs=FrozenOrderedDict(
+        inputs=FrozenOrderedDict.of_pairs(
             (effect, FixedInput()) for effect in InputEffect
         ),
     )
@@ -620,7 +621,7 @@ def test_a_mutant_whose_covering_test_names_no_symbol_keys_as_it() -> None:
     assert isinstance(under, KeyPath)
     by = replace(
         unit_plans.pytest_check(keys),
-        config=FrozenList((Settings(of=missing, under=under),)),
+        config=FrozenList(Settings(of=missing, under=under)),
     )
     unit = _composed_by(keys, by)
     assert entry(keys.analysis.static_unit_keys((unit,)), unit) == UnknownName(
@@ -636,7 +637,8 @@ def test_a_composed_unit_on_a_file_comes_back_unsupported() -> None:
     )
     unit = Unit(check=check, subject=_in(keys, "a.py"))
     assert keys.analysis.static_unit_keys((unit,)) == FrozenOrderedDict((
-        (unit, Unsupported(reach=check.reach, subject=unit.subject)),
+        unit,
+        Unsupported(reach=check.reach, subject=unit.subject),
     ))
 
 
@@ -644,12 +646,12 @@ def _interfaced(keys: Keys) -> OrderedMapping[str, UnitKey]:
     check = unit_plans.check(
         keys, unit_plans.file_rule(keys, LONG), reach=Interface()
     )
-    wanted = FrozenOrderedDict(
+    wanted = FrozenOrderedDict.of_pairs(
         (path, Unit(check=check, subject=_in(keys, path)))
         for path in INTERFACED
     )
     keyed = keys.analysis.static_unit_keys(wanted.values())
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (path, entry(keyed, unit)) for path, unit in wanted.items()
     )
 
@@ -657,7 +659,7 @@ def _interfaced(keys: Keys) -> OrderedMapping[str, UnitKey]:
 def test_units_reading_a_file_with_a_syntax_error_are_unparsed() -> None:
     keys = unit_plans.open_keys(syntax_errors=(LIB,))
     unparsed = Unparsed(path=repo_path(LIB))
-    assert _interfaced(keys) == FrozenOrderedDict(
+    assert _interfaced(keys) == FrozenOrderedDict.of_pairs(
         (path, unparsed) for path in INTERFACED
     )
     assert _spanning(keys, _in(keys, LIB)) == unparsed
@@ -668,9 +670,9 @@ def test_units_reading_a_file_with_a_syntax_error_are_unparsed() -> None:
 def test_a_syntax_error_outside_a_units_support_leaves_its_key() -> None:
     clean = _interfaced(unit_plans.open_keys())
     broken = _interfaced(unit_plans.open_keys(syntax_errors=(APP,)))
-    assert broken == FrozenOrderedDict(clean.items()) | FrozenOrderedDict((
-        (APP, Unparsed(path=repo_path(APP))),
-    ))
+    assert broken == FrozenOrderedDict.of_pairs(
+        clean.items()
+    ) | FrozenOrderedDict((APP, Unparsed(path=repo_path(APP))))
 
 
 def _changed(
@@ -679,14 +681,14 @@ def _changed(
 ) -> OrderedSet[str]:
     before = _interfaced(unit_plans.open_keys())
     after = _interfaced(unit_plans.open_keys(*edits, edges=edges))
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         path for path in INTERFACED if entry(after, path) != entry(before, path)
     )
 
 
 def test_a_body_edit_changes_the_interface_keys_of_its_own_file_only() -> None:
     edited = LIB_TEXT.replace("return x", "return x + 1")
-    assert _changed((LIB, edited)) == FrozenOrderedSet((LIB,))
+    assert _changed((LIB, edited)) == FrozenOrderedSet(LIB)
 
 
 def test_a_call_added_in_a_body_changes_the_interface_keys_of_its_file() -> (
@@ -696,14 +698,14 @@ def test_a_call_added_in_a_body_changes_the_interface_keys_of_its_file() -> (
     call = unit_plans.edge(
         "mid.py::wrap", "checks.py::helper", kind=EdgeKind.CALL, site=Site.BODY
     )
-    assert _changed(
-        (MID, edited), edges=FrozenList((call,))
-    ) == FrozenOrderedSet((MID,))
+    assert _changed((MID, edited), edges=FrozenList(call)) == FrozenOrderedSet(
+        MID
+    )
 
 
 def test_a_signature_edit_changes_the_interface_keys_of_its_importers() -> None:
     edited = LIB_TEXT.replace("x: int)", "x: int, y: int = 0)")
-    assert _changed((LIB, edited)) == FrozenOrderedSet(INTERFACED)
+    assert _changed((LIB, edited)) == FrozenOrderedSet.of(INTERFACED)
 
 
 def test_the_comparison_names_the_signature_read_by_the_importer() -> None:
@@ -741,7 +743,7 @@ def test_a_new_class_member_changes_the_interface_keys_of_its_users() -> None:
     edited = LIB_TEXT.replace(
         "pass", "def area(self) -> int:\n        return 0"
     )
-    assert _changed((LIB, edited)) == FrozenOrderedSet((LIB, APP))
+    assert _changed((LIB, edited)) == FrozenOrderedSet(LIB, APP)
 
 
 def test_an_interface_unit_without_a_file_comes_back_unsupported() -> None:
@@ -752,7 +754,8 @@ def test_an_interface_unit_without_a_file_comes_back_unsupported() -> None:
     )
     unit = Unit(check=check, subject=subject)
     assert keys.analysis.static_unit_keys((unit,)) == FrozenOrderedDict((
-        (unit, Unsupported(reach=Interface(), subject=subject)),
+        unit,
+        Unsupported(reach=Interface(), subject=subject),
     ))
 
 
@@ -765,12 +768,12 @@ def test_a_removed_file_cannot_receive_a_new_local_check_key() -> None:
     subject = replace(unit, check=check)
     assert isinstance(subject.subject, InFile)
     absent = subject.subject.file.path
-    remaining = FrozenOrderedDict(
+    remaining = FrozenOrderedDict.of_pairs(
         (path, digest)
         for path, digest in keys.session.files.items()
         if path != absent
     )
-    tree = file_tree(FrozenList(remaining))
+    tree = file_tree(FrozenList.of(remaining))
     snapshot = replace(keys.session, files=remaining, tree=tree)
     after = replace(keys, session=snapshot)
     item_unit_keys = entry(
@@ -814,10 +817,9 @@ def test_a_removed_rule_or_mutation_target_cannot_be_keyed() -> None:
     before = unit_plans.profile_keys()
     helper = entry(before.session.graph.by_id, symbol("checks.py::helper"))
     rule = RuleGroup(
-        rules=FrozenList((
-            unit_plans.file_rule(before, LONG),
-            RuleCode(symbol=helper),
-        ))
+        rules=FrozenList(
+            unit_plans.file_rule(before, LONG), RuleCode(symbol=helper)
+        )
     )
     local = Unit(
         check=unit_plans.check(before, rule), subject=_in(before, "a.py")
@@ -827,13 +829,13 @@ def test_a_removed_rule_or_mutation_target_cannot_be_keyed() -> None:
         CODE,
         RULE.decode().replace("helper", "moved"),
     ))
-    cases = FrozenList((local, mutant))
+    cases = FrozenList(local, mutant)
     assert all(
         isinstance(key, str)
         for key in before.analysis.static_unit_keys(cases).values()
     )
-    blocked = AlwaysRuns(limits=FrozenOrderedSet((Limit.MISSING_DEFINITION,)))
-    assert after.analysis.static_unit_keys(cases) == FrozenOrderedDict(
+    blocked = AlwaysRuns(limits=FrozenOrderedSet(Limit.MISSING_DEFINITION))
+    assert after.analysis.static_unit_keys(cases) == FrozenOrderedDict.of_pairs(
         (unit, blocked) for unit in cases
     )
     assert (
@@ -843,7 +845,7 @@ def test_a_removed_rule_or_mutation_target_cannot_be_keyed() -> None:
 
 
 def _plan(keys: Keys, scan: verification.FileScan) -> verification.Plan:
-    return keys.plan(FrozenOrderedDict(((CHECK_NAME, scan),)), part=CHECK_PART)
+    return keys.plan(FrozenOrderedDict((CHECK_NAME, scan)), part=CHECK_PART)
 
 
 def test_one_fresh_scan_needs_the_whole_invocation_but_never_a_cached_pass() -> (
@@ -853,16 +855,14 @@ def test_one_fresh_scan_needs_the_whole_invocation_but_never_a_cached_pass() -> 
     plan = _plan(keys, unit_plans.file_scan(keys))
     assert not plan.refusals
     [item] = entry(plan.checks, CHECK_NAME)
-    assert not FrozenList(plan.keys())
+    assert not FrozenList.of(plan.keys())
     assert isinstance(item.required, AlwaysRuns)
     assert item.required.execution == MissingProfile()
     [stamp] = plan.expected()
-    verified = verification.Verify(executions=FrozenOrderedSet((stamp,)))
+    verified = verification.Verify(executions=FrozenOrderedSet(stamp))
     [accepted] = unit_plans.decisions(keys, plan, verified)
     assert accepted.result == Passed()
-    keys.observe_all(
-        FrozenOrderedDict(((item.fingerprint, unit_plans.failed()),))
-    )
+    keys.observe_all(FrozenOrderedDict((item.fingerprint, unit_plans.failed())))
     [new] = unit_plans.decisions(keys, plan, verification.Execute())
     assert new.result == verification.Execute()
     [unproven] = unit_plans.decisions(keys, plan, verification.Verify())
@@ -874,29 +874,25 @@ def test_a_fresh_scan_binds_even_rules_that_share_one_source() -> None:
     scan = unit_plans.file_scan(keys)
     rule = entry(scan.rules, RuleId("left"))
     [stamp] = _plan(keys, scan).expected()
-    verify = verification.Verify(executions=FrozenOrderedSet((stamp,)))
+    verify = verification.Verify(executions=FrozenOrderedSet(stamp))
     check = replace(
         scan.check,
-        invocation=Invocation(arguments=FrozenList(("other",))),
+        invocation=Invocation(arguments=FrozenList("other")),
     )
     for changed in (
-        replace(scan, rules=FrozenOrderedDict(((RuleId("right"), rule),))),
+        replace(scan, rules=FrozenOrderedDict((RuleId("right"), rule))),
         replace(
-            scan, rules=scan.rules | FrozenOrderedDict(((RuleId("new"), rule),))
+            scan, rules=scan.rules | FrozenOrderedDict((RuleId("new"), rule))
         ),
         replace(
             scan,
             rules=scan.rules
             | FrozenOrderedDict((
-                (
-                    RuleId("left"),
-                    replace(rule, arguments=FrozenList(("--strict",))),
-                ),
+                RuleId("left"),
+                replace(rule, arguments=FrozenList("--strict")),
             )),
         ),
-        replace(
-            scan, files=FrozenOrderedSet((tracked_file(keys.tree, "a.py"),))
-        ),
+        replace(scan, files=FrozenOrderedSet(tracked_file(keys.tree, "a.py"))),
         replace(
             scan,
             check=check,
@@ -921,8 +917,8 @@ def test_scan_arguments_are_still_inputs_when_the_base_invocation_is_unstated() 
         original, check=replace(original.check, invocation=units.UNSTATED)
     )
     [stamp] = _plan(keys, scan).expected()
-    rules = FrozenOrderedDict(
-        (name, replace(rule, arguments=FrozenList(("--changed",))))
+    rules = FrozenOrderedDict.of_pairs(
+        (name, replace(rule, arguments=FrozenList("--changed")))
         for name, rule in scan.rules.items()
     )
     assert stamp not in _plan(keys, replace(scan, rules=rules)).expected()
@@ -931,7 +927,7 @@ def test_scan_arguments_are_still_inputs_when_the_base_invocation_is_unstated() 
 def test_deleted_and_unparsed_scan_inputs_refuse_the_whole_plan() -> None:
     keys = unit_plans.open_keys()
     scan = unit_plans.file_scan(keys)
-    retained = FrozenOrderedDict(
+    retained = FrozenOrderedDict.of_pairs(
         (path, digest)
         for path, digest in keys.session.files.items()
         if path != repo_path("b.py")
@@ -944,8 +940,8 @@ def test_deleted_and_unparsed_scan_inputs_refuse_the_whole_plan() -> None:
         plan = _plan(bad, scan)
         [refusal] = plan.refusals
         assert "b.py" in refusal.reason or LONG in refusal.reason
-        assert not FrozenList(plan.expected())
-        assert not FrozenList(plan.keys())
+        assert not FrozenList.of(plan.expected())
+        assert not FrozenList.of(plan.keys())
         assert not bad.decisions(plan, purpose=verification.Execute())
 
 
@@ -954,19 +950,17 @@ def test_an_enforced_scan_can_reuse_one_rule_on_one_file() -> None:
     profile = unit_plans.runner_profile()
     requests = unit_plans.controlled_requests(keys, profile)
     plan = keys.plan(requests, part=CHECK_PART, enforced=(profile,))
-    assert not FrozenList(plan.expected())
-    unique_keys = FrozenOrderedSet(plan.keys())
+    assert not FrozenList.of(plan.expected())
+    unique_keys = FrozenOrderedSet.of(plan.keys())
     assert len(unique_keys) == 4
     first, second, third, _ = plan.keys()
     passed = Observed(outcome=Passed(), commit=Commit("first"))
     keys.observe_all(
-        FrozenOrderedDict((
-            (first, passed),
-            (second, unit_plans.failed()),
-            (third, passed),
-        ))
+        FrozenOrderedDict(
+            (first, passed), (second, unit_plans.failed()), (third, passed)
+        )
     )
-    keys.observe_all(FrozenOrderedDict(((third, unit_plans.failed()),)))
+    keys.observe_all(FrozenOrderedDict((third, unit_plans.failed())))
     accepted, failed, conflict, missing = unit_plans.decisions(
         keys, plan, verification.Verify()
     )
@@ -977,7 +971,7 @@ def test_an_enforced_scan_can_reuse_one_rule_on_one_file() -> None:
     assert conflict.result == verification.Unproven()
     assert missing.evidence is None
     assert missing.result == verification.Unproven()
-    assert FrozenList(
+    assert FrozenList.of(
         decision.item.scope
         for decision in unit_plans.decisions(keys, plan, verification.Execute())
         if isinstance(decision.result, verification.Execute)
@@ -989,10 +983,10 @@ def test_a_declared_profile_cannot_authorize_its_own_results() -> None:
     profile = unit_plans.runner_profile()
     requests = unit_plans.controlled_requests(keys, profile)
     authorized = keys.plan(requests, part=CHECK_PART, enforced=(profile,))
-    assert FrozenList(authorized.keys())
+    assert FrozenList.of(authorized.keys())
     plan = keys.plan(requests, part=CHECK_PART)
-    assert not FrozenList(plan.keys())
-    items_expected = FrozenList(plan.expected())
+    assert not FrozenList.of(plan.keys())
+    items_expected = FrozenList.of(plan.expected())
     assert len(items_expected) == 1
 
 
@@ -1002,20 +996,20 @@ def test_eligible_test_needs_an_audited_pass_at_the_repository_root() -> None:
     requests = unit_plans.pytest_requests(keys, profile)
     plan = keys.plan(requests, part=CHECK_PART, enforced=(profile,))
     [key] = plan.keys()
-    assert FrozenList(plan.audited_keys()) == (key,)
+    assert FrozenList.of(plan.audited_keys()) == (key,)
     passed = Observed(outcome=Passed(), commit=Commit("first"))
-    keys.observe_all(FrozenOrderedDict(((key, passed),)))
+    keys.observe_all(FrozenOrderedDict((key, passed)))
     [missing] = unit_plans.decisions(keys, plan, verification.Verify())
     assert missing.result == verification.Unproven()
     audited = replace(passed, evidence=Evidence.PYTEST_READS)
-    keys.observe_all(FrozenOrderedDict(((key, audited),)))
+    keys.observe_all(FrozenOrderedDict((key, audited)))
     [accepted] = unit_plans.decisions(keys, plan, verification.Verify())
     assert accepted.evidence == audited
     assert accepted.result == Passed()
     nested = keys.plan(
         requests, part=Part(path=repo_path("tests")), enforced=(profile,)
     )
-    assert not FrozenList(nested.keys())
+    assert not FrozenList.of(nested.keys())
     keys.application.outcomes.reject_reads((key,))
     [rejected] = unit_plans.decisions(keys, plan, verification.Execute())
     assert rejected.result == verification.Execute()
@@ -1038,25 +1032,25 @@ def _local_plan(
         ),
     )
     return keys.plan(
-        FrozenOrderedDict(((CHECK_NAME, FrozenList((target,))),)),
+        FrozenOrderedDict((CHECK_NAME, FrozenList(target))),
         part=CHECK_PART,
     )
 
 
 def test_replanning_an_ordered_input_list_matches_an_independent_plan() -> None:
     keys = unit_plans.open_keys()
-    paths = FrozenOrderedSet((repo_path("a.py"), repo_path("b.py")))
+    paths = FrozenOrderedSet(repo_path("a.py"), repo_path("b.py"))
     before = _local_plan(keys, inputs=units.Included(paths=paths))
-    reordered = units.Included(paths=FrozenOrderedSet(reversed(paths)))
+    reordered = units.Included(paths=FrozenOrderedSet.of(reversed(paths)))
     after = _local_plan(keys, inputs=reordered)
     independent = _local_plan(unit_plans.open_keys(), inputs=reordered)
     assert after == independent
-    assert FrozenList(before.expected()) != FrozenList(after.expected())
+    assert FrozenList.of(before.expected()) != FrozenList.of(after.expected())
 
 
 def test_declared_paths_bind_descendants_and_refuse_missing_paths() -> None:
     inputs = units.Included(
-        paths=FrozenOrderedSet((repo_path("rules"), repo_path("a.py")))
+        paths=FrozenOrderedSet(repo_path("rules"), repo_path("a.py"))
     )
     before = _local_plan(unit_plans.open_keys(), inputs=inputs)
     [stamp] = before.expected()
@@ -1073,9 +1067,7 @@ def test_declared_paths_bind_descendants_and_refuse_missing_paths() -> None:
                 unit_plans.open_keys((path, "changed\n")), inputs=inputs
             ).expected()
         )
-    missing = units.Included(
-        paths=FrozenOrderedSet((repo_path("gone/folder"),))
-    )
+    missing = units.Included(paths=FrozenOrderedSet(repo_path("gone/folder")))
     [failed] = _local_plan(unit_plans.open_keys(), inputs=missing).refusals
     assert "gone/folder" in failed.reason
 
@@ -1113,9 +1105,7 @@ def test_a_missing_rule_definition_refuses_execution_despite_the_file_remaining(
     original = unit_plans.file_scan(keys)
     helper = entry(keys.session.graph.by_id, symbol("checks.py::helper"))
     rule = verification.RuleSelection(definition=RuleCode(symbol=helper))
-    scan = replace(
-        original, rules=FrozenOrderedDict(((RuleId("helper"), rule),))
-    )
+    scan = replace(original, rules=FrozenOrderedDict((RuleId("helper"), rule)))
     after = unit_plans.profile_keys((
         CODE,
         RULE.decode().replace("helper", "moved"),
@@ -1123,7 +1113,7 @@ def test_a_missing_rule_definition_refuses_execution_despite_the_file_remaining(
     plan = _plan(after, scan)
     [refused] = plan.refusals
     assert "missing_definition" in refused.reason
-    assert not FrozenList(plan.expected())
+    assert not FrozenList.of(plan.expected())
 
 
 def test_an_ambiguous_subject_cannot_be_credited_twice() -> None:
@@ -1133,11 +1123,11 @@ def test_an_ambiguous_subject_cannot_be_credited_twice() -> None:
         unit=next(iterator_units), scope=verification.ScopeName("same")
     )
     plan = keys.plan(
-        FrozenOrderedDict(((CHECK_NAME, FrozenList((item, item))),)),
+        FrozenOrderedDict((CHECK_NAME, FrozenList(item, item))),
         part=CHECK_PART,
     )
     assert plan.refusals
-    assert not FrozenList(plan.expected())
+    assert not FrozenList.of(plan.expected())
 
 
 def test_a_failed_profile_input_cannot_receive_a_fresh_receipt() -> None:
@@ -1149,7 +1139,7 @@ def test_a_failed_profile_input_cannot_receive_a_fresh_receipt() -> None:
         enforced=(profile,),
     )
     assert plan.refusals
-    assert not FrozenList(plan.expected())
+    assert not FrozenList.of(plan.expected())
 
 
 def test_selected_files_with_no_rules_cannot_pass_an_empty_scan() -> None:
@@ -1159,7 +1149,7 @@ def test_selected_files_with_no_rules_cannot_pass_an_empty_scan() -> None:
     [missing] = plan.refusals
     assert missing.scope == "a.py"
     assert "no rules" in missing.reason
-    assert not FrozenList(plan.expected())
+    assert not FrozenList.of(plan.expected())
     revised_scan = replace(scan, files=FrozenOrderedSet())
     assert not _plan(keys, revised_scan).refusals
 
@@ -1175,29 +1165,30 @@ def test_an_ordinary_unit_cannot_claim_extra_test_coverage() -> None:
     target = verification.Target(
         scope=verification.ScopeName("subject"),
         unit=next(iterator_units),
-        tests=FrozenOrderedSet((covering,)),
+        tests=FrozenOrderedSet(covering),
     )
     request = FrozenOrderedDict[str, verification.Request]((
-        (CHECK_NAME, FrozenList((target,))),
+        CHECK_NAME,
+        FrozenList(target),
     ))
     rejected = keys.plan(request, part=CHECK_PART)
     assert rejected.refusals
-    assert not FrozenList(rejected.expected())
+    assert not FrozenList.of(rejected.expected())
     mutant = replace(target, unit=_mutant(keys))
     accepted = keys.plan(
-        FrozenOrderedDict(((CHECK_NAME, FrozenList((mutant,))),)),
+        FrozenOrderedDict((CHECK_NAME, FrozenList(mutant))),
         part=CHECK_PART,
     )
     assert not accepted.refusals
-    assert not FrozenList(accepted.keys())
-    assert FrozenList(accepted.expected())
+    assert not FrozenList.of(accepted.keys())
+    assert FrozenList.of(accepted.expected())
 
 
 def _always(text: str) -> Keys:
     keys = unit_plans.profile_keys((TEST_HELPER, text))
     test = symbol(f"{TEST_HELPER}::test_plain")
     declarations = replace(
-        keys.session.declarations, always=FrozenOrderedSet((test,))
+        keys.session.declarations, always=FrozenOrderedSet(test)
     )
     return replace(
         keys, session=replace(keys.session, declarations=declarations)
@@ -1209,13 +1200,13 @@ def test_a_new_declaration_with_the_same_graph_rechecks_the_test() -> None:
     profile = unit_plans.runner_profile()
     requests = unit_plans.pytest_requests(keys, profile)
     before = keys.plan(requests, part=CHECK_PART, enforced=(profile,))
-    assert FrozenList(before.keys())
+    assert FrozenList.of(before.keys())
     independent = _always(HELPER_TESTS)
     after = replace(keys.session, declarations=independent.session.declarations)
     changed = replace(keys, session=after)
     current = changed.plan(requests, part=CHECK_PART, enforced=(profile,))
-    assert not FrozenList(current.keys())
-    assert FrozenList(current.expected())
+    assert not FrozenList.of(current.keys())
+    assert FrozenList.of(current.expected())
     assert current == independent.plan(
         requests, part=CHECK_PART, enforced=(profile,)
     )
@@ -1229,7 +1220,7 @@ def test_a_fresh_execution_cannot_cover_an_edited_always_run_test() -> None:
         part=CHECK_PART,
         enforced=(profile,),
     )
-    assert not FrozenList(plan.keys())
+    assert not FrozenList.of(plan.keys())
     [stamp] = plan.expected()
     after = _always(HELPER_TESTS.replace("assert True", "assert False"))
     edited = after.plan(
@@ -1238,11 +1229,11 @@ def test_a_fresh_execution_cannot_cover_an_edited_always_run_test() -> None:
         enforced=(profile,),
     )
     assert not edited.refusals
-    assert not FrozenList(edited.keys())
+    assert not FrozenList.of(edited.keys())
     [decision] = unit_plans.decisions(
         after,
         edited,
-        verification.Verify(executions=FrozenOrderedSet((stamp,))),
+        verification.Verify(executions=FrozenOrderedSet(stamp)),
     )
     assert decision.result == verification.Unproven()
 
@@ -1261,7 +1252,7 @@ def test_an_execution_is_for_the_selected_parameter_case() -> None:
     [stamp] = first.expected()
     assert stamp not in second.expected()
     [decision] = unit_plans.decisions(
-        keys, second, verification.Verify(executions=FrozenOrderedSet((stamp,)))
+        keys, second, verification.Verify(executions=FrozenOrderedSet(stamp))
     )
     assert decision.result == verification.Unproven()
 
@@ -1275,7 +1266,7 @@ def test_the_audit_requirement_distinguishes_a_failure_and_a_conflict() -> None:
         enforced=(profile,),
     )
     [key] = plan.keys()
-    keys.observe_all(FrozenOrderedDict(((key, unit_plans.failed()),)))
+    keys.observe_all(FrozenOrderedDict((key, unit_plans.failed())))
     [failed] = unit_plans.decisions(keys, plan, verification.Verify())
     assert failed.evidence == unit_plans.failed()
     assert failed.result == unit_plans.failed().outcome
@@ -1284,7 +1275,7 @@ def test_the_audit_requirement_distinguishes_a_failure_and_a_conflict() -> None:
         commit=Commit("another"),
         evidence=Evidence.PYTEST_READS,
     )
-    keys.observe_all(FrozenOrderedDict(((key, passed),)))
+    keys.observe_all(FrozenOrderedDict((key, passed)))
     [contradiction] = unit_plans.decisions(keys, plan, verification.Verify())
     assert isinstance(contradiction.evidence, NonDeterministic)
     assert contradiction.result == verification.Unproven()
@@ -1293,7 +1284,7 @@ def test_the_audit_requirement_distinguishes_a_failure_and_a_conflict() -> None:
 def test_an_unparsed_profile_is_not_a_checked_input() -> None:
     clean = unit_plans.profile_keys()
     session = replace(
-        clean.session, syntax_errors=FrozenOrderedSet((repo_path("b.py"),))
+        clean.session, syntax_errors=FrozenOrderedSet(repo_path("b.py"))
     )
     keys = replace(
         clean,
@@ -1307,13 +1298,13 @@ def test_an_unparsed_profile_is_not_a_checked_input() -> None:
     )
     [refusal] = problem.refusals
     assert "b.py" in refusal.reason
-    assert not FrozenList(problem.expected())
-    assert not FrozenList(problem.keys())
+    assert not FrozenList.of(problem.expected())
+    assert not FrozenList.of(problem.keys())
 
 
 def test_a_selected_file_cannot_expand_into_a_directory() -> None:
     keys = unit_plans.open_keys()
-    texts = FrozenOrderedDict(
+    texts = FrozenOrderedDict.of_pairs(
         (name if name != "b.py" else "b.py/child.py", text)
         for name, text in TEXTS.items()
     )
@@ -1322,17 +1313,17 @@ def test_a_selected_file_cannot_expand_into_a_directory() -> None:
     )
     plan = _plan(changed, unit_plans.file_scan(keys))
     assert plan.refusals
-    assert not FrozenList(plan.expected())
+    assert not FrozenList.of(plan.expected())
 
 
 def test_a_scan_cannot_run_in_a_missing_part() -> None:
     keys = unit_plans.open_keys()
     plan = keys.plan(
-        FrozenOrderedDict(((CHECK_NAME, unit_plans.file_scan(keys)),)),
+        FrozenOrderedDict((CHECK_NAME, unit_plans.file_scan(keys))),
         part=Part(path=repo_path("gone")),
     )
     assert plan.refusals
-    assert not FrozenList(plan.expected())
+    assert not FrozenList.of(plan.expected())
 
 
 def test_a_rule_scan_blocked_by_an_unstated_invocation_is_one_fresh_unit() -> (
@@ -1346,15 +1337,15 @@ def test_a_rule_scan_blocked_by_an_unstated_invocation_is_one_fresh_unit() -> (
         check=replace(scan.check, execution=profile, invocation=units.UNSTATED),
     )
     plan = keys.plan(
-        FrozenOrderedDict(((CHECK_NAME, missing),)),
+        FrozenOrderedDict((CHECK_NAME, missing)),
         part=CHECK_PART,
         enforced=(profile,),
     )
     assert not plan.refusals
-    assert not FrozenList(plan.keys())
+    assert not FrozenList.of(plan.keys())
     [fresh] = unit_plans.decisions(keys, plan, verification.Execute())
     assert isinstance(fresh.result, verification.Execute)
-    items_expected = FrozenList(plan.expected())
+    items_expected = FrozenList.of(plan.expected())
     assert len(items_expected) == 1
 
 
@@ -1364,14 +1355,14 @@ def test_a_mutation_cannot_use_an_ordinary_unit_as_test_coverage() -> None:
     target = verification.Target(
         scope=verification.ScopeName("mutant"),
         unit=_mutant(keys),
-        tests=FrozenOrderedSet((next(iterator_units),)),
+        tests=FrozenOrderedSet(next(iterator_units)),
     )
     plan = keys.plan(
-        FrozenOrderedDict(((CHECK_NAME, FrozenList((target,))),)),
+        FrozenOrderedDict((CHECK_NAME, FrozenList(target))),
         part=CHECK_PART,
     )
     assert plan.refusals
-    assert not FrozenList(plan.expected())
+    assert not FrozenList.of(plan.expected())
 
 
 def test_a_rule_scan_with_incomplete_source_coverage_reports_once() -> None:

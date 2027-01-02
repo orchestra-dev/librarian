@@ -31,7 +31,7 @@ READ: Final = Occurrence(
 def _document(*occurrences: Occurrence) -> Document:
     return Document(
         relative_path=ScipPath(NAME),
-        occurrences=FrozenList(occurrences),
+        occurrences=FrozenList.of(occurrences),
         implementations=FrozenList(),
     )
 
@@ -50,7 +50,7 @@ def test_equivalent_names_keep_only_the_compiler_output() -> None:
 
 @pytest.mark.parametrize(
     "doc",
-    FrozenList((
+    FrozenList(
         _document(BINDING),
         _document(READ),
         _document(BINDING, READ, READ),
@@ -64,7 +64,7 @@ def test_equivalent_names_keep_only_the_compiler_output() -> None:
         _document(
             BINDING, READ, replace(READ, start=Position(line=4, column=0))
         ),
-    )),
+    ),
 )
 def test_missing_ambiguous_and_nonlocal_bindings_are_not_evidence(
     doc: Document,
@@ -74,7 +74,7 @@ def test_missing_ambiguous_and_nonlocal_bindings_are_not_evidence(
 
 @pytest.mark.parametrize(
     "edited",
-    FrozenList((
+    FrozenList(
         SOURCE.replace(b"count", b"items"),
         SOURCE.replace(b"count", b"counter"),
         SOURCE.replace(b"count", b"match"),
@@ -86,7 +86,7 @@ def test_missing_ambiguous_and_nonlocal_bindings_are_not_evidence(
         SOURCE.replace(b"count", b"__abc"),
         SOURCE.replace(b"count", "caf\u00e9".encode()),
         SOURCE + b"def broken(:\n",
-    )),
+    ),
 )
 def test_a_change_to_any_other_input_keeps_the_source_distinct(
     edited: bytes,
@@ -99,7 +99,7 @@ def test_a_change_to_any_other_input_keeps_the_source_distinct(
 
 @pytest.mark.parametrize(
     "extra",
-    FrozenList((
+    FrozenList(
         b"    global value\n",
         b"    nonlocal value\n",
         b"    count = 0\n",
@@ -111,7 +111,7 @@ def test_a_change_to_any_other_input_keeps_the_source_distinct(
         b"    import nested\n",
         b"    print([i for i in items])\n",
         b"    print(lambda: 1)\n",
-    )),
+    ),
 )
 def test_unsupported_scopes_and_other_roles_prevent_equivalence(
     extra: bytes,
@@ -122,12 +122,12 @@ def test_unsupported_scopes_and_other_roles_prevent_equivalence(
 
 @pytest.mark.parametrize(
     ("expression", "column"),
-    FrozenList((
+    FrozenList(
         (b"count", 12),
         (b"NewType(kind, count)", 26),
         (b"TypeVar(kind, count, str)", 26),
         (b"factory(wrapper(count))", 28),
-    )),
+    ),
 )
 def test_a_reference_in_an_assignment_can_reach_the_documentation(
     expression: bytes,

@@ -44,12 +44,12 @@ from librarian.core.tree import (
 lazy from librarian.core.collection import PytestDiscovery
 lazy from librarian.core.symbols import DeclarationIndex, ParsedSource
 
-PYTHON_MODULE: Final = FrozenList(("{}.py", "{}/__init__.py"))
-PYTHON_PACKAGE: Final = FrozenOrderedSet(("__init__.py", "__init__.pyi"))
-RUST_MODULE: Final = FrozenList(("{}.rs", "{}/mod.rs"))
-RUST_ROOTS: Final = FrozenOrderedSet(("lib.rs", "main.rs"))
-RUST_MODULE_FILES: Final = FrozenOrderedSet(("lib.rs", "main.rs", "mod.rs"))
-RUST_PREFIXES: Final = FrozenOrderedSet(("crate", "self", "super"))
+PYTHON_MODULE: Final = FrozenList("{}.py", "{}/__init__.py")
+PYTHON_PACKAGE: Final = FrozenOrderedSet("__init__.py", "__init__.pyi")
+RUST_MODULE: Final = FrozenList("{}.rs", "{}/mod.rs")
+RUST_ROOTS: Final = FrozenOrderedSet("lib.rs", "main.rs")
+RUST_MODULE_FILES: Final = FrozenOrderedSet("lib.rs", "main.rs", "mod.rs")
+RUST_PREFIXES: Final = FrozenOrderedSet("crate", "self", "super")
 SCRIPT_EXTENSIONS: Final = TYPESCRIPT.extensions | TSX.extensions
 SCRIPT_MODULE: Final = (
     "{}",
@@ -178,7 +178,7 @@ def _modules(
     *,
     forms: OrderedSequence[str],
 ) -> OrderedSequence[str]:
-    return FrozenList(
+    return FrozenList.of(
         form.format(prefix)
         for prefix in accumulate(parts, _join)
         for form in forms
@@ -195,7 +195,7 @@ def _dotted(node: Node) -> FrozenList[str]:
         case "aliased_import":
             return _dotted(node.child_by_field_name("name") or node)
         case "dotted_name":
-            return FrozenList(text(node).split("."))
+            return FrozenList.of(text(node).split("."))
         case _:
             return FrozenList()
 
@@ -206,7 +206,7 @@ def _relative(
     node: Node,
 ) -> tuple[PurePosixPath, FrozenList[str]]:
     prefix, *rest = node.named_children
-    parts = FrozenList(chain.from_iterable(_dotted(part) for part in rest))
+    parts = FrozenList.of(chain.from_iterable(_dotted(part) for part in rest))
     level = text(prefix).count(".")
     return _climb(source_name, levels=level - 1), parts
 
@@ -244,11 +244,11 @@ def _python_from(
         )
 
     if not names:
-        return FrozenList(parents("*", binds=WHOLE_MODULE))
+        return FrozenList.of(parents("*", binds=WHOLE_MODULE))
 
     def candidates(name: Node) -> Iterator[_Candidate]:
         member = ".".join(_dotted(name))
-        binds = FrozenOrderedSet((bound_name(name),))
+        binds = FrozenOrderedSet(bound_name(name))
         yield from parents(member, binds=binds)
         yield from (
             _Candidate(
@@ -260,14 +260,14 @@ def _python_from(
             for form in PYTHON_MODULE
         )
 
-    return FrozenList(
+    return FrozenList.of(
         candidate for name in names for candidate in candidates(name)
     )
 
 
 def _python_module(name: Node) -> Iterator[_Candidate]:
     parts = _dotted(name)
-    binds = FrozenOrderedSet((bound_name(name),))
+    binds = FrozenOrderedSet(bound_name(name))
     for depth, stem in enumerate(accumulate(parts, _join), 1):
         if name.type == "aliased_import":
             access = (
@@ -289,7 +289,7 @@ def _python_module(name: Node) -> Iterator[_Candidate]:
 def _python(source_name: str, *, node: Node) -> OrderedSequence[_Candidate]:
     match node.type:
         case "import_statement":
-            return FrozenList(
+            return FrozenList.of(
                 chain.from_iterable(
                     _python_module(name)
                     for name in node.children_by_field_name("name")
@@ -302,11 +302,8 @@ def _python(source_name: str, *, node: Node) -> OrderedSequence[_Candidate]:
 
 
 def _script_targets(target: str) -> OrderedSet[str]:
-    stems = FrozenOrderedSet((
-        target,
-        str(PurePosixPath(target).with_suffix("")),
-    ))
-    return FrozenOrderedSet(
+    stems = FrozenOrderedSet(target, str(PurePosixPath(target).with_suffix("")))
+    return FrozenOrderedSet.of(
         form.format(stem) for stem in stems for form in SCRIPT_MODULE
     )
 
@@ -314,15 +311,15 @@ def _script_targets(target: str) -> OrderedSet[str]:
 def _script_names(node: Node) -> FrozenList[Node]:
     match node.type:
         case "identifier":
-            return FrozenList((node,))
+            return FrozenList(node)
         case "import_specifier":
-            return FrozenList((
+            return FrozenList(
                 node.child_by_field_name("alias")
                 or node.child_by_field_name("name")
-                or node,
-            ))
+                or node
+            )
         case _:
-            return FrozenList(
+            return FrozenList.of(
                 chain.from_iterable(
                     _script_names(child) for child in node.named_children
                 )
@@ -336,7 +333,7 @@ def _script_binds(node: Node) -> Binding:
     match next(clauses, None):
         case Node() as clause:
             mapped_text = map(text, _script_names(clause))
-            return FrozenOrderedSet(mapped_text)
+            return FrozenOrderedSet.of(mapped_text)
         case _:
             return WHOLE_MODULE
 
@@ -349,11 +346,11 @@ def _script(source_name: str, *, node: Node) -> OrderedSequence[_Candidate]:
             return FrozenList()
     binds = _script_binds(node)
     if not spec.startswith(CURRENT):
-        return FrozenList((
-            _Candidate(target=spec, anchor=Anchor.PACKAGE, binds=binds),
-        ))
+        return FrozenList(
+            _Candidate(target=spec, anchor=Anchor.PACKAGE, binds=binds)
+        )
     target = normalized(f"{PurePosixPath(source_name).parent}/{spec}")
-    return FrozenList(
+    return FrozenList.of(
         _Candidate(target=found, anchor=Anchor.REPO, binds=binds)
         for found in _script_targets(target)
     )
@@ -366,12 +363,12 @@ def _joined_use(head: _Use, *, tail: _Use) -> _Use:
         case _:
             binds = tail.binds
     return _Use(
-        segments=FrozenList((*head.segments, *tail.segments)), binds=binds
+        segments=FrozenList(*head.segments, *tail.segments), binds=binds
     )
 
 
 def _rebound(uses: Iterable[_Use], *, binds: Binding) -> OrderedSequence[_Use]:
-    return FrozenList(replace(use, binds=binds) for use in uses)
+    return FrozenList.of(replace(use, binds=binds) for use in uses)
 
 
 def _use_paths(node: Node) -> OrderedSequence[_Use]:
@@ -383,11 +380,11 @@ def _use_paths(node: Node) -> OrderedSequence[_Use]:
                 or node.child_by_field_name("list")
                 or node
             )
-            return FrozenList(
+            return FrozenList.of(
                 _joined_use(head, tail=tail) for head in heads for tail in tails
             )
         case "use_list":
-            return FrozenList(
+            return FrozenList.of(
                 chain.from_iterable(
                     _use_paths(child) for child in node.named_children
                 )
@@ -396,10 +393,10 @@ def _use_paths(node: Node) -> OrderedSequence[_Use]:
             alias = node.child_by_field_name("alias") or node
             return _rebound(
                 _use_paths(node.child_by_field_name("path") or node),
-                binds=FrozenOrderedSet((text(alias),)),
+                binds=FrozenOrderedSet(text(alias)),
             )
         case "use_wildcard":
-            items = FrozenList(
+            items = FrozenList.of(
                 chain.from_iterable(
                     _use_paths(child) for child in node.named_children
                 )
@@ -410,12 +407,12 @@ def _use_paths(node: Node) -> OrderedSequence[_Use]:
             )
         case "identifier" | "crate" | "self" | "super":
             name = text(node)
-            return FrozenList((
+            return FrozenList(
                 _Use(
-                    segments=FrozenList((name,)),
-                    binds=FrozenOrderedSet((name,)),
-                ),
-            ))
+                    segments=FrozenList(name),
+                    binds=FrozenOrderedSet(name),
+                )
+            )
         case _:
             return FrozenList()
 
@@ -425,7 +422,7 @@ def _scope(node: Node | None) -> OrderedSequence[_Use]:
         case Node():
             return _use_paths(node)
         case _:
-            return FrozenList((NO_USE,))
+            return FrozenList(NO_USE)
 
 
 def _crate_root(source_name: str) -> PurePosixPath:
@@ -442,14 +439,14 @@ def _crate_root(source_name: str) -> PurePosixPath:
 def _module_of(source_name: str, *, root: PurePosixPath) -> FrozenList[str]:
     relative = PurePosixPath(source_name).relative_to(root)
     if relative.name in RUST_MODULE_FILES:
-        return FrozenList(relative.parent.parts)
-    return FrozenList(relative.with_suffix("").parts)
+        return FrozenList.of(relative.parent.parts)
+    return FrozenList.of(relative.with_suffix("").parts)
 
 
 def _parent(module: OrderedSequence[str]) -> OrderedSequence[str]:
     match module:
         case [*parent, _]:
-            return FrozenList(parent)
+            return FrozenList.of(parent)
         case _:
             return module
 
@@ -459,7 +456,7 @@ def _local(
     *,
     segments: Iterable[str],
 ) -> FrozenList[str]:
-    match FrozenList(segments):
+    match FrozenList.of(segments):
         case ["crate", *rest]:
             return _local(FrozenList(), segments=rest)
         case ["super", *rest]:
@@ -467,10 +464,9 @@ def _local(
         case ["self", *rest]:
             return _local(module, segments=rest)
         case _:
-            return FrozenList((
-                *module,
-                *(part for part in segments if part != "self"),
-            ))
+            return FrozenList(
+                *module, *(part for part in segments if part != "self")
+            )
 
 
 def _rust_targets(
@@ -485,7 +481,7 @@ def _rust_targets(
     if crate in RUST_PREFIXES:
         return
     external = ("lib.rs", *_modules(inner, forms=RUST_MODULE))
-    for name in FrozenOrderedSet((crate, crate.replace("_", "-"))):
+    for name in FrozenOrderedSet(crate, crate.replace("_", "-")):
         for inside in external:
             yield Anchor.SOURCES, f"{name}/{SOURCE_ROOT}/{inside}"
 
@@ -493,7 +489,7 @@ def _rust_targets(
 def _joined_bindings(names: OrderedSet[Binding]) -> Binding:
     if WHOLE_MODULE in names:
         return WHOLE_MODULE
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         name for binds in names for name in _bound_names(binds)
     )
 
@@ -510,7 +506,7 @@ def _rust(source_name: str, *, node: Node) -> OrderedSequence[_Candidate]:
         if use.segments
         for target in _rust_targets(use.segments, module=module)
     ) ^ related()
-    return FrozenList(
+    return FrozenList.of(
         _Candidate(
             target=str(root / target) if anchor is Anchor.REPO else target,
             anchor=anchor,
@@ -528,13 +524,13 @@ def _executors(
 ) -> OrderedSequence[SymbolId]:
     found = owners.innermost(start_of(node))
     if found is None:
-        return FrozenList((owners.toplevel,))
+        return FrozenList(owners.toplevel)
     match found:
         case Class() if spec.grammar is Grammar.PYTHON:
-            return FrozenList((found.id, owners.toplevel))
+            return FrozenList(found.id, owners.toplevel)
         case _:
             pass
-    return FrozenList((found.id,))
+    return FrozenList(found.id)
 
 
 def _member(node: Node, *, spec: LanguageSpec) -> bool:
@@ -675,10 +671,10 @@ def _users(
         case WholeModule():
             return binds
         case _ if owner.qualname != TOPLEVEL:
-            return UsedBy(symbols=FrozenOrderedSet((owner,)))
+            return UsedBy(symbols=FrozenOrderedSet(owner))
         case names:
             used = (read.user for name in names for read in uses.get(name, ()))
-            return UsedBy(symbols=FrozenOrderedSet((owner, *used)))
+            return UsedBy(symbols=FrozenOrderedSet(owner, *used))
 
 
 @final
@@ -733,7 +729,7 @@ def _read_site(original: ImportedPath, *, read: _Read) -> ImportedPath:
         original,
         owner=read.owner,
         member=read.member or original.member,
-        users=UsedBy(symbols=FrozenOrderedSet((read.owner, read.user))),
+        users=UsedBy(symbols=FrozenOrderedSet(read.owner, read.user)),
     )
 
 
@@ -744,7 +740,7 @@ def _joined_users(users: OrderedSet[ImportUsers]) -> ImportUsers:
     if WHOLE_MODULE in users:
         return WHOLE_MODULE
     return UsedBy(
-        symbols=FrozenOrderedSet(
+        symbols=FrozenOrderedSet.of(
             chain.from_iterable(
                 each.symbols for each in users if isinstance(each, UsedBy)
             )
@@ -773,7 +769,7 @@ def imported_paths(parsed: ParsedSource) -> OrderedSequence[ImportedPath]:
         case _:
             assert_never(spec.grammar)
     owners = parsed.owners
-    found = FrozenList(
+    found = FrozenList.of(
         _Statement(owner=owner, paths=candidates(named, node=node), node=node)
         for node in parsed.sites.imports
         for owner in _executors(node, owners=owners, spec=spec)
@@ -783,7 +779,7 @@ def imported_paths(parsed: ParsedSource) -> OrderedSequence[ImportedPath]:
         for statement in found
         for each in statement.paths
     )
-    uses = _named_uses(parsed, names=FrozenOrderedSet(bound))
+    uses = _named_uses(parsed, names=FrozenOrderedSet.of(bound))
     sites = chain.from_iterable(
         statement.sites(uses=uses, spec=spec) for statement in found
     )
@@ -794,7 +790,7 @@ def imported_paths(parsed: ParsedSource) -> OrderedSequence[ImportedPath]:
         )
         for site in sites
     ) ^ related()
-    return FrozenList(
+    return FrozenList.of(
         ImportedPath(
             owner=owner,
             target=target,
@@ -823,7 +819,7 @@ def _existing(
     files: OrderedSet[ImportFilePath],
 ) -> OrderedSequence[str]:
     targets = _script_targets(normalized(f"{root.path}/{candidate}"))
-    return FrozenList(target for target in targets if target in files)
+    return FrozenList.of(target for target in targets if target in files)
 
 
 def _entry(
@@ -855,13 +851,13 @@ def _resolved(
 ) -> OrderedSequence[str]:
     match anchor, layout.found_under.get(target):
         case Anchor.REPO, _:
-            return FrozenList((target,) if target in layout.files else ())
+            return FrozenList.of((target,) if target in layout.files else ())
         case Anchor.PACKAGE, _:
             return _entry(target, packages=packages, files=layout.files)
         case _, None:
             return FrozenList()
         case _, under:
-            return FrozenList(
+            return FrozenList.of(
                 _joined(root, target=target) for root in roots if root in under
             )
 
@@ -872,7 +868,7 @@ def _joined(root: str, *, target: str) -> str:
 
 def _splits(module_name: str) -> OrderedSequence[tuple[str, str]]:
     parts = module_name.split("/")
-    return FrozenList(
+    return FrozenList.of(
         ("/".join(parts[:index]) or CURRENT, "/".join(parts[index:]))
         for index in range(len(parts))
     )
@@ -882,7 +878,7 @@ def _roots_by_target(
     files: Iterable[str],
 ) -> FrozenOrderedDict[str, FrozenOrderedSet[str]]:
     grouped = (
-        FrozenList(
+        FrozenList.of(
             (target, root) for path in files for root, target in _splits(path)
         )
         ^ related()
@@ -900,14 +896,14 @@ class ModuleLayout:
 
 
 def module_layout(files: Iterable[str]) -> ModuleLayout:
-    known = FrozenOrderedSet(ImportFilePath(path) for path in files)
-    parents = FrozenList(PurePosixPath(path) for path in known)
+    known = FrozenOrderedSet.of(ImportFilePath(path) for path in files)
+    parents = FrozenList.of(PurePosixPath(path) for path in known)
     return ModuleLayout(
         files=known,
-        python_packages=FrozenOrderedSet(
+        python_packages=FrozenOrderedSet.of(
             str(path.parent) for path in parents if path.name in PYTHON_PACKAGE
         ),
-        sources=FrozenOrderedSet(
+        sources=FrozenOrderedSet.of(
             str(parent)
             for path in parents
             for parent in path.parents
@@ -952,7 +948,7 @@ def uncertain_targets(
     layout: ModuleLayout,
 ) -> Iterator[tuple[str, UncertainImport]]:
     declared = collection.python_roots
-    roots = FrozenOrderedDict(
+    roots = FrozenOrderedDict.of_pairs(
         (str(root) or CURRENT, root) for root in (ROOT, *declared)
     )
     if len(roots) == 1:
@@ -964,14 +960,14 @@ def uncertain_targets(
         for directory in directories
         if (root := roots.get(directory)) is not None
     ) ^ related()
-    common = FrozenOrderedSet(
+    common = FrozenOrderedSet.of(
         root
         for root in declared
         if ROOT in collection.settings
         and all(
             root in each.pythonpath for each in collection.settings.values()
         )
-    ) | FrozenOrderedSet((ROOT,))
+    ) | FrozenOrderedSet(ROOT)
     yield from (
         (
             form.format(name),
@@ -992,7 +988,7 @@ def search_roots(
     python_roots: OrderedSequence[RepoPath],
 ) -> OrderedSet[str]:
     declared = python_roots if source_name.endswith((".py", ".pyi")) else ()
-    return FrozenOrderedSet((
+    return FrozenOrderedSet(
         *(str(root) or CURRENT for root in declared),
         *(
             str(parent)
@@ -1000,7 +996,7 @@ def search_roots(
             if str(parent) not in layout.python_packages
         ),
         *layout.sources,
-    ))
+    )
 
 
 def resolutions(
@@ -1010,16 +1006,16 @@ def resolutions(
     packages: PackageGraph,
 ) -> OrderedSequence[tuple[ImportedPath, OrderedSequence[str]]]:
     layout = module_layout(files)
-    roots = FrozenOrderedDict(
+    roots = FrozenOrderedDict.of_pairs(
         (
             path,
             search_roots(
                 str(path), layout=layout, python_roots=packages.python_roots
             ),
         )
-        for path in FrozenOrderedSet(found.owner.path for found in imports)
+        for path in FrozenOrderedSet.of(found.owner.path for found in imports)
     )
-    return FrozenList(
+    return FrozenList.of(
         (
             found,
             _resolved(
@@ -1048,14 +1044,14 @@ def module_files(
     layout: ModuleLayout,
     packages: PackageGraph,
 ) -> OrderedSet[str]:
-    roots = FrozenOrderedSet((
+    roots = FrozenOrderedSet(
         *(str(root) or CURRENT for root in packages.python_roots),
         CURRENT,
         *layout.sources,
         *(_package_root(each) for each in packages.packages.values()),
-    ))
+    )
     path = "/".join(module.split("."))
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         found
         for form in PYTHON_MODULE
         for found in _resolved(
@@ -1113,21 +1109,22 @@ def _by_path(
     ],
 ) -> Iterator[tuple[str, PartyUsers]]:
     grouped = (
-        FrozenList(
+        FrozenList.of(
             (path, (party, _joined_users(each)))
             for (path, party), each in users.items()
         )
         ^ related()
     )
     yield from (
-        (path, FrozenOrderedDict(parties)) for path, parties in grouped.items()
+        (path, FrozenOrderedDict.of_pairs(parties))
+        for path, parties in grouped.items()
     )
 
 
 def _party_users(found: ImportedPath) -> ImportUsers:
     match found.users:
         case WholeModule() if found.owner.qualname != TOPLEVEL:
-            return UsedBy(symbols=FrozenOrderedSet((found.owner,)))
+            return UsedBy(symbols=FrozenOrderedSet(found.owner))
         case _:
             pass
     return found.users
@@ -1139,22 +1136,24 @@ def resolved(
     files: Iterable[str],
     packages: PackageGraph,
 ) -> Resolved:
-    matches = resolutions(FrozenList(imports), files=files, packages=packages)
-    candidates = FrozenList(
+    matches = resolutions(
+        FrozenList.of(imports), files=files, packages=packages
+    )
+    candidates = FrozenList.of(
         ((str(found.owner.path), party), _party_users(found), bool(targets))
         for found, targets in matches
         if (party := _third_party(found, packages=packages)) is not None
     )
-    local = FrozenOrderedSet(key for key, _, hit in candidates if hit)
+    local = FrozenOrderedSet.of(key for key, _, hit in candidates if hit)
     grouped = (
-        FrozenList(
+        FrozenList.of(
             (key, users) for key, users, _ in candidates if key not in local
         )
         ^ related()
     )
     by_path = _by_path(grouped)
     return Resolved(
-        files=FrozenOrderedSet(
+        files=FrozenOrderedSet.of(
             FileImport(
                 owner=found.owner,
                 target=target,
@@ -1164,5 +1163,5 @@ def resolved(
             for found, targets in matches
             for target in targets
         ),
-        third_party=FrozenOrderedDict(by_path),
+        third_party=FrozenOrderedDict.of_pairs(by_path),
     )

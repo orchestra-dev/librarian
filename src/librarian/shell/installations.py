@@ -67,10 +67,9 @@ class DirectUrl(TypedDict, extra_items=JsonValue):
 
 
 def uv_environment(venv: Path) -> FrozenOrderedDict[str, str]:
-    return FrozenOrderedDict((
-        (UV_ENVIRONMENT, str(venv)),
-        ("UV_LINK_MODE", "copy"),
-    ))
+    return FrozenOrderedDict(
+        (UV_ENVIRONMENT, str(venv)), ("UV_LINK_MODE", "copy")
+    )
 
 
 @catching(OSError)
@@ -81,7 +80,7 @@ def site_packages(venv: Path) -> FrozenList[Path]:
         for name in directory_names(library)
         if name.startswith("python")
     )
-    return FrozenList((*unix, venv / "Lib" / "site-packages"))
+    return FrozenList(*unix, venv / "Lib" / "site-packages")
 
 
 def _text(path: Path) -> str | None:
@@ -142,7 +141,7 @@ def _record_path(row: Iterable[str]) -> DistributionFile:
 @lru_cache(maxsize=512)
 def _record(text: str) -> OrderedSequence[DistributionFile]:
     rows = reader(StringIO(text, newline=""), strict=True)
-    return FrozenList(_record_path(row) for row in rows)
+    return FrozenList.of(_record_path(row) for row in rows)
 
 
 def _files(
@@ -169,7 +168,7 @@ def _located(
         name=name,
         version=version,
         location=str(location),
-        files=FrozenList(_files(info, site=site))
+        files=FrozenList.of(_files(info, site=site))
         if details is not PackageDetails.METADATA
         else FrozenList(),
         source=_source(_text(info / DIRECT_URL)),
@@ -197,7 +196,7 @@ def _provider(info: Path, *, package: Installed) -> Distribution:
     entries = _text(info / "entry_points.txt")
     return Distribution(
         name=package.name,
-        top_level=FrozenList(names.splitlines())
+        top_level=FrozenList.of(names.splitlines())
         if names is not None
         else NO_TOP_LEVEL,
         files=FrozenList() if names is not None else package.files,
@@ -251,8 +250,10 @@ class Inventory:
             case _:
                 packages = observed.value
         return cls(
-            packages=FrozenList(item.installed for item in packages.values()),
-            providers=FrozenOrderedDict(
+            packages=FrozenList.of(
+                item.installed for item in packages.values()
+            ),
+            providers=FrozenOrderedDict.of_pairs(
                 (name, item.provider)
                 for name, item in packages.items()
                 if item.provider is not None
@@ -268,7 +269,7 @@ def _inventory(
     reads: DirectoryReads | None,
 ) -> OrderedMapping[str, _Package]:
     sites = raised(site_packages(venv))
-    packages = FrozenOrderedDict(
+    packages = FrozenOrderedDict.of_pairs(
         item
         for parent in sorted(sites)
         for item in _packages(parent, venv=venv, details=details, reads=reads)
@@ -306,7 +307,7 @@ def _packages(
         )
 
     def capture(site: OpenDirectory) -> OrderedSequence[tuple[str, _Package]]:
-        return FrozenList(
+        return FrozenList.of(
             (str(relative / name), package(parent / name, site=site))
             for name in sorted(site.listing())
             if name.endswith(".dist-info")

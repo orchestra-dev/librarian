@@ -20,17 +20,13 @@ def test_a_missing_archive_and_checkout_local_search_roots_are_required(
     archive = library.with_name("python315.zip")
     library.mkdir(parents=True)
     packages = venv / "lib/python3.15/site-packages"
-    paths = FrozenList((
-        archive,
-        library,
-        library / "lib-dynload",
-        packages,
-        root / "src",
-    ))
+    paths = FrozenList(
+        archive, library, library / "lib-dynload", packages, root / "src"
+    )
     assert (
         python_libraries(paths, root=root, venv=venv, python=python) is not None
     )
-    extra = FrozenList((*paths, tmp_path / "host"))
+    extra = FrozenList(*paths, tmp_path / "host")
     assert python_libraries(extra, root=root, venv=venv, python=python) is None
     archive.touch()
     assert python_libraries(paths, root=root, venv=venv, python=python) is None
@@ -72,7 +68,7 @@ def test_the_indexer_follows_a_minor_version_link_to_the_prepared_library(
         library / "lib-dynload",
         venv / "lib/python3.15/site-packages",
     )
-    paths = FrozenList(PythonSearchPath(str(path)) for path in sources)
+    paths = FrozenList.of(PythonSearchPath(str(path)) for path in sources)
     environment = PythonEnvironment(paths=paths, packages=FrozenList())
     tools = PythonTools(
         venv=venv,
@@ -91,4 +87,4 @@ def test_the_indexer_follows_a_minor_version_link_to_the_prepared_library(
     assert runtime.aliases.get(entry) == PurePosixPath(interpreter)
     program, *_ = runtime.probe
     assert program == str(entry)
-    assert FrozenList(paths) == runtime.probe[-len(paths) :]
+    assert FrozenList.of(paths) == runtime.probe[-len(paths) :]

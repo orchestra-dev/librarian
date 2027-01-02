@@ -36,14 +36,14 @@ def product_of(
         sources=FrozenOrderedDict(),
         settings=FrozenOrderedDict(),
         python=FrozenOrderedDict(),
-        outputs=FrozenList(
+        outputs=FrozenList.of(
             IndexOutput(size=len(data), complete=None) for data in parts
         ),
     )
     meta = IndexMeta[Snapshot](
         commit="first",
         files=FrozenList(),
-        commands=FrozenList(commands),
+        commands=FrozenList.of(commands),
         revision=revision,
     )
     return IndexPublication(

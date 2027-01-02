@@ -109,7 +109,7 @@ EXECUTABLE: Final = 0o755
 REGULAR: Final = 0o644
 PLUGINS: Final = "librarian.shell.plugins"
 HYPOTHESIS: Final = "lib/python*/site-packages/hypothesis-*.dist-info"
-SYNC_COMMAND: Final = FrozenList(split(UV_SYNC))
+SYNC_COMMAND: Final = FrozenList.of(split(UV_SYNC))
 SYSTEM_MOUNTS: Final = ("/usr", "/bin", "/lib", "/lib64", "/etc/ld.so.cache")
 
 
@@ -132,7 +132,7 @@ def _environment_inputs(placed: OrderedMapping[str, str]) -> bytes | None:
         for name, stamp in sorted(placed.items())
         if PurePosixPath(name).name in ENVIRONMENT_INPUTS
     )
-    manifest = FrozenList(inputs)
+    manifest = FrozenList.of(inputs)
     return raised(MANIFEST.render(manifest)).encode()
 
 
@@ -149,7 +149,7 @@ def _installation_inputs(
         or snapshot.pins.interpreter is None
     ):
         return None
-    environment = FrozenOrderedDict(
+    environment = FrozenOrderedDict.of_pairs(
         (str(path), digest)
         for path, digest in snapshot.project_files.items()
         if path.name in ENVIRONMENT_INPUTS
@@ -157,7 +157,7 @@ def _installation_inputs(
     if any(digest.mode is Mode.SYMLINK for digest in environment.values()):
         return None
     config = _environment_inputs(
-        FrozenOrderedDict(
+        FrozenOrderedDict.of_pairs(
             (name, repr(digest)) for name, digest in environment.items()
         )
     )
@@ -173,7 +173,7 @@ def _copyable(found: stat_result) -> bool:
 
 
 def _files(entries: Iterable[object]) -> OrderedSet[str]:
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         fspath(entry.path)
         for entry in entries
         if isinstance(entry, IndexEntry) and entry.mode != GITLINK
@@ -266,7 +266,7 @@ async def _projected(root: Path) -> Result[OrderedSequence[str], Never]:
     walk = root.walk
 
     def listing() -> OrderedSequence[str]:
-        return FrozenList(
+        return FrozenList.of(
             (folder / name).relative_to(root).as_posix()
             for folder, _, names in walk()
             for name in names
@@ -301,7 +301,7 @@ def _clean_projection(
             pass
         case _:
             return False
-    parents = FrozenOrderedSet(
+    parents = FrozenOrderedSet.of(
         str(folder)
         for name in known
         for folder in PurePosixPath(name).parents[:-1]
@@ -354,13 +354,13 @@ def _runtime_mounts(
     python: Path,
 ) -> Iterator[tuple[PurePosixPath, PurePosixPath]]:
     plugin = found.environment.get("PYTHONPATH")
-    paths = FrozenOrderedSet((
+    paths = FrozenOrderedSet(
         *stat_all(Path("/"), SYSTEM_MOUNTS),
         str(found.root),
         str(python.parent.parent),
         *_python_homes(python),
         *((plugin,) if plugin is not None else ()),
-    ))
+    )
     yield from (
         (path, path)
         for path in map(PurePosixPath, paths)
@@ -375,7 +375,7 @@ def _sandbox(found: TreeRun, *, scratch: Scratch, start: Start) -> TreeRun:
     mounts = _runtime_mounts(found, python=Path(python))
     prefix = Namespace(
         directory=found.root,
-        readonly=FrozenOrderedDict(mounts),
+        readonly=FrozenOrderedDict.of_pairs(mounts),
         scratch=scratch,
         system=SystemFiles.PROCESS,
     ).prefix()
@@ -383,14 +383,7 @@ def _sandbox(found: TreeRun, *, scratch: Scratch, start: Start) -> TreeRun:
         return found
     match catching(OSError, SubprocessError)(start)(
         Process(
-            arguments=FrozenList((
-                *prefix,
-                python,
-                "-I",
-                "-S",
-                "-c",
-                "pass",
-            )),
+            arguments=FrozenList(*prefix, python, "-I", "-S", "-c", "pass"),
             cwd=Path(found.root),
             environment=found.environment,
             output=ProcessOutput.SILENT,
@@ -403,7 +396,7 @@ def _sandbox(found: TreeRun, *, scratch: Scratch, start: Start) -> TreeRun:
             pass
     return replace(
         found,
-        command=FrozenList((*prefix, *found.command)),
+        command=FrozenList(*prefix, *found.command),
         isolation=Isolation.NAMESPACES,
         limitation=process_limitation(
             found.requested, isolation=Isolation.NAMESPACES
@@ -418,7 +411,7 @@ def _executed(
     start: Start,
 ) -> PytestResult | EnvironmentFailed:
     process = Process(
-        arguments=FrozenList((*found.command, *arguments)),
+        arguments=FrozenList(*found.command, *arguments),
         cwd=Path(found.root),
         environment=found.environment,
         output=ProcessOutput.SILENT,
@@ -456,7 +449,7 @@ class _Projection:
             case Ok(placed) if not isinstance(
                 parse_paths(str(each.path) for each in placed), InvalidPath
             ):
-                return FrozenOrderedDict(
+                return FrozenOrderedDict.of_pairs(
                     (str(each.path), each.stamp) for each in placed
                 )
             case _:
@@ -490,7 +483,7 @@ class _Projection:
         return known
 
     def _recorded(self, placed: OrderedMapping[str, str]) -> None:
-        entries = FrozenList(
+        entries = FrozenList.of(
             Placed(path=PurePosixPath(path), stamp=stamp)
             for path, stamp in placed.items()
         )
@@ -501,7 +494,7 @@ class _Projection:
 
     def _current(self) -> OrderedMapping[str, stat_result]:
         workdir = Path(self.owner.repository.workdir)
-        return FrozenOrderedDict(
+        return FrozenOrderedDict.of_pairs(
             (path, found)
             for path, found in lstat_all(
                 workdir, _tracked(self.owner.repository)
@@ -532,7 +525,7 @@ class _Projection:
         )
 
         def copy_batch() -> OrderedMapping[str, str]:
-            return FrozenOrderedDict(
+            return FrozenOrderedDict.of_pairs(
                 (name, stamp)
                 for name, found in files.items()
                 if (stamp := place(name, found=found)) is not None
@@ -581,15 +574,15 @@ class _Projection:
         if not known:
             self._reset()
         ensure_directory(self.owner.root)
-        gone = FrozenList(path for path in known if path not in current)
+        gone = FrozenList.of(path for path in known if path not in current)
         if gone:
             value(_removed(self.owner.root, path_names=gone) > run)
-        kept = FrozenOrderedDict(
+        kept = FrozenOrderedDict.of_pairs(
             (path, stamp)
             for path, found in current.items()
             if (stamp := file_stamp(found)) == known.get(path)
         )
-        pending = FrozenOrderedDict(
+        pending = FrozenOrderedDict.of_pairs(
             (path, found) for path, found in current.items() if path not in kept
         )
         changed = value(self._copied(pending) > run)
@@ -621,14 +614,14 @@ class _Projection:
                 command=SYNC_COMMAND,
                 reason=PreparationFailure.DEPENDENCIES_CHANGED,
             )
-        return FrozenList((
+        return FrozenList(
             *SYNC_COMMAND,
             *(
                 f"--reinstall-package={package.name}"
                 for package in lock.sources
                 if isinstance(package.source, Local)
             ),
-        ))
+        )
 
     def _prepare(
         self,
@@ -713,14 +706,14 @@ class _Projection:
                 packages = found.value.packages
         if lock.refused(packages) is not None:
             return False
-        expected = FrozenOrderedDict(
+        expected = FrozenOrderedDict.of_pairs(
             (path, digest.content)
             for path, digest in snapshot.files.items()
             if DEPENDENCIES in path.parts[:1]
         )
         shipped = dependencies(lock.sources, installed=packages)
         return (
-            FrozenOrderedDict(
+            FrozenOrderedDict.of_pairs(
                 item
                 for dependency in shipped
                 for item in mounted_digests(dependency)
@@ -769,13 +762,9 @@ class TrackedTree:
             return None
         printed = catching(OSError, SubprocessError)(self.start)(
             Process(
-                arguments=FrozenList((
-                    str(python),
-                    "-I",
-                    "-S",
-                    "-c",
-                    INTERPRETER_PROBE,
-                )),
+                arguments=FrozenList(
+                    str(python), "-I", "-S", "-c", INTERPRETER_PROBE
+                ),
                 cwd=self.path,
                 environment=FrozenOrderedDict(),
                 output=ProcessOutput.CAPTURE,

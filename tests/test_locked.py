@@ -94,7 +94,7 @@ NPM_LOCK: Final = """\
   "node_modules/@w/ui": {"link": true}
 }}
 """
-SOURCES: Final = FrozenOrderedDict[str, str]((
+SOURCES: Final = FrozenOrderedDict[str, str](
     ("pkg/src/pkg/__init__.py", ""),
     (
         "pkg/src/pkg/models.py",
@@ -118,51 +118,51 @@ SOURCES: Final = FrozenOrderedDict[str, str]((
         "web/main.ts",
         sample("data/web/vendor.ts"),
     ),
-))
-LOCKFILES: Final = FrozenOrderedDict[str, str]((
+)
+LOCKFILES: Final = FrozenOrderedDict[str, str](
     ("pkg/uv.lock", UV_LOCK),
     ("crate/Cargo.lock", CARGO_LOCK),
     ("web/package-lock.json", NPM_LOCK),
-))
-_ITEMS: Final = FrozenList(map(repo_path, (*SOURCES, *LOCKFILES)))
+)
+_ITEMS: Final = FrozenList.of(map(repo_path, (*SOURCES, *LOCKFILES)))
 TREE: Final = file_tree(_ITEMS)
-DISTRIBUTIONS: Final = FrozenList((
+DISTRIBUTIONS: Final = FrozenList(
     Distribution(
-        name="Pydantic", top_level=FrozenList(("pydantic",)), files=FrozenList()
+        name="Pydantic", top_level=FrozenList("pydantic"), files=FrozenList()
     ),
     Distribution(
         name="ruff",
         top_level=NO_TOP_LEVEL,
-        files=FrozenList((
+        files=FrozenList(
             DistributionFile("ruff/__init__.py"),
             DistributionFile("ruff/api.py"),
             DistributionFile("ruff-0.1.dist-info/RECORD"),
             DistributionFile("../../../bin/ruff"),
-        )),
+        ),
     ),
     Distribution(
         name="zope.interface",
         top_level=NO_TOP_LEVEL,
-        files=FrozenList((
+        files=FrozenList(
             DistributionFile("zope/interface/__init__.py"),
             DistributionFile("zope.interface-6.0-nspkg.pth"),
             DistributionFile("__pycache__/x.cpython-315.pyc"),
-        )),
+        ),
     ),
     Distribution(
         name="six",
         top_level=NO_TOP_LEVEL,
-        files=FrozenList((
+        files=FrozenList(
             DistributionFile("six.py"),
             DistributionFile("_speedups.cpython-315.so"),
-        )),
+        ),
     ),
-))
+)
 INSTALLED: Final = Environment(
-    listing=FrozenList(("site-packages",)),
+    listing=FrozenList("site-packages"),
     modules=module_distributions(DISTRIBUTIONS),
 )
-LOCAL: Final = FrozenList((
+LOCAL: Final = FrozenList(
     FileImport(
         owner=symbol("pkg/src/pkg/models.py::<toplevel>"),
         target="pkg/src/pkg/lint.py",
@@ -171,7 +171,7 @@ LOCAL: Final = FrozenList((
         owner=symbol("pkg/src/pkg/plain.py::<toplevel>"),
         target="pkg/src/pkg/__init__.py",
     ),
-))
+)
 RUN: Final = Agent(name=AgentName("lint"))
 
 
@@ -182,7 +182,7 @@ def _packages() -> PackageGraph:
         if path.endswith("package.json")
     )
     match package_graph(
-        FrozenList(manifest for manifest in found if manifest is not None),
+        FrozenList.of(manifest for manifest in found if manifest is not None),
         tree=TREE,
     ):
         case PackageGraph() as packages:
@@ -193,14 +193,14 @@ def _packages() -> PackageGraph:
 
 def _third_party() -> FrozenOrderedDict[str, PartyUsers]:
     return resolved(
-        FrozenList(
+        FrozenList.of(
             found
             for path, text in SOURCES.items()
             for found in parsed(
                 repo_path(path), data=text.encode(), parsers=parser_for
             ).imports
         ),
-        files=FrozenList(SOURCES),
+        files=FrozenList.of(SOURCES),
         packages=_packages(),
     ).third_party
 
@@ -216,7 +216,7 @@ def _snapshot(
         for path, text in locks.items()
     )
     configs = Configs.of(
-        FrozenOrderedDict(
+        FrozenOrderedDict.of_pairs(
             (
                 repo_path(path),
                 config_settings(
@@ -237,7 +237,7 @@ def _snapshot(
             edges=FrozenList(),
             configs=configs,
         ),
-        files=FrozenOrderedDict(
+        files=FrozenOrderedDict.of_pairs(
             (repo_path(path), regular(text)) for path, text in locks.items()
         ),
         pins=PINS,
@@ -263,7 +263,7 @@ def _selected(
 ) -> OrderedSet[str]:
     snapshot = _snapshot(LOCKFILES, environment=environment)
     found = select(_locked(path_text), tree=snapshot.tree, graph=snapshot.graph)
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         f"{setting.file.path}:{setting.path}"
         for setting in found
         if isinstance(setting, Setting)
@@ -288,7 +288,7 @@ def _keyed(
     claim = Claim(
         holder=RUN,
         writes=FrozenList(),
-        reads=FrozenList((Read(selection=locked, aspect=Aspect.BODY),)),
+        reads=FrozenList(Read(selection=locked, aspect=Aspect.BODY)),
         intent=Stated(text="check"),
     )
     return fingerprint(
@@ -297,53 +297,53 @@ def _keyed(
 
 
 def _party(ecosystem: Ecosystem, *names: str) -> OrderedSet[ThirdParty]:
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         ThirdParty(ecosystem=ecosystem, name=name) for name in names
     )
 
 
 def test_only_imports_resolving_to_no_tracked_file_are_third_party() -> None:
-    found = FrozenOrderedDict(
-        (path, FrozenOrderedSet(parties))
+    found = FrozenOrderedDict.of_pairs(
+        (path, FrozenOrderedSet.of(parties))
         for path, parties in _third_party().items()
     )
-    assert found == FrozenOrderedDict((
+    assert found == FrozenOrderedDict(
         ("pkg/src/pkg/models.py", _party(Ecosystem.PYTHON, "os", "pydantic")),
         ("pkg/src/pkg/lint.py", _party(Ecosystem.PYTHON, "ruff", "zope")),
         ("pkg/src/pkg/plain.py", _party(Ecosystem.PYTHON, "yaml")),
         ("pkg/src/pkg/use.py", _party(Ecosystem.PYTHON, "ruff")),
         ("crate/src/lib.rs", _party(Ecosystem.CARGO, "serde_json")),
         ("web/main.ts", _party(Ecosystem.NPM, "left-pad")),
-    ))
+    )
 
 
 def test_modules_map_to_distributions_from_top_level_or_record() -> None:
-    assert module_distributions(DISTRIBUTIONS) == FrozenOrderedDict((
-        ("pydantic", FrozenOrderedSet(("pydantic",))),
-        ("ruff", FrozenOrderedSet(("ruff",))),
-        ("zope", FrozenOrderedSet(("zope-interface",))),
-        ("six", FrozenOrderedSet(("six",))),
-        ("_speedups", FrozenOrderedSet(("six",))),
-    ))
+    assert module_distributions(DISTRIBUTIONS) == FrozenOrderedDict(
+        ("pydantic", FrozenOrderedSet("pydantic")),
+        ("ruff", FrozenOrderedSet("ruff")),
+        ("zope", FrozenOrderedSet("zope-interface")),
+        ("six", FrozenOrderedSet("six")),
+        ("_speedups", FrozenOrderedSet("six")),
+    )
 
 
 def test_locked_selects_the_lock_entries_of_imported_distributions() -> None:
-    assert _selected("pkg/src/pkg/lint.py") == FrozenOrderedSet((
+    assert _selected("pkg/src/pkg/lint.py") == FrozenOrderedSet(
         "pkg/uv.lock:package[ruff].name",
         "pkg/uv.lock:package[ruff].version",
         "pkg/uv.lock:package[zope-interface].name",
         "pkg/uv.lock:package[zope-interface].version",
-    ))
+    )
 
 
 def test_crates_and_npm_packages_lock_by_name() -> None:
-    assert _selected("crate/src/lib.rs") == FrozenOrderedSet((
+    assert _selected("crate/src/lib.rs") == FrozenOrderedSet(
         "crate/Cargo.lock:package[serde-json].name",
         "crate/Cargo.lock:package[serde-json].version",
-    ))
-    assert _selected("web/main.ts") == FrozenOrderedSet((
-        'web/package-lock.json:packages."node_modules/left-pad".version',
-    ))
+    )
+    assert _selected("web/main.ts") == FrozenOrderedSet(
+        'web/package-lock.json:packages."node_modules/left-pad".version'
+    )
 
 
 def test_an_import_of_no_installed_distribution_reads_nothing() -> None:
@@ -351,22 +351,20 @@ def test_an_import_of_no_installed_distribution_reads_nothing() -> None:
 
 
 def test_bumping_a_package_changes_only_keys_of_files_importing_it() -> None:
-    bumped = FrozenOrderedDict[str, str]((
-        *LOCKFILES.items(),
-        ("pkg/uv.lock", BUMPED),
-    ))
+    bumped = FrozenOrderedDict[str, str](
+        *LOCKFILES.items(), ("pkg/uv.lock", BUMPED)
+    )
     lint, models = "pkg/src/pkg/lint.py", "pkg/src/pkg/models.py"
     assert _key(lint, locks=LOCKFILES) != _key(lint, locks=bumped)
     assert _key(models, locks=LOCKFILES) == _key(models, locks=bumped)
 
 
 def test_without_an_environment_python_imports_read_every_lock_entry() -> None:
-    bumped = FrozenOrderedDict[str, str]((
-        *LOCKFILES.items(),
-        ("pkg/uv.lock", BUMPED),
-    ))
+    bumped = FrozenOrderedDict[str, str](
+        *LOCKFILES.items(), ("pkg/uv.lock", BUMPED)
+    )
     plain = "pkg/src/pkg/plain.py"
-    assert _selected(plain, environment=NO_ENVIRONMENT) == FrozenOrderedSet(
+    assert _selected(plain, environment=NO_ENVIRONMENT) == FrozenOrderedSet.of(
         f"pkg/uv.lock:package[{name}].{field}"
         for name in ("pydantic", "ruff", "zope-interface")
         for field in ("name", "version")
@@ -377,11 +375,10 @@ def test_without_an_environment_python_imports_read_every_lock_entry() -> None:
 
 
 def test_bumping_a_package_changes_only_keys_of_symbols_using_it() -> None:
-    bumped = FrozenOrderedDict[str, str]((
-        *LOCKFILES.items(),
-        ("pkg/uv.lock", BUMPED),
-    ))
-    changed = FrozenOrderedSet(
+    bumped = FrozenOrderedDict[str, str](
+        *LOCKFILES.items(), ("pkg/uv.lock", BUMPED)
+    )
+    changed = FrozenOrderedSet.of(
         text
         for text in (
             "pkg/src/pkg/use.py::lints",
@@ -391,10 +388,9 @@ def test_bumping_a_package_changes_only_keys_of_symbols_using_it() -> None:
         if _keyed(_symbol_locked(text), locks=LOCKFILES)
         != _keyed(_symbol_locked(text), locks=bumped)
     )
-    assert changed == FrozenOrderedSet((
-        "pkg/src/pkg/use.py::lints",
-        "pkg/src/pkg/use.py::<toplevel>",
-    ))
+    assert changed == FrozenOrderedSet(
+        "pkg/src/pkg/use.py::lints", "pkg/src/pkg/use.py::<toplevel>"
+    )
 
 
 def test_each_symbol_reads_the_entries_of_every_package_it_uses() -> None:
@@ -406,39 +402,34 @@ def test_each_symbol_reads_the_entries_of_every_package_it_uses() -> None:
     settings = config_settings(
         read_config(lock, text=UV_LOCK), content=Digest("lock")
     )
-    used = FrozenOrderedDict[ThirdParty, ImportUsers]((
+    used = FrozenOrderedDict[ThirdParty, ImportUsers](
         (
             ThirdParty(ecosystem=Ecosystem.PYTHON, name="ruff"),
-            UsedBy(symbols=FrozenOrderedSet((both, also_both))),
+            UsedBy(symbols=FrozenOrderedSet(both, also_both)),
         ),
         (
             ThirdParty(ecosystem=Ecosystem.PYTHON, name="pydantic"),
-            UsedBy(symbols=FrozenOrderedSet((one, also_both, both))),
+            UsedBy(symbols=FrozenOrderedSet(one, also_both, both)),
         ),
         (
             ThirdParty(ecosystem=Ecosystem.PYTHON, name="absent"),
-            UsedBy(symbols=FrozenOrderedSet((symbol(f"{path}::none"),))),
+            UsedBy(symbols=FrozenOrderedSet(symbol(f"{path}::none"))),
         ),
-    ))
+    )
     locks = Configs.of(
-        FrozenOrderedDict(((lock, settings),)),
-        imports=FrozenOrderedDict(((path, used),)),
+        FrozenOrderedDict((lock, settings)),
+        imports=FrozenOrderedDict((path, used)),
         environment=INSTALLED,
     ).locks_of(path)
-    read = FrozenOrderedDict(
-        (symbol_id, FrozenList(str(key) for _, key in keys))
+    read = FrozenOrderedDict.of_pairs(
+        (symbol_id, FrozenList.of(str(key) for _, key in keys))
         for symbol_id, keys in locks.used.items()
     )
-    pydantic = FrozenList((
-        "package[pydantic].name",
-        "package[pydantic].version",
-    ))
-    ruff = FrozenList(("package[ruff].name", "package[ruff].version"))
-    assert read == FrozenOrderedDict((
-        (both, ruff + pydantic),
-        (also_both, ruff + pydantic),
-        (one, pydantic),
-    ))
+    pydantic = FrozenList("package[pydantic].name", "package[pydantic].version")
+    ruff = FrozenList("package[ruff].name", "package[ruff].version")
+    assert read == FrozenOrderedDict(
+        (both, ruff + pydantic), (also_both, ruff + pydantic), (one, pydantic)
+    )
 
 
 def _closure(path_text: str) -> Closure:
@@ -451,10 +442,9 @@ def _closure(path_text: str) -> Closure:
 
 
 def test_a_closure_reads_the_lock_entries_of_the_packages_it_reaches() -> None:
-    bumped = FrozenOrderedDict[str, str]((
-        *LOCKFILES.items(),
-        ("pkg/uv.lock", BUMPED),
-    ))
+    bumped = FrozenOrderedDict[str, str](
+        *LOCKFILES.items(), ("pkg/uv.lock", BUMPED)
+    )
     models = _closure("pkg/src/pkg/models.py")
     assert _keyed(models, locks=LOCKFILES) != _keyed(models, locks=bumped)
     graph = _snapshot(LOCKFILES).graph
@@ -464,10 +454,9 @@ def test_a_closure_reads_the_lock_entries_of_the_packages_it_reaches() -> None:
 
 
 def test_a_closure_reaching_no_registry_package_reads_only_code() -> None:
-    bumped = FrozenOrderedDict[str, str]((
-        *LOCKFILES.items(),
-        ("pkg/uv.lock", BUMPED),
-    ))
+    bumped = FrozenOrderedDict[str, str](
+        *LOCKFILES.items(), ("pkg/uv.lock", BUMPED)
+    )
     plain = _closure("pkg/src/pkg/plain.py")
     init = Exactly(file=tracked_file(TREE, "pkg/src/pkg/__init__.py"))
     assert _keyed(plain, locks=LOCKFILES) == _keyed(plain, locks=bumped)

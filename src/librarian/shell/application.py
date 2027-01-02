@@ -321,9 +321,7 @@ DB_ENV: Final = "LIBRARIAN_DB"
 INDEX_ENV: Final = "LIBRARIAN_SCIP"
 MODULE_CODE: Final = "<module>"
 PYTEST_CACHE: Final = Segment(".pytest_cache")
-PYTHON_VERSION: Final = RepoPath(
-    parts=FrozenList((Segment(".python-version"),))
-)
+PYTHON_VERSION: Final = RepoPath(parts=FrozenList(Segment(".python-version")))
 
 
 def _settings(path: RepoPath, *, data: bytes | None) -> SettingDigests:
@@ -698,7 +696,7 @@ def _indexed_sources(
     files: OrderedMapping[RepoPath, FileDigest],
 ) -> FrozenOrderedSet[RepoPath]:
     built = index.built
-    return FrozenOrderedSet((
+    return FrozenOrderedSet(
         *(row.path for row in (built.files if built is not None else ())),
         *(
             row.path
@@ -707,7 +705,7 @@ def _indexed_sources(
             if (found := files.get(row.path)) is not None
             and found.content == row.hash
         ),
-    ))
+    )
 
 
 def _start(code: Code, *, path: RepoPath) -> Start:
@@ -721,7 +719,7 @@ def _starts(
     *,
     sources: OrderedMapping[str, RepoPath],
 ) -> OrderedSet[Start]:
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         _start(code, path=path)
         for code in codes
         if (path := sources.get(code.co_filename)) is not None
@@ -934,14 +932,14 @@ class _Sources:
     untracked: FrozenOrderedSet[str] = FrozenOrderedSet[str]()
 
     def uncertain_imports(self, snapshot: Snapshot) -> UncertainImports:
-        targets = FrozenOrderedDict(
+        targets = FrozenOrderedDict.of_pairs(
             uncertain_targets(
                 snapshot.collection, layout=snapshot.graph.files.modules
             )
         )
         if not targets:
             return FrozenOrderedDict()
-        sites = self.graph.source_imports(FrozenOrderedSet(targets))
+        sites = self.graph.source_imports(FrozenOrderedSet.of(targets))
         return FrozenOrderedDict.of(
             (
                 (owner, issue)
@@ -962,11 +960,11 @@ class _Sources:
         status: WorktreeStatus,
     ) -> OrderedMapping[RepoPath, FileDigest]:
         tracked = self.checkout.digests(tree, status=status)
-        paths = FrozenList(self.index.mounted())
+        paths = FrozenList.of(self.index.mounted())
         if not paths:
             return tracked
         stored = self.graph.root.files
-        mounted = FrozenOrderedDict(
+        mounted = FrozenOrderedDict.of_pairs(
             (path, FileDigest(content=found, mode=Mode.REGULAR))
             for path in paths
             if (found := stored.get(SyncedFilePath(str(path)))) is not None
@@ -975,8 +973,8 @@ class _Sources:
 
     def same_files(self, tree: FileTree, *, status: WorktreeStatus) -> bool:
         mapped = map(str, self.index.mounted())
-        present = status.tracked | FrozenOrderedSet(mapped)
-        return present == FrozenOrderedSet(
+        present = status.tracked | FrozenOrderedSet.of(mapped)
+        return present == FrozenOrderedSet.of(
             str(file.path) for file in tree_files(tree)
         )
 
@@ -1061,7 +1059,7 @@ class _Workspace:
         paths = checkout.tracked_files(status=status)
         tracked = checkout.stats(graphed(paths))
         combined_items = chain(tracked.items(), mounted.stats().items())
-        present = FrozenOrderedDict(combined_items)
+        present = FrozenOrderedDict.of_pairs(combined_items)
         selected = (
             collection
             if collection is not None
@@ -1075,7 +1073,7 @@ class _Workspace:
         ) -> OrderedSequence[ReadFile]:
             contents = _Snapshots(
                 repo=self.repo, tracked=status.tracked
-            ).contents(FrozenList(stale), mounted=mounted)
+            ).contents(FrozenList.of(stale), mounted=mounted)
             return read_files(stale, contents=contents)
 
         with self.repo.graph.updating() as writer:
@@ -1224,15 +1222,17 @@ class _Workspace:
             if isinstance(path := parse_path(name), RepoPath)
         )
         reads = self.config_reads()
-        available = FrozenList(files)
+        available = FrozenList.of(files)
         settings = reads.collection
-        by_id = FrozenOrderedDict((symbol.id, symbol) for symbol in symbols)
+        by_id = FrozenOrderedDict.of_pairs(
+            (symbol.id, symbol) for symbol in symbols
+        )
         discovered = (
             collection_ignores(settings, files=available, reads=reads)
             if isinstance(settings, PytestDiscovery)
             else DEFAULT_DISCOVERY
         )
-        return FrozenOrderedSet(
+        return FrozenOrderedSet.of(
             test_candidates(by_id, discovery=discovered, inventory=inventory)
         )
 
@@ -1258,9 +1258,11 @@ class _Workspace:
     ) -> FrozenOrderedDict[str, Counts]:
         if measures is None:
             return FrozenOrderedDict()
-        paths = FrozenOrderedSet(str(symbol.id.path) for symbol in symbols)
+        paths = FrozenOrderedSet.of(str(symbol.id.path) for symbol in symbols)
         sources = self.repo.checkout.contents(paths)
-        return FrozenOrderedDict(source_counts(sources, measures=measures))
+        return FrozenOrderedDict.of_pairs(
+            source_counts(sources, measures=measures)
+        )
 
     def map_relationships(self, codemap: CodeMap) -> CodeMap:
         view = self.repo.index.view()
@@ -1276,7 +1278,7 @@ class _Workspace:
             case Snapshot() as opened:
                 pass
             case failure:
-                return replace(codemap, limitations=FrozenList((str(failure),)))
+                return replace(codemap, limitations=FrozenList(str(failure)))
         problem = _unindexed(opened, plan=plan, index=view.state)
         match read_declarations(reads.value(PYPROJECT_PATH)):
             case Misdeclared() as invalid:
@@ -1285,7 +1287,7 @@ class _Workspace:
                 snapshot = replace(opened, declarations=declarations)
                 declared = misdeclared(snapshot)
         graph = dependency_graph((), snapshot=snapshot)
-        limitations = FrozenList((
+        limitations = FrozenList(
             *(
                 (
                     f"{problem}. Use librarian map --build-index in a trusted checkout to refresh compiler evidence.",
@@ -1298,13 +1300,13 @@ class _Workspace:
                 for issue in (declared, graph.declaration_error)
                 if issue is not None
             ),
-        ))
-        new_relationships = FrozenList(relationships(graph))
+        )
+        new_relationships = FrozenList.of(relationships(graph))
         return replace(
             codemap,
             relationships=new_relationships,
             limitations=limitations,
-            files=FrozenList(opened.files),
+            files=FrozenList.of(opened.files),
             packages=opened.graph.packages,
         )
 
@@ -1315,20 +1317,20 @@ class _Workspace:
             case NoMergeBase() as unrelated:
                 return unrelated
             case shared:
-                paths = FrozenList(self.repo.checkout.changed_paths(shared))
+                paths = FrozenList.of(self.repo.checkout.changed_paths(shared))
                 committed_changes = self._committed_changes(
                     shared, path_names=graphed(paths)
                 )
-                changes = FrozenList(committed_changes)
-                mapped = FrozenOrderedSet(
+                changes = FrozenList.of(committed_changes)
+                mapped = FrozenOrderedSet.of(
                     str(change.symbol_id.path) for change in changes
                 )
                 return MapChanges(
                     changes=changes,
-                    unmapped=FrozenList(
+                    unmapped=FrozenList.of(
                         path for path in paths if path not in mapped
                     ),
-                    paths=FrozenList(map(MapFile, paths)),
+                    paths=FrozenList.of(map(MapFile, paths)),
                 )
 
 
@@ -1338,14 +1340,14 @@ def _configurations(
     reads: ConfigReads,
 ) -> ConfigFiles:
     return ConfigFiles(
-        settings=FrozenOrderedDict(
+        settings=FrozenOrderedDict.of_pairs(
             (
                 path,
                 config_settings(reads.value(path), content=digest.content),
             )
             for path, digest in digests.items()
         ),
-        manifests=FrozenOrderedDict(
+        manifests=FrozenOrderedDict.of_pairs(
             (path, manifest)
             for path in digests
             if (manifest := reads.manifest(path)) is not None
@@ -1555,7 +1557,7 @@ class _Snapshots:
             ),
             lock=lock_of(sources.reads.lock.sources),
             manifests=configs.manifests,
-            syntax_errors=FrozenOrderedSet(
+            syntax_errors=FrozenOrderedSet.of(
                 built.syntax_errors if built is not None else ()
             ),
             indexed_sources=_indexed_sources(sources.index, files=digests),
@@ -1737,7 +1739,7 @@ class _Snapshots:
             and snapshot.indexed_sources
             == _indexed_sources(sources.index, files=snapshot.files)
             and snapshot.syntax_errors
-            == FrozenOrderedSet(
+            == FrozenOrderedSet.of(
                 built.syntax_errors if built is not None else ()
             )
             and snapshot.graph.configs.environment == self.inputs.environment
@@ -1837,7 +1839,9 @@ class _Snapshots:
         mounted: InstalledFiles,
     ) -> FrozenOrderedDict[str, bytes]:
         return mounted.contents(path_names) | self.repo.checkout.contents(
-            FrozenList(path for path in path_names if path not in mounted.files)
+            FrozenList.of(
+                path for path in path_names if path not in mounted.files
+            )
         )
 
     def _decoded(
@@ -1866,7 +1870,7 @@ def _coverage_gap(
     built = sources.index.built
     if built is None or RUST_ANALYZER not in built.indexers:
         return None
-    targets = FrozenOrderedSet(
+    targets = FrozenOrderedSet.of(
         item
         for item in request.targets.symbols
         if language_of(item.path) is Language.RUST
@@ -2320,7 +2324,7 @@ class _Indexes:
             if check is DependencyCheck.BEFORE_BUILD
             else view.state.dependencies
         )
-        mounted = FrozenOrderedDict(
+        mounted = FrozenOrderedDict.of_pairs(
             (path, FileDigest(content=digest, mode=Mode.REGULAR))
             for dependency in view.state.dependencies
             for path, digest in mounted_digests(dependency)
@@ -2348,7 +2352,7 @@ class _Indexes:
         reads: ConfigReads,
     ) -> BuildSources:
         checkout = self.repo.checkout
-        settings = FrozenList(
+        settings = FrozenList.of(
             path
             for name in filter(index_setting, reads.tracked)
             if isinstance(path := parse_path(name), RepoPath)
@@ -2359,12 +2363,12 @@ class _Indexes:
             commit=checkout.head_commit(),
             sources=FrozenOrderedDict.of(contents),
             tracked=reads.tracked,
-            settings=FrozenOrderedDict(
+            settings=FrozenOrderedDict.of_pairs(
                 (str(path), data)
                 for path in settings
                 if (data := reads.data(path)) is not None
             ),
-            dependencies=FrozenList(self.dependencies(reads)),
+            dependencies=FrozenList.of(self.dependencies(reads)),
         )
 
     def needed(
@@ -2770,7 +2774,7 @@ class _Repository(ABC):
         *,
         symbols: Iterable[SymbolId] = (),
     ) -> int:
-        selected = FrozenOrderedSet(symbols)
+        selected = FrozenOrderedSet.of(symbols)
         if not selected:
             return self.holds.release(agent, revise=dropped)
         match self._workspace.snapshot():
@@ -2820,7 +2824,7 @@ class _Repository(ABC):
         *,
         kinds: Iterable[EdgeKind] | None = None,
     ) -> FrozenList[Edge]:
-        return FrozenList(
+        return FrozenList.of(
             self._workspace.current().edges_to(symbol, kinds=kinds)
         )
 
@@ -2830,7 +2834,7 @@ class _Repository(ABC):
         *,
         kinds: Iterable[EdgeKind] | None = None,
     ) -> FrozenList[Edge]:
-        return FrozenList(
+        return FrozenList.of(
             self._workspace.current().edges_from(symbol, kinds=kinds)
         )
 
@@ -2925,7 +2929,7 @@ class _ClaimGraph:
         checkout = self.repo.checkout
         if (
             taken.commit != checkout.head_commit()
-            or taken.tracked != FrozenOrderedSet(checkout.tracked_files())
+            or taken.tracked != FrozenOrderedSet.of(checkout.tracked_files())
         ):
             raise _SupersededClaimError
         paths = (
@@ -3059,7 +3063,7 @@ class Librarian(_Repository):
     def symbols(self, path_text: str) -> FrozenList[Symbol]:
         match parse_path(path_text), self.checkout.read(path_text):
             case RepoPath() as found, bytes() as data:
-                return FrozenList(extract(found, source=data).values())
+                return FrozenList.of(extract(found, source=data).values())
             case _:
                 return FrozenList()
 
@@ -3188,7 +3192,7 @@ class Librarian(_Repository):
             worktree=worktree,
             base=self._workspace.base(),
         )
-        proposals = FrozenList(self._edits.staged())
+        proposals = FrozenList.of(self._edits.staged())
         change = combined(proposals)
         return self._edits.gate(author, change=change, notify=notify)
 
@@ -3256,17 +3260,17 @@ def affected(
             depth=depth,
         )
 
-    initial = start_walk(FrozenList(symbols), depth=depth)
+    initial = start_walk(FrozenList.of(symbols), depth=depth)
     walks = accumulate(repeat(None), advance, initial=initial)
     result = next(walk for walk in walks if not walk.frontier)
     return Impact(
         reach=result.reached,
-        tests=FrozenOrderedDict(
+        tests=FrozenOrderedDict.of_pairs(
             (test, cases)
             for test, cases in inventory.units.items()
             if test in result.seen
         ),
-        candidates=FrozenList(sorted(result.seen & candidates)),
+        candidates=FrozenList.of(sorted(result.seen & candidates)),
         collection=inventory.report,
     )
 
@@ -3284,7 +3288,7 @@ def collection_snapshot(
         case _:
             pass
     tree = file_tree(
-        FrozenList(
+        FrozenList.of(
             path
             for path in paths
             if str(path) not in status.untracked
@@ -3496,7 +3500,7 @@ def _index_stale(
         built,
         source=IndexSource(
             commands=plan.commands,
-            changed=FrozenList(changed) if changed is not None else None,
+            changed=FrozenList.of(changed) if changed is not None else None,
         ),
     )
 
@@ -3508,8 +3512,8 @@ def _sources(
 ) -> Iterator[tuple[str, RepoPath]]:
     tracked_files = checkout.tracked_files(status=checkout.status())
     input_graphed = graphed(tracked_files)
-    tracked = FrozenOrderedSet(input_graphed)
-    for filename in FrozenOrderedSet(code.co_filename for code in codes):
+    tracked = FrozenOrderedSet.of(input_graphed)
+    for filename in FrozenOrderedSet.of(code.co_filename for code in codes):
         relative = checkout.relative(Path(filename))
         if relative is not None and relative in tracked:
             match parse_path(relative):
@@ -3543,8 +3547,8 @@ def _data(
     opened: Iterable[Path],
 ) -> Iterator[tuple[Path, RepoPath]]:
     tracked_files = checkout.tracked_files(status=checkout.status())
-    tracked = FrozenOrderedSet(tracked_files)
-    for filename in FrozenOrderedSet(opened):
+    tracked = FrozenOrderedSet.of(tracked_files)
+    for filename in FrozenOrderedSet.of(opened):
         if path := _datum(checkout, tracked=tracked, filename=filename):
             yield filename, path
 
@@ -3557,7 +3561,7 @@ def _ran(
     input_ran_by = ran_by(
         found.started, starts=_starts(codes, sources=found.sources)
     )
-    return FrozenOrderedSet(input_ran_by)
+    return FrozenOrderedSet.of(input_ran_by)
 
 
 def _data_opened(
@@ -3586,7 +3590,7 @@ def _case(
             return UnknownTest(test=test)
         case symbol:
             ran = _ran(run.codes, found=found)
-            opened = FrozenOrderedSet(_data_opened(run.opened, found=found))
+            opened = FrozenOrderedSet.of(_data_opened(run.opened, found=found))
             return CaseRecording(
                 test=test,
                 case=run.case,
@@ -3607,7 +3611,9 @@ def _module(
             return UnknownModule(path=path)
         case module, symbol:
             ran = _ran(module.codes, found=found)
-            opened = FrozenOrderedSet(_data_opened(module.opened, found=found))
+            opened = FrozenOrderedSet.of(
+                _data_opened(module.opened, found=found)
+            )
             return ModuleRecording(
                 path=path,
                 body=body_of(symbol),
@@ -3635,26 +3641,26 @@ def _recording(
     modules = (each for each in runs.modules if each.path == test)
     match _module(next(modules, None), path=path, found=found):
         case UnknownModule() as unknown:
-            return FrozenList((unknown,))
+            return FrozenList(unknown)
         case module:
             pass
-    cases = FrozenList(
+    cases = FrozenList.of(
         _case(run, path=path, found=found)
         for run in runs.cases
         if run.path == test
     )
-    return FrozenList((
+    return FrozenList(
         Recording(
             test=path,
             content=content,
             commit=found.commit,
             module=module,
-            cases=FrozenList(
+            cases=FrozenList.of(
                 each for each in cases if isinstance(each, CaseRecording)
             ),
         ),
         *(each for each in cases if not isinstance(each, CaseRecording)),
-    ))
+    )
 
 
 def recorded(librarian: Librarian, *, runs: SessionRuns) -> RunRecordings:
@@ -3666,15 +3672,15 @@ def recorded(librarian: Librarian, *, runs: SessionRuns) -> RunRecordings:
         case head:
             commit = Commit(head)
     checkout = librarian.checkout
-    codes = FrozenList((
+    codes = FrozenList(
         *(code for each in runs.modules for code in each.codes),
         *(code for each in runs.cases for code in each.codes),
-    ))
-    sources = FrozenOrderedDict(_sources(checkout, codes=codes))
-    tests = FrozenOrderedSet(each.path for each in runs.cases)
-    symbols = FrozenList(
+    )
+    sources = FrozenOrderedDict.of_pairs(_sources(checkout, codes=codes))
+    tests = FrozenOrderedSet.of(each.path for each in runs.cases)
+    symbols = FrozenList.of(
         symbol
-        for path in FrozenOrderedSet(sources.values())
+        for path in FrozenOrderedSet.of(sources.values())
         for symbol in librarian.symbols(str(path))
     )
     held = declared(symbols)
@@ -3685,24 +3691,26 @@ def recorded(librarian: Librarian, *, runs: SessionRuns) -> RunRecordings:
             (path for each in runs.cases for path in each.opened),
         ),
     )
-    data = FrozenOrderedDict(input_data)
+    data = FrozenOrderedDict.of_pairs(input_data)
     found = Recorded(
         commit=commit,
         started=started(held, starts=_starts(codes, sources=sources)),
-        symbols=FrozenOrderedDict((symbol.id, symbol) for symbol in symbols),
+        symbols=FrozenOrderedDict.of_pairs(
+            (symbol.id, symbol) for symbol in symbols
+        ),
         sources=sources,
         data=data,
     )
-    results = FrozenList(
+    results = FrozenList.of(
         each
         for test in tests
         for each in _recording(librarian, test=test, runs=runs, found=found)
     )
     return RunRecordings(
-        recordings=FrozenList(
+        recordings=FrozenList.of(
             each for each in results if isinstance(each, Recording)
         ),
-        unrecorded=FrozenList(
+        unrecorded=FrozenList.of(
             each for each in results if not isinstance(each, Recording)
         ),
     )

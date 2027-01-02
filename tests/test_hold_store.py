@@ -59,8 +59,8 @@ STORED_TERMS: Final = '{"edits":[{"target":{"kind":"function","id":"billing.py::
 
 
 def _snapshot() -> Snapshot:
-    tree = file_tree(FrozenList((BILLING_PY,)))
-    found = FrozenList(extract(BILLING_PY, source=BILLING.encode()).values())
+    tree = file_tree(FrozenList(BILLING_PY))
+    found = FrozenList.of(extract(BILLING_PY, source=BILLING.encode()).values())
     imports = import_graph(FrozenList(), tree=tree)
     return Snapshot(
         tree=tree,
@@ -69,7 +69,7 @@ def _snapshot() -> Snapshot:
             symbols=found,
             edges=FrozenList(),
         ),
-        files=FrozenOrderedDict(((BILLING_PY, regular("billing")),)),
+        files=FrozenOrderedDict((BILLING_PY, regular("billing"))),
         pins=PINS,
     )
 
@@ -128,7 +128,7 @@ def _later(store: HoldStore, clock: FakeClock, seconds: float) -> HoldStore:
 def _notify(store: HoldStore, text: str) -> int:
     def plan(live: OrderedSequence[Held]) -> Drift:
         return Drift(
-            messages=FrozenList(
+            messages=FrozenList.of(
                 Message(hold=held.id, agent=held.agent, text=text)
                 for held in live
             ),
@@ -140,7 +140,7 @@ def _notify(store: HoldStore, text: str) -> int:
 
 def _stored_notices(path: Path) -> FrozenList[tuple[int]]:
     with closing(connect(path, isolation_level=None)) as db:
-        return FrozenList[tuple[int]](
+        return FrozenList[tuple[int]].of(
             db.execute("SELECT id FROM notices").fetchall()
         )
 
@@ -180,14 +180,14 @@ def test_a_signature_hold_covers_a_body_write(store: HoldStore) -> None:
 
 
 def _described(result: ClaimResult) -> FrozenList[str]:
-    return FrozenList(map(describe, result.conflicts))
+    return FrozenList.of(map(describe, result.conflicts))
 
 
 def test_a_file_body_write_holds_every_symbol_in_it(store: HoldStore) -> None:
     assert _claim(store, "a", Aspect.BODY, WHOLE).ok
-    assert _described(_claim(store, "b", Aspect.BODY, TOTAL)) == FrozenList((
-        f"{TOTAL}: you write its body, a writes its body",
-    ))
+    assert _described(_claim(store, "b", Aspect.BODY, TOTAL)) == FrozenList(
+        f"{TOTAL}: you write its body, a writes its body"
+    )
 
 
 def test_a_file_write_is_refused_while_a_symbol_in_it_is_held(
@@ -195,7 +195,7 @@ def test_a_file_write_is_refused_while_a_symbol_in_it_is_held(
 ) -> None:
     assert _claim(store, "b", Aspect.BODY, TOTAL).ok
     assert _described(_claim(store, "a", Aspect.SIGNATURE, WHOLE)) == (
-        FrozenList((f"{TOTAL}: you write its signature, b writes its body",))
+        FrozenList(f"{TOTAL}: you write its signature, b writes its body")
     )
 
 
@@ -205,10 +205,10 @@ def test_a_file_members_write_clashes_only_with_the_module(
     assert _claim(store, "a", Aspect.MEMBERS, WHOLE).ok
     assert _claim(store, "b", Aspect.SIGNATURE, TOTAL).ok
     assert _described(_claim(store, "c", Aspect.SIGNATURE, WHOLE)) == (
-        FrozenList((
+        FrozenList(
             f"{WHOLE}: you write its signature, a writes its members",
             f"{TOTAL}: you write its signature, b writes its signature",
-        ))
+        )
     )
 
 
@@ -227,7 +227,7 @@ def test_renew_skips_the_holds_it_is_not_asked_to_renew(
 ) -> None:
     assert _claim(store, "a", Aspect.BODY, TOTAL).ok
     assert _claim(store, "a", Aspect.BODY, VAT).ok
-    kept = FrozenList(held.id for held in store.holds_for(A))[:1]
+    kept = FrozenList.of(held.id for held in store.holds_for(A))[:1]
     later = _later(store, clock, 500)
 
     def renewable(held: Held) -> bool:
@@ -264,7 +264,7 @@ def test_release_drops_the_named_symbols_then_the_rest(
     assert _claim(store, "a", Aspect.BODY, TOTAL, VAT).ok
     assert _claim(store, "a", Aspect.BODY, reads=(INVOICE,)).ok
     named = partial(
-        released, symbols=FrozenOrderedSet((TOTAL,)), snapshot=SNAPSHOT
+        released, symbols=FrozenOrderedSet(TOTAL), snapshot=SNAPSHOT
     )
     assert store.release(A, revise=named) == 1
     assert [
@@ -294,7 +294,7 @@ def test_a_hold_stores_its_terms_as_tagged_json(store: HoldStore) -> None:
     )
 
 
-@pytest.mark.parametrize("intent", FrozenList((Auto(), Stated(text="tidy"))))
+@pytest.mark.parametrize("intent", FrozenList(Auto(), Stated(text="tidy")))
 def test_a_hold_reads_back_its_intent(store: HoldStore, intent: Intent) -> None:
     assert _claim(store, "a", Aspect.BODY, TOTAL, intent=intent).ok
     [held] = store.active()
@@ -320,10 +320,10 @@ def test_a_hold_on_a_setting_reads_back_as_that_setting(
     ruff = symbol("pyproject.toml::tool.ruff")
     assert _claim(store, "a", Aspect.BODY, ruff, reads=(ruff,)).ok
     [held] = store.active()
-    assert FrozenList(reading.target for reading in held.terms.reads) == (
+    assert FrozenList.of(reading.target for reading in held.terms.reads) == (
         subject_of(ruff),
     )
-    assert FrozenList(edit.target for edit in held.terms.edits) == (
+    assert FrozenList.of(edit.target for edit in held.terms.edits) == (
         subject_of(ruff),
     )
 
@@ -333,7 +333,7 @@ LANE: Final = Subagent(session=SessionId("s"), agent="x")
 
 @pytest.mark.parametrize(
     "holder",
-    FrozenList((LANE, Named(name=AgentName("s/x"), session=SessionId("s")))),
+    FrozenList(LANE, Named(name=AgentName("s/x"), session=SessionId("s"))),
 )
 def test_a_hold_keeps_its_agents_session(
     store: HoldStore,

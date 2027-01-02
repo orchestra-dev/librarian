@@ -118,7 +118,9 @@ def _decoded(
     return Ok(
         _Selected(
             meta=replace(wire.meta, commit=request.commit),
-            dependencies=FrozenList(each.indexed for each in wire.dependencies),
+            dependencies=FrozenList.of(
+                each.indexed for each in wire.dependencies
+            ),
         )
     )
 

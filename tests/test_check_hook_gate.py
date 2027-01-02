@@ -22,7 +22,7 @@ from tests import hook_paths
 from tests.calls import call
 from tests.fakes import FakeApplication, FakeOpener
 
-AS_A: Final = FrozenOrderedDict[str, str]((("LIBRARIAN_AGENT", "a"),))
+AS_A: Final = FrozenOrderedDict[str, str](("LIBRARIAN_AGENT", "a"))
 
 
 OLD: Final = "sum(i.price"
@@ -41,19 +41,19 @@ REFUSED: Final = Decision(
 
 def _payload(repo: Path) -> StringIO:
     encoded = dumps(
-        FrozenOrderedDict((
+        FrozenOrderedDict(
             ("session_id", "s"),
             ("cwd", str(repo)),
             ("tool_name", EDIT),
             (
                 "tool_input",
-                FrozenOrderedDict((
+                FrozenOrderedDict(
                     ("file_path", str(repo / "billing.py")),
                     ("old_string", OLD),
                     ("new_string", NEW),
-                )),
+                ),
             ),
-        )),
+        ),
         default=dict,
     )
     return StringIO(encoded)
@@ -73,8 +73,8 @@ def test_hook_asks_the_application_and_allows(tmp_path: Path) -> None:
         )
         == ALLOWED
     )
-    assert opener.opened == FrozenList((call("open", tmp_path, AS_A),))
-    assert application.log.calls == FrozenList((
+    assert opener.opened == FrozenList(call("open", tmp_path, AS_A))
+    assert application.log.calls == FrozenList(
         call(
             "check_write",
             WriteRequest(
@@ -87,8 +87,8 @@ def test_hook_asks_the_application_and_allows(tmp_path: Path) -> None:
                     new_string=NEW,
                 ),
             ),
-        ),
-    ))
+        )
+    )
     assert not err.getvalue()
 
 
@@ -130,13 +130,13 @@ def test_hook_blocks_an_edit_without_an_agent_or_a_session() -> None:
     opener = FakeOpener(application=FakeApplication())
     err = StringIO()
     encoded = dumps(
-        FrozenOrderedDict((
+        FrozenOrderedDict(
             ("tool_name", WRITE),
             (
                 "tool_input",
-                FrozenOrderedDict((("file_path", "/repo/a.py"),)),
+                FrozenOrderedDict(("file_path", "/repo/a.py")),
             ),
-        )),
+        ),
         default=dict,
     )
     payload = StringIO(encoded)
@@ -157,10 +157,10 @@ def test_hook_blocks_an_edit_without_an_agent_or_a_session() -> None:
 def test_hook_ignores_other_tools() -> None:
     opener = FakeOpener(application=FakeApplication())
     encoded = dumps(
-        FrozenOrderedDict((
+        FrozenOrderedDict(
             ("tool_name", "Bash"),
-            ("tool_input", FrozenOrderedDict((("command", "ls"),))),
-        )),
+            ("tool_input", FrozenOrderedDict(("command", "ls"))),
+        ),
         default=dict,
     )
     payload = StringIO(encoded)
@@ -198,16 +198,15 @@ def test_hook_judges_relative_paths_from_the_working_directory(
     application = FakeApplication()
     opener = FakeOpener(application=application)
     encoded = dumps(
-        FrozenOrderedDict((
+        FrozenOrderedDict(
             ("tool_name", WRITE),
             (
                 "tool_input",
-                FrozenOrderedDict((
-                    ("file_path", "billing.py"),
-                    ("content", "x = 1\n"),
-                )),
+                FrozenOrderedDict(
+                    ("file_path", "billing.py"), ("content", "x = 1\n")
+                ),
             ),
-        )),
+        ),
         default=dict,
     )
     payload = StringIO(encoded)
@@ -225,7 +224,7 @@ def test_hook_judges_relative_paths_from_the_working_directory(
         )
         == ALLOWED
     )
-    assert opener.opened == FrozenList((call("open", tmp_path, AS_A),))
+    assert opener.opened == FrozenList(call("open", tmp_path, AS_A))
     [checked] = application.log.calls
     [request] = checked.arguments
     assert isinstance(request, WriteRequest)

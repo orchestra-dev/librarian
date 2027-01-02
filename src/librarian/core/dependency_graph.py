@@ -193,10 +193,10 @@ class DependencyGraph:
     by_input: FrozenOrderedDict[Node, FrozenList[Dependency]]
 
     def inputs(self, node: Node) -> OrderedSet[Dependency]:
-        return FrozenOrderedSet(self.by_consumer.get(node, ()))
+        return FrozenOrderedSet.of(self.by_consumer.get(node, ()))
 
     def consumers(self, node: Node) -> OrderedSet[Dependency]:
-        return FrozenOrderedSet(self.by_input.get(node, ()))
+        return FrozenOrderedSet.of(self.by_input.get(node, ()))
 
     def walk(
         self,
@@ -208,8 +208,8 @@ class DependencyGraph:
             self.by_consumer if direction is Direction.INPUTS else self.by_input
         )
         initial = _Walk(
-            seen=FrozenOrderedSet((start,)),
-            edges=FrozenOrderedSet(index.get(start, ())),
+            seen=FrozenOrderedSet(start),
+            edges=FrozenOrderedSet.of(index.get(start, ())),
         )
         input_repeat = repeat(index, len(index))
         steps = accumulate(
@@ -240,7 +240,7 @@ def _advance(
     direction: Direction,
 ) -> _Walk:
     new = (
-        FrozenOrderedSet(
+        FrozenOrderedSet.of(
             edge.input if direction is Direction.INPUTS else edge.consumer
             for edge in step.edges
         )
@@ -248,7 +248,7 @@ def _advance(
     )
     return _Walk(
         seen=step.seen | new,
-        edges=FrozenOrderedSet(
+        edges=FrozenOrderedSet.of(
             edge for node in new for edge in index.get(node, ())
         ),
     )
@@ -540,7 +540,7 @@ def _observed(recording: Recording) -> Iterator[Dependency]:
 
 
 def _held(holds: Iterable[Hold], *, snapshot: Snapshot) -> Iterator[Dependency]:
-    held = FrozenList(holds)
+    held = FrozenList.of(holds)
     reads = read_facts(
         (read for hold in held for read in hold.claim.reads), snapshot=snapshot
     )
@@ -581,7 +581,7 @@ def locations(nodes: Iterable[Node]) -> Iterator[Dependency]:
             relationship=DependencyKind.LOCATED_IN,
             evidence=Source.LOCATION,
         )
-        for node in FrozenOrderedSet(nodes)
+        for node in FrozenOrderedSet.of(nodes)
         if isinstance(node, SymbolId | Setting)
     )
 
@@ -612,7 +612,7 @@ def _relationships(
         if annotations.holds
         else (),
     )
-    return FrozenOrderedSet(combined_check_edges)
+    return FrozenOrderedSet.of(combined_check_edges)
 
 
 def _consumer(edge: Dependency) -> Node:
@@ -648,7 +648,7 @@ def planned_graph(
             (node for edge in edges for node in (edge.consumer, edge.input)),
         )
     )
-    relationships = FrozenOrderedSet(chain(edges, located))
+    relationships = FrozenOrderedSet.of(chain(edges, located))
     products = static.declarations.products
     return DependencyGraph(
         context=static.pins,

@@ -42,7 +42,7 @@ TEST_PATH: Final = re.compile(
     r"(^|/)(tests?|__tests__|spec|specs)/|(^|/)(test_[^/]*\.py|[^/]*_test\.(py|go|rs)|[^/]*\.(test|spec)\.[cm]?[jt]sx?)$"
 )
 TEST_PREFIXES: Final = ("test_", "Test")
-TEST_MODULES: Final = FrozenOrderedSet(("tests", "test"))
+TEST_MODULES: Final = FrozenOrderedSet("tests", "test")
 
 
 @final
@@ -104,16 +104,16 @@ def edges_to(
         for use in names
         if use.src != symbol_id
     )
-    candidates = FrozenList(chain(scip, by_name))
-    first = FrozenOrderedDict(
+    candidates = FrozenList.of(chain(scip, by_name))
+    first = FrozenOrderedDict.of_pairs(
         ((edge.src, edge.kind), edge) for edge in reversed(candidates)
     )
-    preferred = FrozenList(first.values())
+    preferred = FrozenList.of(first.values())
     return of_kinds(preferred, kinds=kinds)
 
 
 def name_edges(links: OrderedSequence[NameLink]) -> OrderedSequence[Edge]:
-    return FrozenList(
+    return FrozenList.of(
         Edge(
             src=link.src,
             dst=link.target.id,
@@ -133,7 +133,9 @@ def edges_from_names(
     kinds: OrderedSequence[EdgeKind] | None,
 ) -> FrozenList[Edge]:
     input_name_edges = name_edges(
-        FrozenList(NameLink(src=symbol_id, target=target) for target in targets)
+        FrozenList.of(
+            NameLink(src=symbol_id, target=target) for target in targets
+        )
     )
     return of_kinds(
         input_name_edges,
@@ -142,12 +144,12 @@ def edges_from_names(
 
 
 def start_walk(seeds: OrderedSequence[SymbolId], *, depth: int | None) -> Walk:
-    start = FrozenOrderedSet(seeds)
+    start = FrozenOrderedSet.of(seeds)
     frontier = start if depth is None or depth > 0 else FrozenOrderedSet()
     return Walk(
         reached=FrozenOrderedDict(),
         seen=start,
-        frontier=FrozenList(frontier),
+        frontier=FrozenList.of(frontier),
         distance=0,
     )
 
@@ -158,14 +160,14 @@ def step(
     users: Iterable[SymbolId],
     depth: int | None,
 ) -> Walk:
-    new = FrozenOrderedSet(user for user in users if user not in walk.seen)
+    new = FrozenOrderedSet.of(user for user in users if user not in walk.seen)
     distance = walk.distance + 1
     expand = depth is None or distance < depth
     return Walk(
         reached=walk.reached
-        | FrozenOrderedDict((sid, distance) for sid in new),
+        | FrozenOrderedDict.of_pairs((sid, distance) for sid in new),
         seen=walk.seen | new,
-        frontier=FrozenList(new if expand else ()),
+        frontier=FrozenList.of(new if expand else ()),
         distance=distance,
     )
 
@@ -173,7 +175,7 @@ def step(
 def _scopes(symbol_id: SymbolId) -> FrozenList[str]:
     match symbol_id.qualname.parts:
         case [*scopes, _]:
-            return FrozenList(scopes)
+            return FrozenList.of(scopes)
         case _:
             return FrozenList()
 
@@ -228,7 +230,7 @@ def nearest_first(
     reach: OrderedMapping[SymbolId, int],
 ) -> FrozenList[tuple[SymbolId, int]]:
     ordered_items = sorted(reach.items(), key=_distance_first)
-    return FrozenList(ordered_items)
+    return FrozenList.of(ordered_items)
 
 
 def import_rows(
@@ -260,7 +262,7 @@ def file_imports(
     )
     external = (use for use in imports if use.target != str(use.owner.path))
     ordered = sorted(
-        FrozenOrderedSet((*imported, *external)),
+        FrozenOrderedSet(*imported, *external),
         key=attrgetter("owner", "target", "deferred", "member"),
     )
-    return FrozenList(ordered)
+    return FrozenList.of(ordered)

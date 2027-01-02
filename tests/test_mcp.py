@@ -30,32 +30,28 @@ TOTAL: Final = "billing.py::total"
 NAMED_A: Final = Named(name=AgentName("a"))
 START: Final = Path("/home/lane")
 OUTSIDE: Final = "librarian works inside a git repository"
-CALLS: Final = FrozenList[tuple[str, OrderedMapping[str, object]]]((
+CALLS: Final = FrozenList[tuple[str, OrderedMapping[str, object]]](
     (
         "claim",
         FrozenOrderedDict((
-            (
-                "reads",
-                raised(
-                    Json.parse(
-                        f'[{{"symbol": "{TOTAL}", "aspect": "signature"}}]'
-                    )
-                ),
+            "reads",
+            raised(
+                Json.parse(f'[{{"symbol": "{TOTAL}", "aspect": "signature"}}]')
             ),
         )),
     ),
-    ("who_owns", FrozenOrderedDict((("target", TOTAL),))),
+    ("who_owns", FrozenOrderedDict(("target", TOTAL))),
     ("my_holds", FrozenOrderedDict()),
     ("renew", FrozenOrderedDict()),
-    ("dependents", FrozenOrderedDict((("symbol", TOTAL),))),
-    ("dependencies", FrozenOrderedDict((("symbol", TOTAL),))),
-    ("impact", FrozenOrderedDict((("symbols", FrozenList((TOTAL,))),))),
-    ("symbols", FrozenOrderedDict((("path", "billing.py"),))),
-    ("preview", FrozenOrderedDict((("path", "billing.py"),))),
+    ("dependents", FrozenOrderedDict(("symbol", TOTAL))),
+    ("dependencies", FrozenOrderedDict(("symbol", TOTAL))),
+    ("impact", FrozenOrderedDict(("symbols", FrozenList(TOTAL)))),
+    ("symbols", FrozenOrderedDict(("path", "billing.py"))),
+    ("preview", FrozenOrderedDict(("path", "billing.py"))),
     ("notices", FrozenOrderedDict()),
     ("release", FrozenOrderedDict()),
-))
-REACHED: Final = FrozenList((
+)
+REACHED: Final = FrozenList(
     "claim",
     "relative",
     "who_owns",
@@ -70,7 +66,7 @@ REACHED: Final = FrozenList((
     "diff",
     "notices",
     "release",
-))
+)
 
 
 def _server(
@@ -85,7 +81,7 @@ def _server(
 
 
 def _at(*found: tuple[Path, FakeApplication]) -> FakeWorktrees:
-    return FakeWorktrees(found=FrozenOrderedDict(found))
+    return FakeWorktrees(found=FrozenOrderedDict.of_pairs(found))
 
 
 async def _call(server: MCPServer, name: str, **arguments: object) -> None:
@@ -104,7 +100,8 @@ def test_every_tool_reaches_the_application_through_the_server(
 
     run(scenario())
     assert (
-        FrozenList(found.method for found in application.log.calls) == REACHED
+        FrozenList.of(found.method for found in application.log.calls)
+        == REACHED
     )
 
 
@@ -120,7 +117,7 @@ def test_a_read_without_an_aspect_is_refused_before_claiming(
 
 
 def _meta(tool_use: str) -> RequestParamsMeta:
-    return RequestParamsMeta(**FrozenOrderedDict(((TOOL_USE, tool_use),)))
+    return RequestParamsMeta(**FrozenOrderedDict((TOOL_USE, tool_use)))
 
 
 def test_a_tool_acts_for_the_caller_its_hook_recorded(
@@ -146,10 +143,9 @@ def test_a_tool_acts_for_the_caller_its_hook_recorded(
             _ = await client.call_tool("my_holds", meta=_meta("toolu_2"))
 
     run(scenario())
-    assert application.log.calls == FrozenList((
-        call("held", AgentName("s/x")),
-        call("held", AgentName("s")),
-    ))
+    assert application.log.calls == FrozenList(
+        call("held", AgentName("s/x")), call("held", AgentName("s"))
+    )
 
 
 def test_a_recorded_caller_acts_in_the_worktree_holding_its_folder(
@@ -172,14 +168,14 @@ def test_a_recorded_caller_acts_in_the_worktree_holding_its_folder(
                 client,
                 "claim",
                 meta=_meta("toolu_1"),
-                writes=FrozenList((AspectView(symbol=TOTAL, aspect="body"),)),
+                writes=FrozenList(AspectView(symbol=TOTAL, aspect="body")),
             )
 
     run(scenario())
-    assert worktrees.log.calls == FrozenList((
-        call("worktree", Path("/repo/wb/src")),
-    ))
-    assert FrozenList(found.method for found in wb.log.calls) == ("claim",)
+    assert worktrees.log.calls == FrozenList(
+        call("worktree", Path("/repo/wb/src"))
+    )
+    assert FrozenList.of(found.method for found in wb.log.calls) == ("claim",)
     assert not application.log.calls
 
 

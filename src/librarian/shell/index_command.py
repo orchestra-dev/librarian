@@ -13,12 +13,6 @@ RETRY: Final = "--retry"
 
 def arguments(request: Analysis) -> FrozenList[str]:
     mode = RETRY if request.trigger is IndexTrigger.RETRY_FAILED else FOREGROUND
-    return FrozenList((
-        executable,
-        "-I",
-        "-B",
-        "-m",
-        REBUILD,
-        mode,
-        str(request.root),
-    ))
+    return FrozenList(
+        executable, "-I", "-B", "-m", REBUILD, mode, str(request.root)
+    )

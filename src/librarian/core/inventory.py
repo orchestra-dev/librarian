@@ -97,17 +97,17 @@ def assess_inventory(
                 status=InventoryStatus.OUTDATED, invocation=inventory.invocation
             )
         )
-    functions = FrozenOrderedSet(
+    functions = FrozenOrderedSet.of(
         symbol.id for symbol in symbols if isinstance(symbol, Function)
     )
-    cases = FrozenList(
+    cases = FrozenList.of(
         (case.test, case.node)
         for case in inventory.cases
         if case.test is not None and case.test in functions
     )
     unmapped = len(inventory.cases) - len(cases)
-    units = FrozenOrderedDict(
-        (test, FrozenList(node for _, node in rows))
+    units = FrozenOrderedDict.of_pairs(
+        (test, FrozenList.of(node for _, node in rows))
         for test, rows in (cases ^ grouped(by=_test)).items()
     )
     status = (

@@ -159,17 +159,16 @@ class EditSources:
 
 
 def edit_sources(terms: Terms, *, live: Iterable[Held]) -> EditSources:
-    edits = FrozenList((
-        *terms.edits,
-        *(edit for held in live for edit in held.terms.edits),
-    ))
+    edits = FrozenList(
+        *terms.edits, *(edit for held in live for edit in held.terms.edits)
+    )
     return EditSources(
-        symbols=FrozenOrderedSet(
+        symbols=FrozenOrderedSet.of(
             edit.target.id
             for edit in edits
             if not isinstance(edit.target, Module | Setting)
         ),
-        modules=FrozenOrderedSet(
+        modules=FrozenOrderedSet.of(
             edit.target.path
             for edit in edits
             if isinstance(edit.target, Module)
@@ -354,10 +353,10 @@ class ClaimRequest:
             item.symbol.path for item in self.writes if item.symbol.rust_macro
         )
         return EditSources(
-            symbols=FrozenOrderedSet(
+            symbols=FrozenOrderedSet.of(
                 item.symbol for item in (*self.writes, *self.reads)
             ),
-            modules=FrozenOrderedSet((*modules, *members, *macro_files)),
+            modules=FrozenOrderedSet(*modules, *members, *macro_files),
         )
 
     @do
@@ -369,7 +368,7 @@ class ClaimRequest:
         )
         bodies = (Edit(target=scope, aspect=Aspect.BODY) for scope in scopes)
         return Terms(
-            edits=FrozenOrderedSet((*edits, *bodies)),
+            edits=FrozenOrderedSet(*edits, *bodies),
             reads=reads,
             intent=self.intent,
         )
@@ -389,24 +388,24 @@ def _written(edit: Edit) -> Selection:
     match edit.target, edit.aspect:
         case Module(), Aspect.BODY | Aspect.SIGNATURE:
             module = _selection(edit.target)
-            return Union(parts=FrozenList((module, Defines(of=module))))
+            return Union(parts=FrozenList(module, Defines(of=module)))
         case _:
             return _selection(edit.target)
 
 
 def claim_of(agent: AgentName, *, terms: Terms, tree: FileTree) -> Claim:
-    writes = FrozenList(
+    writes = FrozenList.of(
         Write(selection=_written(edit), aspect=edit.aspect)
         for edit in terms.edits
     )
     claim = agent_claim(
         Agent(name=agent), writes=writes, intent=terms.intent, tree=tree
     )
-    aspects = FrozenOrderedSet(reading.aspect for reading in terms.reads)
-    reads = FrozenList(
+    aspects = FrozenOrderedSet.of(reading.aspect for reading in terms.reads)
+    reads = FrozenList.of(
         Read(
             selection=Union(
-                parts=FrozenList(
+                parts=FrozenList.of(
                     _selection(reading.target)
                     for reading in terms.reads
                     if reading.aspect is aspect
@@ -431,17 +430,15 @@ def hold_of(held: Held, *, tree: FileTree) -> Hold:
 def _aspects(symbol: Symbol) -> FrozenOrderedSet[Aspect]:
     match symbol:
         case Class():
-            return FrozenOrderedSet((
-                Aspect.BODY,
-                Aspect.SIGNATURE,
-                Aspect.MEMBERS,
-            ))
+            return FrozenOrderedSet(
+                Aspect.BODY, Aspect.SIGNATURE, Aspect.MEMBERS
+            )
         case Function() | Constant():
-            return FrozenOrderedSet((Aspect.BODY, Aspect.SIGNATURE))
+            return FrozenOrderedSet(Aspect.BODY, Aspect.SIGNATURE)
         case Contract() | Alias():
-            return FrozenOrderedSet((Aspect.SIGNATURE,))
+            return FrozenOrderedSet(Aspect.SIGNATURE)
         case TopLevel() | File():
-            return FrozenOrderedSet((Aspect.BODY,))
+            return FrozenOrderedSet(Aspect.BODY)
         case _:
             assert_never(symbol)
 
@@ -498,7 +495,7 @@ def _subjects(
     snapshot: ReadScope,
 ) -> OrderedMapping[Hold, ClaimSubjects]:
     tree, graph = snapshot.tree, snapshot.graph
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (hold, claim_subjects(hold.claim, tree=tree, graph=graph))
         for hold in (hold_of(held, tree=tree) for held in live)
     )
@@ -517,7 +514,7 @@ def _against(
         ),
         holds=holds,
     )
-    return FrozenList(input_conflicts)
+    return FrozenList.of(input_conflicts)
 
 
 def check_commit(
@@ -557,17 +554,17 @@ def _granted(
     if refused is not None:
         return ClaimPlan(grant=None, conflicts=FrozenList(), error=str(refused))
     holds = _subjects(live, snapshot=snapshot)
-    mine = FrozenOrderedSet(
+    mine = FrozenOrderedSet.of(
         write
         for hold, subjects in holds.items()
         if hold.claim.holder.name == agent
         for write in subjects.writes
     )
-    pending = FrozenOrderedSet(
+    pending = FrozenOrderedSet.of(
         edit for edit in terms.edits if not _covered(edit, mine=mine)
     )
     protected = _protected(terms.edits, pending=pending)
-    asked = replace(terms, edits=FrozenOrderedSet(protected))
+    asked = replace(terms, edits=FrozenOrderedSet.of(protected))
     if not asked.size:
         return ClaimPlan(grant=None, conflicts=FrozenList(), error=None)
     claim = claim_of(agent, terms=asked, tree=snapshot.tree)
@@ -609,10 +606,10 @@ def _protected(
 ) -> Iterator[Edit]:
     if edits == pending or not pending:
         return iter(pending)
-    scopes = FrozenOrderedSet(_scopes(edits))
+    scopes = FrozenOrderedSet.of(_scopes(edits))
     if not scopes:
         return iter(pending)
-    needed = FrozenOrderedSet(_scopes(pending))
+    needed = FrozenOrderedSet.of(_scopes(pending))
 
     def keep(edit: Edit) -> bool:
         subject = target_subject(edit.target)
@@ -629,16 +626,16 @@ def released(
     symbols: OrderedSet[SymbolId],
     snapshot: Snapshot,
 ) -> Held | None:
-    subjects = FrozenOrderedSet(map(subject_of, symbols))
+    subjects = FrozenOrderedSet.of(map(subject_of, symbols))
     edits = held.terms.edits
-    pending = FrozenOrderedSet(
+    pending = FrozenOrderedSet.of(
         edit for edit in edits if target_subject(edit.target) not in subjects
     )
     protected = _protected(edits, pending=pending)
     terms = replace(
         held.terms,
-        edits=FrozenOrderedSet(protected),
-        reads=FrozenList(
+        edits=FrozenOrderedSet.of(protected),
+        reads=FrozenList.of(
             reading
             for reading in held.terms.reads
             if target_subject(reading.target) not in subjects
@@ -700,7 +697,7 @@ def touching(
     live: OrderedSequence[Held],
     snapshot: Snapshot,
 ) -> OrderedSequence[Held]:
-    return FrozenList(
+    return FrozenList.of(
         held
         for held in live
         if _touches(

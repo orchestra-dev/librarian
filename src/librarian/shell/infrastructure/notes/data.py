@@ -88,7 +88,7 @@ def found_notes(
     if tree is None:
         return
     heads = (
-        FrozenList((about[:FANOUT], about[FANOUT:]) for about in abouts)
+        FrozenList.of((about[:FANOUT], about[FANOUT:]) for about in abouts)
         ^ related()
     )
     for head, rests in heads.items():
@@ -121,7 +121,7 @@ def notes_tree(
         else repository.TreeBuilder()
     )
     buckets = (
-        FrozenList(
+        FrozenList.of(
             (about[:FANOUT], (about[FANOUT:], blob))
             for about, blob in blobs.items()
         )
@@ -147,7 +147,9 @@ def _bucket(
         previous is not None and _branched(previous)
     ):
         return notes_tree(
-            repository, blobs=FrozenOrderedDict(entries), previous=previous
+            repository,
+            blobs=FrozenOrderedDict.of_pairs(entries),
+            previous=previous,
         )
     bucket = (
         repository.TreeBuilder(previous)

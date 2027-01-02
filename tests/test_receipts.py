@@ -11,11 +11,11 @@ from librarian.shell.execution import Runs, collect, record
 CHECKOUT: Final = Checkout(commit="commit", tree="tree", index="index")
 FIRST: Final = Step(project="part", stage="fast")
 LAST: Final = Step(project="part", stage="slow")
-BOTH: Final = FrozenList((FIRST, LAST))
+BOTH: Final = FrozenList(FIRST, LAST)
 
 
 def _fresh(*names: str) -> Coverage:
-    return Coverage(executions=FrozenList(names))
+    return Coverage(executions=FrozenList.of(names))
 
 
 def _runs(folder: Path) -> Runs:
@@ -50,7 +50,7 @@ def test_only_the_current_run_can_install_or_reuse_a_receipt(
     assert runs.accepted() is None
 
 
-@pytest.mark.parametrize("field", FrozenList(("commit", "tree", "index")))
+@pytest.mark.parametrize("field", FrozenList("commit", "tree", "index"))
 def test_each_checkout_projection_must_stay_fixed(
     tmp_path: Path,
     field: str,
@@ -186,7 +186,7 @@ def test_several_new_runs_cannot_revive_a_superseded_step(
 
 
 def test_a_mixed_receipt_depends_on_reusable_work_in_other_stages() -> None:
-    reusable = Coverage(bindings=FrozenList(("lint",)))
+    reusable = Coverage(bindings=FrozenList("lint"))
     fresh = _fresh("pytest")
     assert coverage((reusable,)) == Coverage()
     assert coverage((reusable, fresh)) == coverage((fresh, reusable))

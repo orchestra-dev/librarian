@@ -49,20 +49,20 @@ NAMED: Final = MapRelationship(
 )
 CHANGED: Final = CodeMap(
     base="main",
-    symbols=FrozenList((TOTAL, TEST)),
-    relationships=FrozenList((CALL, NAMED)),
-    changes=FrozenList((
-        SignatureChanged(symbol_id=TOTAL.id, parent=symbol("a/b.py::")),
-    )),
-    impact=Impact(
-        reach=FrozenOrderedDict(((TEST.id, 1),)),
-        candidates=FrozenList((TEST.id,)),
+    symbols=FrozenList(TOTAL, TEST),
+    relationships=FrozenList(CALL, NAMED),
+    changes=FrozenList(
+        SignatureChanged(symbol_id=TOTAL.id, parent=symbol("a/b.py::"))
     ),
-    candidates=FrozenOrderedSet((TEST.id,)),
+    impact=Impact(
+        reach=FrozenOrderedDict((TEST.id, 1)),
+        candidates=FrozenList(TEST.id),
+    ),
+    candidates=FrozenOrderedSet(TEST.id),
 )
 PLAIN: Final = CodeMap(
     base=None,
-    symbols=FrozenList((TOTAL,)),
+    symbols=FrozenList(TOTAL),
     changes=FrozenList(),
     impact=Impact(reach=FrozenOrderedDict()),
 )
@@ -76,22 +76,22 @@ def test_map_order_compares_full_file_names_before_qualified_names() -> None:
 
 
 def test_files_are_grouped_under_each_of_their_directories() -> None:
-    files = FrozenOrderedSet((repo_path("a/b/c.py"), repo_path("d.py")))
-    assert groups(files) == FrozenList((
+    files = FrozenOrderedSet(repo_path("a/b/c.py"), repo_path("d.py"))
+    assert groups(files) == FrozenList(
         MapGroup(id=MapGroupId("a"), name="a", parent=None),
         MapGroup(id=MapGroupId("a/b"), name="b", parent=MapGroupId("a")),
         MapGroup(
             id=MapGroupId("a/b/c.py"), name="c.py", parent=MapGroupId("a/b")
         ),
         MapGroup(id=MapGroupId("d.py"), name="d.py", parent=None),
-    ))
+    )
 
 
 def test_file_groups_keep_the_first_appearance_of_each_file() -> None:
     other = function_named("tests/t.py::test_quote")
-    revised_changed = replace(CHANGED, symbols=FrozenList((TEST, TOTAL, other)))
+    revised_changed = replace(CHANGED, symbols=FrozenList(TEST, TOTAL, other))
     data = map_data(revised_changed)
-    assert FrozenList(group.id for group in data.groups) == (
+    assert FrozenList.of(group.id for group in data.groups) == (
         "a",
         "tests",
         "tests/t.py",
@@ -101,8 +101,8 @@ def test_file_groups_keep_the_first_appearance_of_each_file() -> None:
 
 def test_map_data_marks_tests_changes_and_impact() -> None:
     assert map_data(CHANGED) == MapData(
-        groups=groups(FrozenOrderedSet((SOURCE, TEST.id.path))),
-        symbols=FrozenList((
+        groups=groups(FrozenOrderedSet(SOURCE, TEST.id.path)),
+        symbols=FrozenList(
             MapSymbol(
                 id=MapSymbolId("a/b.py::total"),
                 name="total",
@@ -117,26 +117,26 @@ def test_map_data_marks_tests_changes_and_impact() -> None:
                 kind="function",
                 role=MapRole.TEST_CANDIDATE,
             ),
-        )),
-        relationships=FrozenList((CALL, NAMED)),
-        changes=FrozenList((
-            MapChange(symbol=MapSymbolId("a/b.py::total"), kind="signature"),
-        )),
+        ),
+        relationships=FrozenList(CALL, NAMED),
+        changes=FrozenList(
+            MapChange(symbol=MapSymbolId("a/b.py::total"), kind="signature")
+        ),
         tests=FrozenList(),
-        candidates=FrozenList((MapSymbolId("tests/t.py::test_total"),)),
+        candidates=FrozenList(MapSymbolId("tests/t.py::test_total")),
     )
 
 
 def test_embedded_data_cannot_close_its_script() -> None:
     attack = sample("data/web/hostile.html").rstrip("\n")
-    hostile = replace(PLAIN, limitations=FrozenList((attack,)))
+    hostile = replace(PLAIN, limitations=FrozenList(attack))
     found = embedded(map_data(hostile))
     assert "<" not in found
     payload = raised(Json.parse(found))
     assert isinstance(payload, dict)
     limits = payload.get("limitations")
     assert isinstance(limits, list)
-    assert FrozenList(limits) == hostile.limitations
+    assert FrozenList.of(limits) == hostile.limitations
 
 
 def test_the_summary_lists_changes_dependents_and_tests() -> None:
@@ -153,7 +153,7 @@ def test_the_summary_lists_changes_dependents_and_tests() -> None:
 
 
 def test_changes_outside_the_graph_reach_the_viewer_and_summary() -> None:
-    paths = FrozenList(("rates.json", "a\n### heading.md"))
+    paths = FrozenList("rates.json", "a\n### heading.md")
     data = replace(PLAIN, base="main", unmapped=paths)
     assert map_data(data).unmapped == paths
     expected = (

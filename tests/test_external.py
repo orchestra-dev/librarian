@@ -28,25 +28,21 @@ TOOL: Final = PurePosixPath("/compiler")
 PROGRAM: Final = ProcessEvidence(
     invocation=content_digest(b"check"),
     files=FrozenOrderedDict((
-        (
-            TOOL,
-            FileDigest(
-                mode=Mode.EXECUTABLE, content=content_digest(b"program")
-            ),
-        ),
+        TOOL,
+        FileDigest(mode=Mode.EXECUTABLE, content=content_digest(b"program")),
     )),
-    directories=FrozenOrderedSet((TOOL.parent,)),
+    directories=FrozenOrderedSet(TOOL.parent),
 )
 
 
 def prepared(root: Path, *, policy: str = "strict") -> ExternalCall:
     adapter = ExternalAdapter(
-        command=FrozenList(("check", str(root))),
+        command=FrozenList("check", str(root)),
         environment=FrozenOrderedDict.of({"TZ": "UTC"}),
         policy=policy,
-        sources=FrozenList((root / "adapter",)),
-        roots=FrozenOrderedSet((root,)),
-        required=FrozenOrderedSet((root / "config",)),
+        sources=FrozenList(root / "adapter"),
+        roots=FrozenOrderedSet(root),
+        required=FrozenOrderedSet(root / "config"),
     )
     call = raised(adapter.call(PROGRAM))
     assert call is not None
@@ -61,17 +57,16 @@ def clean(tmp_path: Path) -> ExternalResult:
     source.mkdir()
     _ = (source / "entry").write_bytes(b"entry")
     root = PurePosixPath(tmp_path)
-    files = FrozenOrderedDict[PurePosixPath, Digest]((
+    files = FrozenOrderedDict[PurePosixPath, Digest](
         (root / "config", content_digest(b"settings")),
         (root / "src/entry", content_digest(b"entry")),
-    ))
+    )
     queries = FileQueries(
         files=files,
-        directories=FrozenOrderedDict((
-            (root, None),
-            (root / "src", content_digest(b'[["entry","file"]]')),
-        )),
-        missing=FrozenList((root / "preferred/module",)),
+        directories=FrozenOrderedDict(
+            (root, None), (root / "src", content_digest(b'[["entry","file"]]'))
+        ),
+        missing=FrozenList(root / "preferred/module"),
     )
     return ExternalResult(
         invocation=prepared(tmp_path).invocation,
@@ -140,7 +135,7 @@ def test_links_and_incomplete_answers_never_authorize_a_skip(
     assert not call.matches(replace(clean, queries=missing))
     other = replace(
         clean.queries,
-        missing=FrozenList((PurePosixPath(tmp_path.parent) / "out",)),
+        missing=FrozenList(PurePosixPath(tmp_path.parent) / "out"),
     )
     assert not call.matches(replace(clean, queries=other))
     original = tmp_path / "config"
@@ -162,7 +157,8 @@ def test_every_listed_directory_can_change_resolution(
     other.mkdir()
     queries = clean.queries
     folders = queries.directories | FrozenOrderedDict((
-        (PurePosixPath(other), content_digest(b"[]")),
+        PurePosixPath(other),
+        content_digest(b"[]"),
     ))
     observed = replace(queries, directories=folders)
     assert operation.confirmed(observed)
@@ -181,35 +177,35 @@ def modules(tmp_path: Path, clean: ExternalResult) -> LocalExternal:
         root / "consumer",
         root / "other",
     )
-    files = FrozenList((consumer, alias, provider, other))
+    files = FrozenList(consumer, alias, provider, other)
     for name in files:
         _ = Path(name).write_bytes(b"original")
     analysis = FileAnalysis(
         checked=files,
-        imports=FrozenOrderedDict((
+        imports=FrozenOrderedDict(
             (provider, FrozenList()),
-            (alias, FrozenList((provider, consumer))),
-            (consumer, FrozenList((alias,))),
+            (alias, FrozenList(provider, consumer)),
+            (consumer, FrozenList(alias)),
             (other, FrozenList()),
-        )),
+        ),
         shared=FrozenList(),
         ambient=FrozenList(),
         interfaces=FrozenOrderedDict(),
     )
     adapter = ExternalAdapter(
-        command=FrozenList(("compiler", str(root))),
+        command=FrozenList("compiler", str(root)),
         environment=FrozenOrderedDict(),
         policy="strict",
-        sources=FrozenList((tmp_path / "adapter",)),
-        roots=FrozenOrderedSet((tmp_path,)),
-        required=FrozenOrderedSet((tmp_path / "config", *map(Path, files))),
-        subjects=FrozenOrderedSet(files),
+        sources=FrozenList(tmp_path / "adapter"),
+        roots=FrozenOrderedSet(tmp_path),
+        required=FrozenOrderedSet(tmp_path / "config", *map(Path, files)),
+        subjects=FrozenOrderedSet.of(files),
     )
     call = raised(adapter.call(PROGRAM))
     assert call is not None
     local = call.local(tmp_path, check=LocalCheck("types"))
     assert local is not None
-    sources = FrozenOrderedDict(
+    sources = FrozenOrderedDict.of_pairs(
         (name, content_digest(b"original")) for name in files
     )
     queries = replace(clean.queries, files=clean.queries.files | sources)
@@ -234,13 +230,13 @@ def edited(local: LocalExternal, path: Path) -> Recheck:
 
 
 def response(plan: Recheck) -> ExternalResult:
-    inputs = FrozenOrderedDict(
+    inputs = FrozenOrderedDict.of_pairs(
         (name, content_digest(Path(name).read_bytes()))
         for name in plan.selected
     )
     analysis = FileAnalysis(
         checked=plan.selected,
-        imports=FrozenOrderedDict(
+        imports=FrozenOrderedDict.of_pairs(
             (name, providers)
             for name, providers in plan.analysis.imports.items()
             if name in plan.selected
@@ -269,7 +265,7 @@ def interfaces(
     assert isinstance(prior, tuple)
     result, original = prior
     assert result.analysis is not None
-    evidence = FrozenOrderedDict(
+    evidence = FrozenOrderedDict.of_pairs(
         (PurePosixPath(name), content_digest(name.name.encode()))
         for name in names
     )
@@ -322,16 +318,16 @@ def test_a_provider_must_confirm_its_interface_and_resolved_imports(
     assert report is not None
     name = PurePosixPath(provider)
     other = PurePosixPath(tmp_path / "other")
-    foreign = FrozenOrderedDict(((other, content_digest(b"other")),))
-    mismatch = FrozenOrderedDict(((name, content_digest(b"different")),))
-    added = FrozenOrderedDict(((name, FrozenList((other,))),))
-    rejected = FrozenList((
+    foreign = FrozenOrderedDict((other, content_digest(b"other")))
+    mismatch = FrozenOrderedDict((name, content_digest(b"different")))
+    added = FrozenOrderedDict((name, FrozenList(other)))
+    rejected = FrozenList(
         replace(report, interfaces=FrozenOrderedDict()),
         replace(report, interfaces=mismatch),
         replace(report, interfaces=report.interfaces | foreign),
         replace(report, imports=added),
         replace(report, shared=report.checked),
-    ))
+    )
     for invalid in rejected:
         failed = replace(clean, analysis=invalid)
         assert modules.record(failed, recheck=plan) is None
@@ -354,7 +350,7 @@ def test_a_changed_or_unavailable_interface_replaces_the_previous_one(
     assert saved is not None
     result, _ = saved
     assert result.analysis is not None
-    assert FrozenList(result.analysis.interfaces) == (other,)
+    assert FrozenList.of(result.analysis.interfaces) == (other,)
     _ = provider.write_bytes(b"updated")
     again = modules.prior()
     assert isinstance(again, Recheck)
@@ -402,12 +398,12 @@ def test_an_invalid_interface_cannot_be_attached_to_a_proof(
     assert isinstance(prior, tuple)
     result, _ = prior
     assert result.analysis is not None
-    invalid = FrozenList((
+    invalid = FrozenList(
         (PurePosixPath(tmp_path / "config"), content_digest(b"config")),
         (PurePosixPath(tmp_path / "provider"), Digest("unavailable")),
-    ))
+    )
     for item in invalid:
-        evidence = FrozenOrderedDict((item,))
+        evidence = FrozenOrderedDict(item)
         broken = replace(result.analysis, interfaces=evidence)
         assert modules.record(replace(result, analysis=broken)) is None
     assert modules.prior() == prior
@@ -418,7 +414,7 @@ def with_library(modules: LocalExternal, library: PurePosixPath) -> None:
     assert isinstance(prior, tuple)
     result, original = prior
     assert result.analysis is not None
-    project = replace(result.analysis, ambient=FrozenList((library,)))
+    project = replace(result.analysis, ambient=FrozenList(library))
     stored = modules.record(replace(result, analysis=project))
     assert stored is not None
     _, current = stored
@@ -436,7 +432,8 @@ def test_a_recheck_needs_the_same_observed_global_declarations(
     fresh = response(plan)
     assert modules.record(fresh, recheck=plan) is None
     inputs = fresh.queries.files | FrozenOrderedDict((
-        (library, content_digest(b"entry")),
+        library,
+        content_digest(b"entry"),
     ))
     reads = replace(fresh.queries, files=inputs)
     complete = replace(fresh, queries=reads)
@@ -454,11 +451,9 @@ def test_rechecks_follow_reexports_and_cycles_in_plan_order(
     modules: LocalExternal,
 ) -> None:
     plan = edited(modules, tmp_path / "provider")
-    assert plan.selected == FrozenList((
-        tmp_path / "consumer",
-        tmp_path / "alias",
-        tmp_path / "provider",
-    ))
+    assert plan.selected == FrozenList(
+        tmp_path / "consumer", tmp_path / "alias", tmp_path / "provider"
+    )
     result = response(plan)
     assert modules.record(result) is None
     saved = modules.record(result, recheck=plan)
@@ -481,15 +476,15 @@ def test_new_imports_and_observations_survive_a_partial_check(
     plan = edited(modules, tmp_path / "other")
     other = PurePosixPath(tmp_path / "other")
     provider = PurePosixPath(tmp_path / "provider")
-    assert plan.selected == FrozenList((other,))
+    assert plan.selected == FrozenList(other)
     result = response(plan)
     assert result.analysis is not None
     analysis = replace(
         result.analysis,
-        imports=FrozenOrderedDict(((other, FrozenList((provider,))),)),
+        imports=FrozenOrderedDict((other, FrozenList(provider))),
     )
     absent = PurePosixPath(tmp_path / "new-stub")
-    queries = replace(result.queries, missing=FrozenList((absent,)))
+    queries = replace(result.queries, missing=FrozenList(absent))
     update = replace(result, analysis=analysis, queries=queries)
     saved = modules.record(update, recheck=plan)
     assert saved is not None
@@ -514,13 +509,13 @@ def test_incomplete_or_conflicting_reports_cannot_refresh_a_proof(
     assert rest
     queries = result.queries
     foreign = PurePosixPath(tmp_path / "nonmember")
-    altered = FrozenOrderedDict(((first, content_digest(b"changed again")),))
-    omitted = replace(analysis, checked=FrozenList(rest))
+    altered = FrozenOrderedDict((first, content_digest(b"changed again")))
+    omitted = replace(analysis, checked=FrozenList.of(rest))
     unknown = replace(analysis, imports=FrozenOrderedDict())
-    shared = replace(analysis, shared=FrozenList((first,)))
-    outside = replace(analysis, shared=FrozenList((foreign,)))
-    absent = replace(queries, missing=FrozenList((tmp_path / "config",)))
-    invalid = FrozenList((
+    shared = replace(analysis, shared=FrozenList(first))
+    outside = replace(analysis, shared=FrozenList(foreign))
+    absent = replace(queries, missing=FrozenList(tmp_path / "config"))
+    invalid = FrozenList(
         replace(result, invocation=content_digest(b"other")),
         replace(result, analysis=None),
         replace(result, outcome=CallOutcome.FINDINGS),
@@ -534,14 +529,14 @@ def test_incomplete_or_conflicting_reports_cannot_refresh_a_proof(
             result, queries=replace(queries, files=queries.files | altered)
         ),
         replace(result, queries=absent),
-    ))
+    )
     for update in invalid:
         assert modules.record(update, recheck=plan) is None
     assert modules.prior() == plan
 
 
 @pytest.mark.parametrize(
-    "name", FrozenList(("provider", "other", "config", "src/entry"))
+    "name", FrozenList("provider", "other", "config", "src/entry")
 )
 def test_drift_in_checked_skipped_or_external_inputs_blocks_publication(
     tmp_path: Path,
@@ -566,11 +561,9 @@ def test_shared_dependencies_and_unobserved_consumers_need_the_whole_check(
     analysis = result.analysis
     assert analysis is not None
     alias = PurePosixPath(tmp_path / "alias")
-    broken = replace(
-        analysis, imports=FrozenOrderedDict(((alias, FrozenList()),))
-    )
+    broken = replace(analysis, imports=FrozenOrderedDict((alias, FrozenList())))
     assert modules.record(replace(result, analysis=broken)) is None
-    shared = replace(analysis, shared=FrozenList((alias,)))
+    shared = replace(analysis, shared=FrozenList(alias))
     saved = modules.record(replace(result, analysis=shared))
     assert saved is not None
     _, fresh = saved
@@ -586,17 +579,16 @@ def test_partial_observations_can_only_strengthen_directory_evidence(
     root = PurePosixPath(tmp_path)
     old = clean.queries
     stronger = content_digest(b"listing")
-    additional = FrozenOrderedDict[PurePosixPath, Digest | None]((
-        (root, stronger),
-        (root / "src", None),
-    ))
+    additional = FrozenOrderedDict[PurePosixPath, Digest | None](
+        (root, stronger), (root / "src", None)
+    )
     result = old.merged(replace(old, directories=additional))
     assert result is not None
     assert result.directories.get(root) == stronger
     assert result.directories.get(root / "src") == old.directories.get(
         root / "src"
     )
-    mismatch = FrozenOrderedDict(((root / "src", stronger),))
+    mismatch = FrozenOrderedDict((root / "src", stronger))
     assert old.merged(replace(old, directories=mismatch)) is None
 
 
@@ -627,7 +619,7 @@ def test_only_reviewed_file_contents_can_authorize_an_execution(
 ) -> None:
     source = tmp_path / "config"
     call = prepared(tmp_path)
-    accepted = FrozenOrderedDict(((source, content_digest(b"settings")),))
-    rejected = FrozenOrderedDict(((source, content_digest(b"other")),))
+    accepted = FrozenOrderedDict((source, content_digest(b"settings")))
+    rejected = FrozenOrderedDict((source, content_digest(b"other")))
     assert replace(call, reviewed=accepted).matches(clean)
     assert not replace(call, reviewed=rejected).matches(clean)

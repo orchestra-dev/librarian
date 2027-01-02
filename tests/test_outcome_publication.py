@@ -41,7 +41,7 @@ def checkout(tmp_path: Path) -> Repository:
 def _plan(repository: Repository) -> OutcomePlan:
     return OutcomePlan(
         commit=str(repository.head.peel(Commit).id),
-        keys=FrozenList((LIVE, REMOVED)),
+        keys=FrozenList(LIVE, REMOVED),
     )
 
 
@@ -72,12 +72,12 @@ def test_publication_refuses_an_edited_plan(
     plan = _plan(checkout)
     attest_plan(checkout, plan)
     manifest = tmp_path / "plan.json"
-    revised_plan = replace(plan, keys=FrozenList((LIVE,)))
+    revised_plan = replace(plan, keys=FrozenList(LIVE))
     revised_json = plan_json(revised_plan)
     _ = manifest.write_text(revised_json)
     assert _publish(checkout, manifest) == cli.REFUSED
     assert "run checks outcome-plan" in capsys.readouterr().err
-    duplicate_plan = replace(plan, keys=FrozenList((LIVE, LIVE)))
+    duplicate_plan = replace(plan, keys=FrozenList(LIVE, LIVE))
     duplicate_json = plan_json(duplicate_plan)
     _ = manifest.write_text(duplicate_json)
     assert _publish(checkout, manifest) == cli.REFUSED
@@ -93,15 +93,17 @@ def test_publication_keeps_only_staged_keys_in_the_attested_plan(
     )
     _ = checkout.remotes.create("origin", server.path)
     push_head(checkout)
-    plan = replace(_plan(checkout), keys=FrozenList((LIVE,)))
+    plan = replace(_plan(checkout), keys=FrozenList(LIVE))
     attest_plan(checkout, plan)
     manifest = tmp_path / "plan.json"
     _ = manifest.write_text(plan_json(plan))
     observed = Observed(outcome=Passed(), commit=holds.Commit("observed"))
-    environment = FrozenOrderedDict[str, str](((OUTCOME_SCOPE, "main"),))
+    environment = FrozenOrderedDict[str, str]((OUTCOME_SCOPE, "main"))
     outcomes = outcomes_at(checkout, environment=environment)
     outcomes.put(
-        FrozenOrderedDict((Key(key), observed) for key in (LIVE, REMOVED))
+        FrozenOrderedDict.of_pairs(
+            (Key(key), observed) for key in (LIVE, REMOVED)
+        )
     )
     assert _publish(checkout, manifest) == cli.OK
     reader = init_repository(tmp_path / "reader")
@@ -110,10 +112,9 @@ def test_publication_keeps_only_staged_keys_in_the_attested_plan(
     assert isinstance(shared.fetch(), Synced)
     fetched = outcomes_at(reader, environment=NO_ENVIRONMENT)
     retained = fetched.noted((Key(LIVE), Key(REMOVED)))
-    assert retained == FrozenOrderedDict((
-        (Key(LIVE), observed),
-        (Key(REMOVED), None),
-    ))
+    assert retained == FrozenOrderedDict(
+        (Key(LIVE), observed), (Key(REMOVED), None)
+    )
     assert outcomes.noted((Key(REMOVED),)).get(Key(REMOVED)) == observed
 
 
@@ -147,12 +148,12 @@ cat <<EOF
 EOF
 """)
     gh.chmod(0o755)
-    return FrozenOrderedDict((
+    return FrozenOrderedDict(
         ("PATH", f"{tmp_path}:{getenv('PATH', defpath)}"),
         ("GIT_CONFIG_COUNT", "1"),
         ("GIT_CONFIG_KEY_0", f"url.{server.path}.insteadOf"),
         ("GIT_CONFIG_VALUE_0", url),
-    ))
+    )
 
 
 def test_github_state_authorizes_only_the_reported_merge_commit(
@@ -167,10 +168,8 @@ def test_github_state_authorizes_only_the_reported_merge_commit(
     _ = manifest.write_text(plan_json(plan))
     flags = ("--merge-plan", str(manifest), "--promote")
     environment = FrozenOrderedDict.of(pending_pull)
-    matching = environment | FrozenOrderedDict((
-        ("MOCK_MERGE_SHA", plan.commit),
-    ))
-    different = environment | FrozenOrderedDict((("MOCK_MERGE_SHA", OTHER),))
+    matching = environment | FrozenOrderedDict(("MOCK_MERGE_SHA", plan.commit))
+    different = environment | FrozenOrderedDict(("MOCK_MERGE_SHA", OTHER))
     assert (
         _publish(checkout, manifest, *flags, "42", environment=matching)
         == cli.OK

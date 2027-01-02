@@ -63,7 +63,9 @@ from librarian.core.tree import RepoPath, file_tree
 from tests.support import PINS, regular, repo_path, symbol, tracked_file
 lazy from librarian.core.selection import Selection
 
-PATHS: Final = FrozenList(repo_path(text) for text in ("src/a.py", "src/b.py"))
+PATHS: Final = FrozenList.of(
+    repo_path(text) for text in ("src/a.py", "src/b.py")
+)
 TREE: Final = file_tree(PATHS)
 ALICE: Final = Agent(name=AgentName("alice"))
 BOB: Final = Agent(name=AgentName("bob"))
@@ -94,12 +96,12 @@ MODEL: Final = Class(
     signature=Digest("signature"),
     body=Digest("body"),
 )
-SYMBOLS: Final = FrozenList((RUN, HELPER, LEAF, MODEL))
-EDGES: Final = FrozenList((
+SYMBOLS: Final = FrozenList(RUN, HELPER, LEAF, MODEL)
+EDGES: Final = FrozenList(
     Edge(src=RUN.id, dst=HELPER.id, kind=EdgeKind.CALL, path=RUN.id.path),
     Edge(src=HELPER.id, dst=LEAF.id, kind=EdgeKind.CALL, path=HELPER.id.path),
-))
-DIGESTS: Final = FrozenOrderedDict[RepoPath, FileDigest](
+)
+DIGESTS: Final = FrozenOrderedDict[RepoPath, FileDigest].of_pairs(
     (path, regular("content")) for path in PATHS
 )
 
@@ -124,7 +126,7 @@ def _snapshot(
 SNAPSHOT: Final = _snapshot()
 USES_OF_RUN: Final = Uses(
     kinds=ALL_KINDS,
-    of=Union(parts=FrozenList((One(symbol=RUN),))),
+    of=Union(parts=FrozenList(One(symbol=RUN))),
     within=all_symbols(TREE),
 )
 GRAPH: Final = SNAPSHOT.graph
@@ -133,9 +135,7 @@ GRAPH: Final = SNAPSHOT.graph
 def _claim(agent: Agent, target: Symbol, aspect: Aspect) -> Claim:
     return agent_claim(
         agent,
-        writes=FrozenList((
-            Write(selection=One(symbol=target), aspect=aspect),
-        )),
+        writes=FrozenList(Write(selection=One(symbol=target), aspect=aspect)),
         intent=INTENT,
         tree=TREE,
     )
@@ -158,7 +158,7 @@ def _conflicts(claim: Claim, held: Claim) -> OrderedSequence[Conflict]:
     return conflicts(
         claim,
         subjects=_subjects(claim),
-        holds=FrozenOrderedDict(((_hold(held), _subjects(held)),)),
+        holds=FrozenOrderedDict((_hold(held), _subjects(held))),
     )
 
 
@@ -168,29 +168,30 @@ def _subjects(claim: Claim) -> ClaimSubjects:
 
 def _changed(target: Symbol, changed: Symbol) -> Snapshot:
     return _snapshot(
-        FrozenList(changed if found == target else found for found in SYMBOLS)
+        FrozenList.of(
+            changed if found == target else found for found in SYMBOLS
+        )
     )
 
 
 def test_an_agent_claim_reads_what_its_writes_use() -> None:
     claim = _claim(ALICE, RUN, Aspect.BODY)
-    assert claim.reads == FrozenList((
-        Read(selection=USES_OF_RUN, aspect=Aspect.SIGNATURE),
-    ))
-    assert read_subjects(claim, tree=TREE, graph=GRAPH) == FrozenOrderedSet((
-        HELPER.id,
-    ))
+    assert claim.reads == FrozenList(
+        Read(selection=USES_OF_RUN, aspect=Aspect.SIGNATURE)
+    )
+    assert read_subjects(claim, tree=TREE, graph=GRAPH) == FrozenOrderedSet(
+        HELPER.id
+    )
 
 
 def test_a_widened_claim_also_reads_the_wider_selection() -> None:
     claim = widened(
         _claim(ALICE, RUN, Aspect.BODY),
-        wider=FrozenList((_read(One(symbol=MODEL)),)),
+        wider=FrozenList(_read(One(symbol=MODEL))),
     )
-    assert read_subjects(claim, tree=TREE, graph=GRAPH) == FrozenOrderedSet((
-        HELPER.id,
-        MODEL.id,
-    ))
+    assert read_subjects(claim, tree=TREE, graph=GRAPH) == FrozenOrderedSet(
+        HELPER.id, MODEL.id
+    )
 
 
 @given(strategies.sampled_from(SYMBOLS), strategies.sampled_from(SYMBOLS))
@@ -209,7 +210,7 @@ def test_one_resolution_of_a_claim_is_checked_against_every_live_hold(
     count: int,
 ) -> None:
     claim = _claim(BOB, HELPER, Aspect.BODY)
-    holds = FrozenList(
+    holds = FrozenList.of(
         _hold(
             _claim(Agent(name=AgentName(f"agent{index}")), HELPER, Aspect.BODY)
         )
@@ -218,10 +219,10 @@ def test_one_resolution_of_a_claim_is_checked_against_every_live_hold(
     assert conflicts(
         claim,
         subjects=_subjects(claim),
-        holds=FrozenOrderedDict(
+        holds=FrozenOrderedDict.of_pairs(
             (hold, _subjects(hold.claim)) for hold in holds
         ),
-    ) == FrozenList(
+    ) == FrozenList.of(
         BothWrite(
             hold=hold, subject=HELPER.id, wanted=Aspect.BODY, held=Aspect.BODY
         )
@@ -235,8 +236,8 @@ def test_a_body_write_to_a_called_function_does_not_conflict() -> None:
     )
 
 
-CLASHING: Final = FrozenOrderedSet(
-    FrozenOrderedSet(aspects)
+CLASHING: Final = FrozenOrderedSet.of(
+    FrozenOrderedSet.of(aspects)
     for aspects in (
         (Aspect.BODY,),
         (Aspect.SIGNATURE,),
@@ -253,10 +254,10 @@ def test_writes_to_one_symbol_conflict_when_their_aspects_clash(
     theirs: Aspect,
 ) -> None:
     held = _claim(ALICE, MODEL, theirs)
-    clash = FrozenOrderedSet((mine, theirs)) in CLASHING
-    expected = FrozenList((
-        BothWrite(hold=_hold(held), subject=MODEL.id, wanted=mine, held=theirs),
-    ))
+    clash = FrozenOrderedSet(mine, theirs) in CLASHING
+    expected = FrozenList(
+        BothWrite(hold=_hold(held), subject=MODEL.id, wanted=mine, held=theirs)
+    )
     assert _conflicts(_claim(BOB, MODEL, mine), held) == (
         expected if clash else FrozenList()
     )
@@ -266,14 +267,14 @@ def test_writes_to_a_symbol_not_yet_in_the_graph_conflict() -> None:
     new = _symbol("src/a.py::added")
     assert _conflicts(
         _claim(BOB, new, Aspect.SIGNATURE), _claim(ALICE, new, Aspect.SIGNATURE)
-    ) == FrozenList((
+    ) == FrozenList(
         BothWrite(
             hold=_hold(_claim(ALICE, new, Aspect.SIGNATURE)),
             subject=new.id,
             wanted=Aspect.SIGNATURE,
             held=Aspect.SIGNATURE,
-        ),
-    ))
+        )
+    )
 
 
 def test_a_write_to_a_file_writes_its_module() -> None:
@@ -282,11 +283,11 @@ def test_a_write_to_a_file_writes_its_module() -> None:
         aspect=Aspect.MEMBERS,
     )
     claim = agent_claim(
-        ALICE, writes=FrozenList((module,)), intent=INTENT, tree=TREE
+        ALICE, writes=FrozenList(module), intent=INTENT, tree=TREE
     )
-    assert written(claim, tree=TREE, graph=GRAPH) == FrozenOrderedSet((
-        Written(subject=symbol("src/a.py::"), aspect=Aspect.MEMBERS),
-    ))
+    assert written(claim, tree=TREE, graph=GRAPH) == FrozenOrderedSet(
+        Written(subject=symbol("src/a.py::"), aspect=Aspect.MEMBERS)
+    )
 
 
 def test_members_conflict_with_signature() -> None:
@@ -304,9 +305,9 @@ def test_a_signature_write_conflicts_with_a_hold_that_reads_the_symbol() -> (
 ):
     held = _claim(ALICE, RUN, Aspect.BODY)
     assert _conflicts(_claim(BOB, HELPER, Aspect.SIGNATURE), held) == (
-        FrozenList((
-            WriteUnderRead(hold=_hold(held), subject=HELPER.id, writer=BOB),
-        ))
+        FrozenList(
+            WriteUnderRead(hold=_hold(held), subject=HELPER.id, writer=BOB)
+        )
     )
 
 
@@ -319,18 +320,18 @@ def test_a_signature_write_two_steps_down_does_not_conflict() -> None:
 def test_reads_widened_to_the_closure_conflict_two_steps_down() -> None:
     held = widened(
         _claim(ALICE, RUN, Aspect.BODY),
-        wider=FrozenList((_read(Closure(step=USES_OF_RUN)),)),
+        wider=FrozenList(_read(Closure(step=USES_OF_RUN))),
     )
-    assert _conflicts(_claim(BOB, LEAF, Aspect.SIGNATURE), held) == FrozenList((
-        WriteUnderRead(hold=_hold(held), subject=LEAF.id, writer=BOB),
-    ))
+    assert _conflicts(_claim(BOB, LEAF, Aspect.SIGNATURE), held) == FrozenList(
+        WriteUnderRead(hold=_hold(held), subject=LEAF.id, writer=BOB)
+    )
 
 
 def test_a_held_signature_write_conflicts_with_a_claim_that_reads_it() -> None:
     held = _claim(ALICE, HELPER, Aspect.SIGNATURE)
-    assert _conflicts(_claim(BOB, RUN, Aspect.BODY), held) == FrozenList((
-        WriteUnderRead(hold=_hold(held), subject=HELPER.id, writer=ALICE),
-    ))
+    assert _conflicts(_claim(BOB, RUN, Aspect.BODY), held) == FrozenList(
+        WriteUnderRead(hold=_hold(held), subject=HELPER.id, writer=ALICE)
+    )
 
 
 def test_a_signature_write_outside_the_reads_does_not_conflict() -> None:
@@ -371,7 +372,7 @@ def test_a_hold_does_not_drift_when_only_a_body_changes(
     changed = replace(target, body=Digest(f"{target.body}{digest}"))
     input_widened = widened(
         _claim(ALICE, RUN, Aspect.BODY),
-        wider=FrozenList((_read(One(symbol=target)),)),
+        wider=FrozenList(_read(One(symbol=target))),
     )
     hold = _hold(input_widened)
     assert not drifted(hold, snapshot=_changed(target, changed))
@@ -381,13 +382,12 @@ def test_a_hold_drifts_when_a_read_file_changes() -> None:
     file = tracked_file(TREE, "src/b.py")
     input_widened = widened(
         _claim(ALICE, RUN, Aspect.BODY),
-        wider=FrozenList((_read(Exactly(file=file)),)),
+        wider=FrozenList(_read(Exactly(file=file))),
     )
     hold = _hold(input_widened)
-    edited = FrozenOrderedDict[RepoPath, FileDigest]((
-        *DIGESTS.items(),
-        (file.path, regular("edited")),
-    ))
+    edited = FrozenOrderedDict[RepoPath, FileDigest](
+        *DIGESTS.items(), (file.path, regular("edited"))
+    )
     assert not drifted(hold, snapshot=SNAPSHOT)
     assert drifted(hold, snapshot=_snapshot(digests=edited))
 
@@ -404,7 +404,7 @@ def _keyed(aspect: Aspect, target: Symbol, snapshot: Snapshot) -> Key:
     claim = Claim(
         holder=ALICE,
         writes=FrozenList(),
-        reads=FrozenList((Read(selection=One(symbol=target), aspect=aspect),)),
+        reads=FrozenList(Read(selection=One(symbol=target), aspect=aspect)),
         intent=INTENT,
     )
     return fingerprint(claim, snapshot=snapshot)
@@ -432,7 +432,7 @@ def test_a_presence_read_of_a_symbol_ignores_its_signature_and_body() -> None:
 
 def test_adding_a_method_changes_a_members_read() -> None:
     method = replace(_symbol("src/b.py::Model.save"), parent=MODEL.id)
-    added = _snapshot(FrozenList((*SYMBOLS, method)))
+    added = _snapshot(FrozenList(*SYMBOLS, method))
     assert _keyed(Aspect.MEMBERS, MODEL, added) != _keyed(
         Aspect.MEMBERS, MODEL, SNAPSHOT
     )
@@ -447,25 +447,25 @@ def test_an_index_arriving_does_not_drift_an_agents_hold() -> None:
 def test_a_write_touches_the_reads_whose_aspect_it_changes() -> None:
     claim = widened(
         _claim(ALICE, RUN, Aspect.BODY),
-        wider=FrozenList((
+        wider=FrozenList(
             Read(
                 selection=Exactly(file=tracked_file(TREE, "src/a.py")),
                 aspect=Aspect.BODY,
-            ),
-        )),
+            )
+        ),
     )
     run, helper, leaf = (
         Written(subject=each.id, aspect=Aspect.BODY)
         for each in (RUN, HELPER, LEAF)
     )
-    writes = FrozenOrderedSet((run, helper, leaf))
+    writes = FrozenOrderedSet(run, helper, leaf)
     assert touched(claim, writes=writes, tree=TREE, graph=GRAPH) == (
-        FrozenOrderedSet((run,))
+        FrozenOrderedSet(run)
     )
     reshaped = Written(subject=HELPER.id, aspect=Aspect.SIGNATURE)
     assert touched(
-        claim, writes=FrozenOrderedSet((reshaped,)), tree=TREE, graph=GRAPH
-    ) == FrozenOrderedSet((reshaped,))
+        claim, writes=FrozenOrderedSet(reshaped), tree=TREE, graph=GRAPH
+    ) == FrozenOrderedSet(reshaped)
 
 
 def _closure_of(start: Function) -> Read:
@@ -473,24 +473,22 @@ def _closure_of(start: Function) -> Read:
 
 
 def test_overlapping_walks_preserve_each_callers_position_evidence() -> None:
-    snapshot = replace(
-        SNAPSHOT, position_readers=FrozenOrderedSet((HELPER.id,))
-    )
+    snapshot = replace(SNAPSHOT, position_readers=FrozenOrderedSet(HELPER.id))
     whole = _closure_of(RUN)
     tail = _closure_of(HELPER)
     leaf = _closure_of(LEAF)
     evidence = read_facts((whole, tail, leaf), snapshot=snapshot)
-    assert evidence == FrozenOrderedDict(
+    assert evidence == FrozenOrderedDict.of_pairs(
         pair
         for read in (leaf, tail, whole)
         for pair in read_facts((read,), snapshot=snapshot).items()
     )
     found_tail = evidence.get(tail, FrozenOrderedDict())
-    assert FrozenOrderedSet(found_tail) == FrozenOrderedSet((
+    assert FrozenOrderedSet.of(found_tail) == FrozenOrderedSet(
         ReadFact(target=HELPER.id, aspect=Aspect.BODY),
         ReadFact(target=LEAF.id, aspect=Aspect.BODY),
         PositionFact(symbol=HELPER.id),
-    ))
+    )
     assert PositionFact(symbol=RUN.id) in evidence.get(
         whole, FrozenOrderedDict()
     )
@@ -500,16 +498,16 @@ CHAIN_LENGTH: Final = 1100
 
 
 def _chain() -> FrozenList[Function]:
-    return FrozenList((
+    return FrozenList(
         RUN,
         *(_symbol(f"src/a.py::f{index}") for index in range(CHAIN_LENGTH)),
         LEAF,
-    ))
+    )
 
 
 def test_a_deep_chain_can_be_explained_as_far_as_it_can_be_keyed() -> None:
     functions = _chain()
-    edges = FrozenList(
+    edges = FrozenList.of(
         Edge(
             src=caller.id,
             dst=callee.id,
@@ -534,17 +532,15 @@ def test_deep_declared_reads_reach_the_same_endpoints_in_both_directions() -> (
     functions = _chain()
     declarations = replace(
         SNAPSHOT.declarations,
-        reads=FrozenOrderedDict(
-            (caller.id, FrozenOrderedSet((callee.id,)))
+        reads=FrozenOrderedDict.of_pairs(
+            (caller.id, FrozenOrderedSet(callee.id))
             for caller, callee in pairwise(functions)
         ),
     )
     graph = Graph.of(symbols=functions, edges=FrozenList())
     snapshot = replace(SNAPSHOT, graph=graph, declarations=declarations)
     reach = declared_reads.Reach(snapshot)
-    inputs = declared_reads.test_reads(
-        FrozenList((One(symbol=RUN),)), reach=reach
-    )
+    inputs = declared_reads.test_reads(FrozenList(One(symbol=RUN)), reach=reach)
     [evidence] = read_facts(
         (each for each in inputs if isinstance(each, Read)), snapshot=snapshot
     ).values()
@@ -558,7 +554,7 @@ def test_deep_declared_reads_reach_the_same_endpoints_in_both_directions() -> (
 def _recursive(target: Function) -> Snapshot:
     graph = Graph.of(
         symbols=SYMBOLS,
-        edges=FrozenList((
+        edges=FrozenList(
             Edge(
                 src=RUN.id,
                 dst=target.id,
@@ -577,7 +573,7 @@ def _recursive(target: Function) -> Snapshot:
                 path=LEAF.id.path,
                 kind=EdgeKind.CALL,
             ),
-        )),
+        ),
     )
     return replace(
         SNAPSHOT,

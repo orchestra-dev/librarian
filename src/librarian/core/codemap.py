@@ -275,7 +275,7 @@ def _analyzer_versions(
         if explanation.mutation is not None
         else ()
     )
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (pin.name, pin)
         for pin in chain(
             explanation.pins.indexers,
@@ -294,7 +294,7 @@ def _pin_changes(
     after: CheckExplanation,
 ) -> Iterator[str]:
     left, right = _analyzer_versions(before), _analyzer_versions(after)
-    for name in FrozenOrderedSet((*left, *right)):
+    for name in FrozenOrderedSet(*left, *right):
         previous, current = left.get(name), right.get(name)
         if previous != current:
             yield f"Analyzer {previous or 'unused'} → {current or 'unused'}"
@@ -361,7 +361,7 @@ def map_check(
         changed = chain(
             _context_changes(previous, current), _changed_inputs(changes)
         )
-        inputs = FrozenOrderedSet(changed)
+        inputs = FrozenOrderedSet.of(changed)
     return MapCheck(
         id=_unit_id(current.unit),
         name=_check_name(current.unit),
@@ -372,7 +372,7 @@ def map_check(
         if previous is not None and isinstance(previous.key, str)
         else "",
         previous_result=_previous_result(previous),
-        changed_inputs=FrozenList(inputs) if inputs is not None else None,
+        changed_inputs=FrozenList.of(inputs) if inputs is not None else None,
     )
 
 
@@ -450,7 +450,7 @@ def _project(
 
 
 def relationships(graph: DependencyGraph) -> Iterator[MapRelationship]:
-    checks = FrozenOrderedDict(
+    checks = FrozenOrderedDict.of_pairs(
         (unit, _unit_id(unit)) for unit in graph.keyed.keys
     )
     yield from _project(graph.edges, checks=checks)
@@ -462,18 +462,18 @@ def review_relationships(
     before: Explaining,
     paired: OrderedMapping[Unit, Unit | None],
 ) -> Iterator[MapRelationship]:
-    current = FrozenList(relationships(graph))
+    current = FrozenList.of(relationships(graph))
     yield from current
     if not paired:
         return
-    checks = FrozenOrderedDict(
+    checks = FrozenOrderedDict.of_pairs(
         (unit, _unit_id(after) if after is not None else _previous_id(unit))
         for unit, after in paired.items()
     )
-    present = FrozenOrderedSet(
+    present = FrozenOrderedSet.of(
         (edge.consumer, edge.input, edge.kind, edge.aspect) for edge in current
     )
-    earlier = FrozenOrderedSet(check_edges(before))
+    earlier = FrozenOrderedSet.of(check_edges(before))
     edges = chain(earlier, locations(edge.input for edge in earlier))
     yield from (
         replace(edge, kind=f"previous_{edge.kind}")
@@ -497,7 +497,7 @@ class CodeMap:
     relationships: FrozenList[MapRelationship] = FrozenList()
     limitations: FrozenList[str] = FrozenList()
     changed_files: FrozenList[MapFile] = FrozenList()
-    verification: FrozenList[str] = FrozenList((RUNNER_UNAVAILABLE,))
+    verification: FrozenList[str] = FrozenList(RUNNER_UNAVAILABLE)
     checks: FrozenList[MapCheck] = FrozenList()
     files: FrozenList[RepoPath] = FrozenList()
     packages: PackageGraph = NO_PACKAGES
@@ -571,7 +571,7 @@ class MapData:
     relationships: FrozenList[MapRelationship] = FrozenList()
     limitations: FrozenList[str] = FrozenList()
     changed_files: FrozenList[MapFile] = FrozenList()
-    verification: FrozenList[str] = FrozenList((RUNNER_UNAVAILABLE,))
+    verification: FrozenList[str] = FrozenList(RUNNER_UNAVAILABLE)
     checks: FrozenList[MapCheck] = FrozenList()
     packages: FrozenList[MapPackage] = FrozenList()
 
@@ -584,7 +584,7 @@ def _group(path: RepoPath) -> MapGroup:
 
 
 def groups(files: OrderedSet[RepoPath]) -> FrozenList[MapGroup]:
-    directories = FrozenOrderedSet(
+    directories = FrozenOrderedSet.of(
         directory
         for file in files
         for directory in islice(
@@ -593,7 +593,7 @@ def groups(files: OrderedSet[RepoPath]) -> FrozenList[MapGroup]:
     )
     combined = chain(sorted(directories, key=str), files)
     mapped_group = map(_group, combined)
-    return FrozenList(mapped_group)
+    return FrozenList.of(mapped_group)
 
 
 def _file_order(symbol: Symbol) -> tuple[str, str]:
@@ -602,7 +602,7 @@ def _file_order(symbol: Symbol) -> tuple[str, str]:
 
 def code_symbols(symbols: Iterable[Symbol]) -> FrozenList[Symbol]:
     code = (symbol for symbol in symbols if not isinstance(symbol, File))
-    return FrozenList(sorted(code, key=_file_order))
+    return FrozenList.of(sorted(code, key=_file_order))
 
 
 def _role(symbol: SymbolId, *, codemap: CodeMap) -> MapRole:
@@ -629,27 +629,26 @@ def _symbols(codemap: CodeMap) -> Iterator[MapSymbol]:
 
 def map_data(codemap: CodeMap) -> MapData:
     symbols = codemap.symbols
-    files = FrozenOrderedSet((
-        *codemap.files,
-        *(symbol.id.path for symbol in symbols),
-    ))
+    files = FrozenOrderedSet(
+        *codemap.files, *(symbol.id.path for symbol in symbols)
+    )
     return MapData(
         groups=groups(files),
-        symbols=FrozenList(_symbols(codemap)),
-        changes=FrozenList(
+        symbols=FrozenList.of(_symbols(codemap)),
+        changes=FrozenList.of(
             MapChange(symbol=str(change.symbol_id), kind=change_label(change))
             for change in codemap.changes
         ),
-        tests=FrozenList(str(test) for test in codemap.impact.tests),
+        tests=FrozenList.of(str(test) for test in codemap.impact.tests),
         unmapped=codemap.unmapped,
-        candidates=FrozenList(map(str, codemap.impact.candidates)),
+        candidates=FrozenList.of(map(str, codemap.impact.candidates)),
         collection=codemap.impact.collection,
         relationships=codemap.relationships,
         limitations=codemap.limitations,
         changed_files=codemap.changed_files,
         verification=codemap.verification,
         checks=codemap.checks,
-        packages=FrozenList(
+        packages=FrozenList.of(
             MapPackage(name=package.name, root=str(package.root.path))
             for package in codemap.packages.packages.values()
         ),
@@ -689,7 +688,7 @@ def _hop(symbol_id: SymbolId, *, hops: int) -> str:
 
 def _counts(codemap: CodeMap) -> str:
     symbols = codemap.symbols
-    files = FrozenOrderedSet(symbol.id.path for symbol in symbols)
+    files = FrozenOrderedSet.of(symbol.id.path for symbol in symbols)
     return (
         f"Definitions {len(symbols)} · Source files {len(files)} · "
         f"Relationships {len(codemap.relationships)}.\n"
@@ -699,7 +698,7 @@ def _counts(codemap: CodeMap) -> str:
 def _unmapped(path_names: OrderedSequence[str]) -> str:
     if not path_names:
         return ""
-    entries = FrozenList(map(_code, path_names))
+    entries = FrozenList.of(map(_code, path_names))
     files = _section(
         "Changed files outside the symbol graph",
         entries=entries,
@@ -713,7 +712,7 @@ def _unmapped(path_names: OrderedSequence[str]) -> str:
 def _impact(codemap: CodeMap) -> str:
     impact = codemap.impact
     reach = nearest_first(impact.reach)
-    entries = FrozenList(map(_changed, codemap.changes))
+    entries = FrozenList.of(map(_changed, codemap.changes))
     return "".join((
         _section(
             "Changed symbols",
@@ -721,20 +720,22 @@ def _impact(codemap: CodeMap) -> str:
         ),
         _section(
             "Dependents",
-            entries=FrozenList(
+            entries=FrozenList.of(
                 _hop(symbol_id, hops=hops) for symbol_id, hops in reach
             ),
         ),
         _section(
             "Confirmed tests linked to changed symbols",
-            entries=FrozenList(
+            entries=FrozenList.of(
                 f"{_code(str(test))} ({len(cases)} cases)"
                 for test, cases in impact.tests.items()
             ),
         ),
         _section(
             "Test candidates linked to changed symbols",
-            entries=FrozenList(_code(str(test)) for test in impact.candidates),
+            entries=FrozenList.of(
+                _code(str(test)) for test in impact.candidates
+            ),
         ),
         _unmapped(codemap.unmapped),
     ))
