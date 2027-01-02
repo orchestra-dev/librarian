@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import amend, replace, to
+from std.record import amend, to
 
 from librarian.core.collection import Miscollected
 from librarian.core.hermetic import EnvironmentFailed
@@ -20,6 +20,7 @@ from librarian.core.keys import (
 from librarian.core.scip import (
     NO_CONTENTS,
     IndexContents,
+    IndexMeta,
     index_meta,
 )
 from librarian.shell.application import Librarian
@@ -85,7 +86,7 @@ def test_a_tree_whose_interpreter_lags_the_python_pin_refuses_to_key() -> None:
         NO_CONTENTS,
         to(
             IndexContents,
-            meta=replace(NO_CONTENTS.meta, commands=commands),
+            meta=amend(NO_CONTENTS.meta, to(IndexMeta, commands=commands)),
         ),
     )
     resolved = Interpreter(

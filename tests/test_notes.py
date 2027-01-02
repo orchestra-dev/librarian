@@ -4,7 +4,7 @@ import pytest
 from pygit2 import Blob, Commit, Oid, Repository, Signature, Tree
 from pygit2.enums import FileMode
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import amend, replace, to
+from std.record import amend, to
 from std.result import raised
 lazy from std.collections import OrderedMapping
 
@@ -135,7 +135,7 @@ def test_sync_shares_the_closure_but_keeps_distinct_opened_paths(
     clones: Clones,
 ) -> None:
     RecordingNotes(repository=clones.ours).put((SHOP_RECORDING,))
-    other = replace(SHOP_CASE, opened=CENTS.opened)
+    other = amend(SHOP_CASE, to(CaseRecording, opened=CENTS.opened))
     RecordingNotes(repository=clones.theirs).put((
         amend(SHOP_RECORDING, to(Recording, cases=FrozenList((other,)))),
     ))

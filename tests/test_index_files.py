@@ -9,7 +9,7 @@ from typing import Final, final
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import amend, record, replace, to
+from std.record import amend, record, to
 lazy from std.collections import OrderedMapping
 
 from librarian.core.digests import Digest
@@ -516,7 +516,11 @@ def test_a_revert_selects_the_retained_analysis_at_the_new_commit(
         root, files=reopened, indexer=indexer, commit="def"
     )
     assert len(indexer.log.calls) == REBUILT
-    assert restored == files.built() == replace(original, commit="def")
+    assert (
+        restored
+        == files.built()
+        == amend(original, to(IndexMeta, commit="def"))
+    )
     assert files.view().state.stamp == stamp
     fresh = index_builds.files(root)
     assert (
@@ -1055,7 +1059,7 @@ def test_a_kept_index_records_the_new_commit(tmp_path: Path) -> None:
     kept = index_builds.outcome(view)
     assert indexer.starts() == 1
     assert isinstance(first, IndexMeta)
-    assert kept == files.built() == replace(first, commit="def")
+    assert kept == files.built() == amend(first, to(IndexMeta, commit="def"))
 
 
 def test_a_rebuild_launches_the_rebuild_module_with_its_log(

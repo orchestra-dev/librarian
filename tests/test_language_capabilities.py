@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import amend, replace, to
+from std.record import amend, to
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core.capabilities import (
@@ -340,9 +340,9 @@ def test_a_stale_index_leaves_only_navigation() -> None:
             (path, data.encode()) for path, data in SOURCE.items()
         ),
     )
-    built = replace(
+    built = amend(
         input_index_meta,
-        indexers=indexer_pins(PLAN.commands),
+        to(IndexMeta, indexers=indexer_pins(PLAN.commands)),
     )
     report = language_capability(
         _interface(snapshot, APP),
@@ -940,9 +940,9 @@ def _discount_index() -> IndexMeta:
         ),
         data=DISCOUNT_INDEX,
     )
-    return replace(
+    return amend(
         input_index_meta,
-        indexers=indexer_pins(PLAN.commands),
+        to(IndexMeta, indexers=indexer_pins(PLAN.commands)),
     )
 
 
@@ -1091,7 +1091,7 @@ def test_cargo_build_evidence_matches_the_analyzer_and_index() -> None:
         snapshot=snapshot,
         plan=PLAN,
         evidence=BuildEvidence(
-            index=replace(built, data=None),
+            index=amend(built, to(IndexMeta, data=None)),
             cargo=amend(cargo, to(CargoBuild, index_digest=None)),
         ),
     )

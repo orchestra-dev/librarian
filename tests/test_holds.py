@@ -9,7 +9,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.record import amend, replace, to
+from std.record import amend, to
 
 from librarian.core import declared_reads
 from librarian.core.agents import AgentName
@@ -373,7 +373,12 @@ def test_a_hold_does_not_drift_when_only_a_body_changes(
     target: Function | Class,
     digest: str,
 ) -> None:
-    changed = replace(target, body=Digest(f"{target.body}{digest}"))
+    body = Digest(f"{target.body}{digest}")
+    match target:
+        case Function():
+            changed = amend(target, to(Function, body=body))
+        case Class():
+            changed = amend(target, to(Class, body=body))
     input_widened = widened(
         _claim(ALICE, RUN, Aspect.BODY),
         wider=FrozenList((_read(One(symbol=target)),)),

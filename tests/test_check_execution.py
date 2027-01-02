@@ -2,12 +2,12 @@ from pathlib import Path
 lazy from collections.abc import Callable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import amend, replace, to
+from std.record import amend, to
 from std.result import raised
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core import execution, verification
-from librarian.core.execution import Completion
+from librarian.core.execution import Completion, Program
 from librarian.core.holds import Commit
 from librarian.core.outcomes import Evidence, Observed, Passed
 from librarian.core.receipts import Coverage
@@ -368,7 +368,7 @@ def test_missing_or_stale_check_bindings_call_no_driver() -> None:
     requests = _fresh_requests(keys)
     session = Checks(keys=keys)
     program = session.prepare(_definitions(requests), part=CHECK_PART)
-    missing = replace(program, checks=FrozenOrderedDict())
+    missing = amend(program, to(Program[str], checks=FrozenOrderedDict()))
     for current, bound in (
         (session, missing),
         (Checks(keys=_running()), program),
@@ -712,7 +712,9 @@ def test_an_unfinished_scan_keeps_an_independent_audited_pass(
     done = session.execute(
         program,
         initial=FrozenList[str](),
-        driver=replace(driver, execute=incomplete),
+        driver=amend(
+            driver, to(Driver[str, FrozenList[str]], execute=incomplete)
+        ),
     )
     assert done.coverage is None
     assert key in done.written

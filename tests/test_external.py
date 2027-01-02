@@ -5,7 +5,7 @@ from typing import Final
 import pytest
 from pygit2 import init_repository
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import amend, replace, to
+from std.record import amend, to
 from std.result import raised
 
 from librarian.core.digests import Digest, FileDigest, Mode, content_digest
@@ -545,7 +545,13 @@ def test_incomplete_or_conflicting_reports_cannot_refresh_a_proof(
     unknown = amend(analysis, to(FileAnalysis, imports=FrozenOrderedDict()))
     shared = amend(analysis, to(FileAnalysis, shared=FrozenList((first,))))
     outside = amend(analysis, to(FileAnalysis, shared=FrozenList((foreign,))))
-    absent = replace(queries, missing=FrozenList((tmp_path / "config",)))
+    absent = amend(
+        queries,
+        to(
+            FileQueries,
+            missing=FrozenList((PurePosixPath(tmp_path / "config"),)),
+        ),
+    )
     invalid = FrozenList((
         amend(result, to(ExternalResult, invocation=content_digest(b"other"))),
         amend(result, to(ExternalResult, analysis=None)),

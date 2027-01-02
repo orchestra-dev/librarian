@@ -5,7 +5,7 @@ lazy from collections.abc import Callable, Iterable, Iterator
 lazy from pathlib import Path, PurePosixPath
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import amend, replace, stateful, to
+from std.record import amend, stateful, to
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core import execution, verification
@@ -450,7 +450,7 @@ class Checks:
             accepted=accepted,
             plan=program.plan,
         )
-        return replace(result, refresh_seconds=seconds)
+        return amend(result, to(execution.Run[S], refresh_seconds=seconds))
 
 
 def python_clean_plan(

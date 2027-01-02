@@ -2,13 +2,14 @@ from functools import partial
 from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import amend, replace, to
+from std.record import amend, to
 lazy from std.collections import OrderedMapping
 
 from librarian.core.digests import Digest, content_digest
 from librarian.core.incremental import IndexPublication
 from librarian.core.index_parts import CommandProofs
 from librarian.core.indexers import BuildSources, IndexPlan, detected
+from librarian.core.scip import IndexMeta
 from librarian.shell.infrastructure.index.runtime import (
     Controls,
     ProjectedIndex,
@@ -212,8 +213,9 @@ def test_missing_duplicate_and_unexpected_documents_cannot_supply_a_command(
             GENERATION, read=partial(_section, product.data), inputs=inputs
         )
         assert FrozenList(kept for _, kept in found) == (SCRIPT,)
-    diagnosed = replace(
-        product.meta, syntax_errors=FrozenList((repo_path("app.ts"),))
+    diagnosed = amend(
+        product.meta,
+        to(IndexMeta, syntax_errors=FrozenList((repo_path("app.ts"),))),
     )
     invalid = amend(product, to(IndexPublication, meta=diagnosed))
     assert (

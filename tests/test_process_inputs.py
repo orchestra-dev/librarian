@@ -7,11 +7,11 @@ lazy from collections.abc import Iterator
 import pytest
 from pygit2 import init_repository
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import amend, replace, to
+from std.record import amend, to
 from std.result import Err, raised
 from std.runtime import run
 
-from librarian.core.digests import Mode, blob_id, content_digest
+from librarian.core.digests import Digest, Mode, blob_id, content_digest
 from librarian.core.file_queries import FileQueries
 from librarian.core.hermetic import (
     InputEffect,
@@ -416,8 +416,10 @@ def test_absence_directory_membership_and_search_order_are_inputs(
         evidence(amend(process, to(ProcessInputs, arguments=arguments)))
         != before
     )
-    env = FrozenOrderedDict((("HOME", "/work"),))
-    assert evidence(replace(process, environment=env)) != before
+    env = FrozenOrderedDict[str, str]((("HOME", "/work"),))
+    assert (
+        evidence(amend(process, to(ProcessInputs, environment=env))) != before
+    )
     assert (
         evidence(amend(process, to(ProcessInputs, directory=DEPENDENCIES)))
         != before
@@ -635,8 +637,10 @@ def test_only_changed_operations_remain_on_a_previously_clean_file(
                 else FrozenOrderedSet(after.operations)
             )
             assert remaining.get(path) == expected
-    fewer = FrozenOrderedDict((("second", content_digest(b"two")),))
-    removed = replace(calls, operations=fewer)
+    fewer = FrozenOrderedDict[str, Digest]((
+        ("second", content_digest(b"two")),
+    ))
+    removed = amend(calls, to(FileCalls, operations=fewer))
     assert store.confirmed(FrozenList((removed,))) is None
     assert removed.remaining(previous).get(SUBJECT) == FrozenOrderedSet()
 

@@ -11,7 +11,7 @@ lazy from collections.abc import Generator
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import Exited
-from std.record import amend, record, replace, to
+from std.record import amend, record, to
 from std.result import raised
 lazy from std.collections import OrderedSequence
 
@@ -307,7 +307,10 @@ def test_a_build_records_the_sources_taken_before_it_ran(
             ("Cargo.toml", b"[workspace]"),
         )),
     )
-    assert replace(meta, revision=None) == EncodedMeta.of(expected).manifest
+    assert (
+        amend(meta, to(IndexMeta, revision=None))
+        == EncodedMeta.of(expected).manifest
+    )
     assert meta == files.built()
 
 

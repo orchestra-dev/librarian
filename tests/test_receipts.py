@@ -3,7 +3,7 @@ lazy from pathlib import Path
 
 import pytest
 from std.collections import FrozenList
-from std.record import amend, replace, to
+from std.record import amend, to
 
 from librarian.core.receipts import (
     Checkout,
@@ -67,7 +67,7 @@ def test_each_checkout_projection_must_stay_fixed(
     assert before is not None
     record(FIRST, run=before.run, folder=tmp_path, coverage=Coverage())
     record(LAST, run=before.run, folder=tmp_path, coverage=_fresh("pass"))
-    checked = replace(CHECKOUT, **{field: "changed"})
+    checked = amend(CHECKOUT, to(Checkout, **{field: "changed"}))
 
     def checkout() -> Checkout:
         return checked
