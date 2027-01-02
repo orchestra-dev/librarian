@@ -10,7 +10,7 @@ from std.collections import (
     FrozenOrderedSet,
 )
 from std.consumers import related
-from std.record import record, replace, stateful
+from std.record import amend, record, stateful, to
 from tree_sitter import Node
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
@@ -371,7 +371,7 @@ def _joined_use(head: _Use, *, tail: _Use) -> _Use:
 
 
 def _rebound(uses: Iterable[_Use], *, binds: Binding) -> OrderedSequence[_Use]:
-    return FrozenList(replace(use, binds=binds) for use in uses)
+    return FrozenList(amend(use, to(_Use, binds=binds)) for use in uses)
 
 
 def _use_paths(node: Node) -> OrderedSequence[_Use]:
@@ -616,7 +616,7 @@ def _members(
     if member is None:
         return
     name = text(member)
-    yield replace(read, member=name, qualifier=qualifier)
+    yield amend(read, to(_Read, member=name, qualifier=qualifier))
     yield from _members(
         parent,
         read=read,
@@ -717,7 +717,7 @@ class _Statement:
                     pass
             for name in _bound_names(path.binds):
                 if deferred:
-                    yield replace(original, deferred=name)
+                    yield amend(original, to(ImportedPath, deferred=name))
                 yield from (
                     _read_site(original, read=read)
                     for read in uses.get(name, ())
@@ -729,11 +729,14 @@ class _Statement:
 
 
 def _read_site(original: ImportedPath, *, read: _Read) -> ImportedPath:
-    return replace(
+    return amend(
         original,
-        owner=read.owner,
-        member=read.member or original.member,
-        users=UsedBy(symbols=FrozenOrderedSet((read.owner, read.user))),
+        to(
+            ImportedPath,
+            owner=read.owner,
+            member=read.member or original.member,
+            users=UsedBy(symbols=FrozenOrderedSet((read.owner, read.user))),
+        ),
     )
 
 

@@ -4,11 +4,16 @@ lazy from pathlib import Path
 
 from std.codec import Json, Tags
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import record, replace, stateful
+from std.record import amend, record, stateful, to
 from std.result import FailureError, Ok, catching
 
 from librarian.core.digests import Digest
-from librarian.core.scip import IndexManifest, IndexMeta, IndexRevision
+from librarian.core.scip import (
+    IndexManifest,
+    IndexMeta,
+    IndexRevision,
+    SnapshotRef,
+)
 from librarian.shell.claim_graph.object_archive import ObjectArchive
 from librarian.shell.graph_nodes import index_for
 from librarian.shell.history_objects import Object, Roots, Update
@@ -104,7 +109,9 @@ class ClaimResolution:
             location=str(self.path),
             implementation=implementation,
             parser=self.parser,
-            files=replace(meta, revision=None, data=None),
+            files=amend(
+                meta, to(IndexMeta[SnapshotRef], revision=None, data=None)
+            ),
             sources=revision.sources,
             settings=revision.settings,
             documents=FrozenList(

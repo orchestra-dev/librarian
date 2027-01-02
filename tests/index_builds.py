@@ -5,7 +5,7 @@ from typing import Final, final
 lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import record, replace
+from std.record import amend, record, to
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core.digests import content_digest
@@ -95,7 +95,10 @@ class FakeStarter:
             for item in arguments
         )
         invocation = Invocation.capture(process)
-        reply = entry(self.replies, replace(invocation, arguments=normalized))
+        reply = entry(
+            self.replies,
+            amend(invocation, to(Invocation, arguments=normalized)),
+        )
         with self.journal.open("a", encoding="utf-8") as journal:
             _ = journal.write(join(normalized) + "\n")
         if target is not None:
@@ -206,7 +209,7 @@ def outcome(view: IndexView | None) -> Build | None:
 
 
 def at_commit(root: Path, *path_names: str, commit: str) -> BuildSources:
-    return replace(taken(root, *path_names), commit=commit)
+    return amend(taken(root, *path_names), to(BuildSources, commit=commit))
 
 
 def taken(root: Path, *path_names: str) -> BuildSources:

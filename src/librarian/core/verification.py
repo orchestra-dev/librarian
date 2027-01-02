@@ -10,7 +10,7 @@ from std.collections import (
     FrozenOrderedSet,
 )
 from std.consumers import duplicated
-from std.record import field, record, replace
+from std.record import amend, field, record, to
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.declarations import AlwaysRuns
@@ -94,7 +94,7 @@ def _scan_check(
         for name, item in rules.items()
         for entry in _entries(name, item=item)
     )
-    return replace(check, rule=RuleGroup(rules=base + members))
+    return amend(check, to(Check, rule=RuleGroup(rules=base + members)))
 
 
 def rule_scope(rule: str, *, path: RepoPath) -> ScopeName:
@@ -107,7 +107,9 @@ def _grouped(scan: FileScan, *, part: Part) -> Target:
     return Target(
         scope=ScopeName(str(part.path) or "."),
         unit=Unit(
-            check=replace(check, reach=Local(inputs=Included(paths=paths))),
+            check=amend(
+                check, to(Check, reach=Local(inputs=Included(paths=paths)))
+            ),
             subject=InPart(part=part),
         ),
     )

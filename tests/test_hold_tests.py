@@ -3,7 +3,7 @@ from hashlib import sha256
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 lazy from std.collections import OrderedSequence
 
 from librarian.core.affects import RecordedTest, granted_writes, hold_tests
@@ -136,8 +136,9 @@ def _named(
     *recorded: RecordedTest,
     collection: CollectionSettings = DEFAULT_COLLECTION,
 ) -> FrozenList[str]:
-    snapshot = replace(
-        _snapshot(), collection=PytestDiscovery.at_root(collection)
+    snapshot = amend(
+        _snapshot(),
+        to(Snapshot, collection=PytestDiscovery.at_root(collection)),
     )
     found = hold_tests(
         FrozenOrderedSet((written,)),

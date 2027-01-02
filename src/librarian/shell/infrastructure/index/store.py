@@ -21,7 +21,7 @@ from std.collections import (
 )
 from std.command import CommandFailed, detached
 from std.files import renamed, write
-from std.record import record, replace, stateful
+from std.record import amend, record, stateful, to
 from std.result import (
     Err,
     FailureError,
@@ -568,7 +568,7 @@ class AnalysisStore:
         placed = raised(self.analyses.publish(request) > run)
         return Published(
             entry=placed.entry,
-            parsed=replace(parsed, snapshots=placed.snapshots),
+            parsed=amend(parsed, to(ParsedInputs, snapshots=placed.snapshots)),
         )
 
     def select(self, entry: Reference, *, commit: str | None) -> None:
@@ -839,7 +839,9 @@ def _failure(
         case ChangedProjectError():
             return IndexFailure(stage=IndexStage.INPUTS)
         case IndexerError(pin=pin, problem=problem):
-            return replace(_failure(stage, problem), indexer=pin)
+            return amend(
+                _failure(stage, problem), to(IndexFailure, indexer=pin)
+            )
         case CalledProcessError(returncode=status):
             return IndexFailure(stage=stage, status=status)
         case RustAnalyzerVersionError():
@@ -971,15 +973,20 @@ class _Job:
             sources=self.taken.sources,
         )
         if view is None:
-            return replace(self, verified=verified)
+            return amend(self, to(_Job, verified=verified))
         parts = remembered.matching(
             generation, read=previous.payload.region, inputs=self.proofs
         )
-        retained = replace(view, retained=FrozenOrderedDict(parts))
-        return replace(
+        retained = amend(
+            view, to(ProjectedIndex, retained=FrozenOrderedDict(parts))
+        )
+        return amend(
             self,
-            indexer=replace(indexer, projection=retained),
-            verified=verified,
+            to(
+                _Job,
+                indexer=amend(indexer, to(ProcessIndexer, projection=retained)),
+                verified=verified,
+            ),
         )
 
     def parser_intact(self) -> bool:

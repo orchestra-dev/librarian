@@ -5,7 +5,7 @@ from typing import Final
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 lazy from std.collections import OrderedMapping
 
 from librarian.core.agents import AgentName
@@ -242,39 +242,49 @@ def test_stores_differing_only_in_a_loaded_index_key_units_differently() -> (
 ):
     python = Indexed.by(("scip-python index",))
     typescript = Indexed.by(("scip-typescript index",))
-    assert _made_by(replace(PINS, index=python)) != _made_by(PINS)
-    assert _made_by(replace(PINS, index=python)) != _made_by(
-        replace(PINS, index=typescript)
+    assert _made_by(amend(PINS, to(Pins, index=python))) != _made_by(PINS)
+    assert _made_by(amend(PINS, to(Pins, index=python))) != _made_by(
+        amend(PINS, to(Pins, index=typescript))
     )
 
 
 def test_the_index_keys_on_arguments_including_their_boundaries() -> None:
-    first = replace(PINS, index=Indexed.by(("index 'a b'",)))
-    same = replace(PINS, index=Indexed.by(('index  "a b"',)))
-    split = replace(PINS, index=Indexed.by(("index a b",)))
+    first = amend(PINS, to(Pins, index=Indexed.by(("index 'a b'",))))
+    same = amend(PINS, to(Pins, index=Indexed.by(('index  "a b"',))))
+    split = amend(PINS, to(Pins, index=Indexed.by(("index a b",))))
     assert _made_by(first) == _made_by(same)
     assert _made_by(first) != _made_by(split)
 
 
 def test_key_format_and_selected_indexer_versions_change_the_unit_key() -> None:
-    bumped = replace(PINS, key_format="0")
-    pinned = replace(
-        PINS, indexers=FrozenList((IndexerPin(name="indexer", version="2"),))
+    bumped = amend(PINS, to(Pins, key_format="0"))
+    pinned = amend(
+        PINS,
+        to(
+            Pins,
+            indexers=FrozenList((IndexerPin(name="indexer", version="2"),)),
+        ),
     )
     assert _made_by(bumped) != _made_by(PINS)
-    renamed = replace(
-        PINS, indexers=FrozenList((IndexerPin(name="another", version="1"),))
+    renamed = amend(
+        PINS,
+        to(
+            Pins,
+            indexers=FrozenList((IndexerPin(name="another", version="1"),)),
+        ),
     )
     assert _made_by(pinned) != _made_by(PINS)
     assert _made_by(renamed) != _made_by(PINS)
 
 
 def test_the_pinned_python_changes_every_unit_key() -> None:
-    assert _made_by(replace(PINS, python=Version("3.15"))) != _made_by(PINS)
+    assert _made_by(amend(PINS, to(Pins, python=Version("3.15")))) != _made_by(
+        PINS
+    )
 
 
 def test_a_librarian_release_changes_every_unit_key() -> None:
-    bumped = replace(PINS, librarian=Version("0.2.0"))
+    bumped = amend(PINS, to(Pins, librarian=Version("0.2.0")))
     assert _made_by(bumped) != _made_by(PINS)
 
 
@@ -286,17 +296,26 @@ def test_interpreters_of_one_python_pin_key_apart_by_their_build() -> None:
         machine="x86_64",
         threading=Threading.GIL,
     )
-    rebuilt = replace(built, build="3.15.2 (main, Dec 1 2026) [GCC 15.1]")
+    rebuilt = amend(
+        built, to(Interpreter, build="3.15.2 (main, Dec 1 2026) [GCC 15.1]")
+    )
     keys = FrozenList(
-        _made_by(replace(PINS, interpreter=each))
-        for each in (None, built, rebuilt, replace(built, machine="aarch64"))
+        _made_by(amend(PINS, to(Pins, interpreter=each)))
+        for each in (
+            None,
+            built,
+            rebuilt,
+            amend(built, to(Interpreter, machine="aarch64")),
+        )
     )
     assert len(FrozenOrderedSet(keys)) == len(keys)
 
 
 def _invoked(invocation: Invocation | Unstated) -> Key:
-    check = replace(UNIT.check, invocation=invocation)
-    return unit_key(replace(UNIT, check=check), reads=FrozenList(), pins=PINS)
+    check = amend(UNIT.check, to(Check, invocation=invocation))
+    return unit_key(
+        amend(UNIT, to(Unit, check=check)), reads=FrozenList(), pins=PINS
+    )
 
 
 def test_a_checks_arguments_change_its_unit_keys() -> None:
@@ -315,13 +334,19 @@ def test_a_checks_arguments_change_its_unit_keys() -> None:
 
 
 def test_a_composing_checks_invocation_changes_the_composed_key() -> None:
-    by = replace(UNIT.check, invocation=Invocation(arguments=FrozenList()))
-    composed = replace(UNIT.check, reach=Composed(by=by))
-    revised_unit = replace(
-        UNIT, check=replace(composed, reach=Composed(by=UNIT.check))
+    by = amend(
+        UNIT.check, to(Check, invocation=Invocation(arguments=FrozenList()))
+    )
+    composed = amend(UNIT.check, to(Check, reach=Composed(by=by)))
+    revised_unit = amend(
+        UNIT,
+        to(
+            Unit,
+            check=amend(composed, to(Check, reach=Composed(by=UNIT.check))),
+        ),
     )
     assert unit_key(
-        replace(UNIT, check=composed), reads=FrozenList(), pins=PINS
+        amend(UNIT, to(Unit, check=composed)), reads=FrozenList(), pins=PINS
     ) != unit_key(
         revised_unit,
         reads=FrozenList(),

@@ -2,7 +2,7 @@ from typing import Final
 
 from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 from std.result import raised
 
 from librarian.core.codemap import (
@@ -89,7 +89,9 @@ def test_files_are_grouped_under_each_of_their_directories() -> None:
 
 def test_file_groups_keep_the_first_appearance_of_each_file() -> None:
     other = function_named("tests/t.py::test_quote")
-    revised_changed = replace(CHANGED, symbols=FrozenList((TEST, TOTAL, other)))
+    revised_changed = amend(
+        CHANGED, to(CodeMap, symbols=FrozenList((TEST, TOTAL, other)))
+    )
     data = map_data(revised_changed)
     assert FrozenList(group.id for group in data.groups) == (
         "a",
@@ -129,7 +131,7 @@ def test_map_data_marks_tests_changes_and_impact() -> None:
 
 def test_embedded_data_cannot_close_its_script() -> None:
     attack = sample("data/web/hostile.html").rstrip("\n")
-    hostile = replace(PLAIN, limitations=FrozenList((attack,)))
+    hostile = amend(PLAIN, to(CodeMap, limitations=FrozenList((attack,))))
     found = embedded(map_data(hostile))
     assert "<" not in found
     payload = raised(Json.parse(found))
@@ -154,7 +156,7 @@ def test_the_summary_lists_changes_dependents_and_tests() -> None:
 
 def test_changes_outside_the_graph_reach_the_viewer_and_summary() -> None:
     paths = FrozenList(("rates.json", "a\n### heading.md"))
-    data = replace(PLAIN, base="main", unmapped=paths)
+    data = amend(PLAIN, to(CodeMap, base="main", unmapped=paths))
     assert map_data(data).unmapped == paths
     expected = (
         "\n### Changed files outside the symbol graph\n\n"

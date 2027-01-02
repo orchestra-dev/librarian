@@ -7,7 +7,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.record import replace
+from std.record import amend, to
 
 from librarian.core import units
 from librarian.core.declarations import (
@@ -33,6 +33,7 @@ from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
 from librarian.core.units import (
+    Check,
     Composed,
     EveryMutation,
     Mutant,
@@ -172,10 +173,13 @@ def _snapshot(
     )
 
 
-MUTMUT: Final = replace(
+MUTMUT: Final = amend(
     PYTEST,
-    tool=Tool(name=ToolName("mutmut"), version=Version("1.0.0")),
-    reach=Composed(by=PYTEST),
+    to(
+        Check,
+        tool=Tool(name=ToolName("mutmut"), version=Version("1.0.0")),
+        reach=Composed(by=PYTEST),
+    ),
 )
 
 
@@ -223,12 +227,15 @@ def test_data_support_can_be_followed_in_both_directions_after_removal() -> (
 ):
     present = _snapshot()
     path = repo_path(RATES)
-    removed = replace(
+    removed = amend(
         present,
-        files=FrozenOrderedDict(
-            (file, digest)
-            for file, digest in present.files.items()
-            if file != path
+        to(
+            Snapshot,
+            files=FrozenOrderedDict(
+                (file, digest)
+                for file, digest in present.files.items()
+                if file != path
+            ),
         ),
     )
     unit = _test(present, "test_rates")
@@ -337,7 +344,7 @@ def test_a_test_probes_an_unseen_name_from_a_parent_directory() -> None:
 
 
 def test_a_file_outside_the_data_roots_is_no_test_data() -> None:
-    undeclared = replace(DECLARED, data=FrozenOrderedSet())
+    undeclared = amend(DECLARED, to(Declarations, data=FrozenOrderedSet()))
     assert _rekeyed((RATES, '{"vat": 2}'), declarations=undeclared) == ()
 
 
@@ -369,7 +376,9 @@ def test_a_declared_read_makes_its_readers_tests_mutant_candidates() -> None:
 
 def test_a_test_declared_to_always_run_has_no_key() -> None:
     plain = symbol(f"{TESTS}::test_plain")
-    declarations = replace(DECLARED, always=FrozenOrderedSet((plain,)))
+    declarations = amend(
+        DECLARED, to(Declarations, always=FrozenOrderedSet((plain,)))
+    )
     snapshot = _snapshot(declarations=declarations)
     assert entry(_keys(snapshot), "test_plain") == AlwaysRuns(test=plain)
     item_keys = entry(_keys(snapshot), "test_rates")
@@ -378,7 +387,9 @@ def test_a_test_declared_to_always_run_has_no_key() -> None:
 
 def test_a_mutant_whose_candidate_always_runs_has_no_key() -> None:
     spawn = symbol(f"{TESTS}::test_spawn")
-    declarations = replace(DECLARED, always=FrozenOrderedSet((spawn,)))
+    declarations = amend(
+        DECLARED, to(Declarations, always=FrozenOrderedSet((spawn,)))
+    )
     snapshot = _snapshot(declarations=declarations)
     work = entry(snapshot.graph.by_id, symbol(f"{WORKER}::work"))
     unit = Unit(
@@ -390,7 +401,9 @@ def test_a_mutant_whose_candidate_always_runs_has_no_key() -> None:
 
 def test_a_declaration_naming_nothing_in_the_checkout_is_misdeclared() -> None:
     gone = symbol(f"{LOAD}::gone")
-    declared = replace(DECLARED, always=FrozenOrderedSet((gone,)))
+    declared = amend(
+        DECLARED, to(Declarations, always=FrozenOrderedSet((gone,)))
+    )
     assert misdeclared(_snapshot(declarations=declared)) == Misdeclared(
         entry=str(gone), reason="not in the checkout"
     )
@@ -409,9 +422,12 @@ def test_the_project_declares_its_data_reads_and_tests_in_its_config() -> None:
         "[tool.librarian.reads]\n"
         '"pkg/load.py::spawn" = ["pkg/worker.py"]\n'
     )
-    assert _declarations(text) == replace(
+    assert _declarations(text) == amend(
         DECLARED,
-        always=FrozenOrderedSet((symbol(f"{TESTS}::test_plain"),)),
+        to(
+            Declarations,
+            always=FrozenOrderedSet((symbol(f"{TESTS}::test_plain"),)),
+        ),
     )
     assert _declarations("[project]\nname = 'x'\n") == NO_DECLARATIONS
 

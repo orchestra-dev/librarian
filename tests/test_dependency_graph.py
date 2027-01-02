@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core import units
@@ -41,7 +41,7 @@ from librarian.core.holds import (
     fingerprint,
 )
 from librarian.core.indexers import detected, indexer_pins
-from librarian.core.keys import Indexed, Snapshot, Version
+from librarian.core.keys import Indexed, Pins, Snapshot, Version
 from librarian.core.lockfiles import Configs
 from librarian.core.outcomes import Observed, Passed
 from librarian.core.probes import Beside, Listing, Probe
@@ -181,16 +181,22 @@ def test_python_analyzer_reads_only_the_resolution_settings_of_the_manifest() ->
     text = entry(TEST_SOURCES, PROJECT) + "[project]\nname = 'shop'\n"
     sources = TEST_SOURCES | FrozenOrderedDict(((PROJECT, text),))
     plan = detected(FrozenList(sources), project="shop")
-    pins = replace(
+    pins = amend(
         PINS,
-        index=Indexed.by(plan.commands),
-        indexers=indexer_pins(plan.commands),
+        to(
+            Pins,
+            index=Indexed.by(plan.commands),
+            indexers=indexer_pins(plan.commands),
+        ),
     )
     indexed_sources = FrozenOrderedSet(map(repo_path, (TESTS, SOURCE)))
-    snapshot = replace(
+    snapshot = amend(
         _snapshot(sources),
-        pins=pins,
-        indexed_sources=indexed_sources,
+        to(
+            Snapshot,
+            pins=pins,
+            indexed_sources=indexed_sources,
+        ),
     )
     unit = _case(snapshot)
     graph = dependency_graph((unit,), snapshot=snapshot)
@@ -208,8 +214,8 @@ def test_discovery_paths_keep_both_reasons_for_the_same_lookup() -> None:
     case = _case(snapshot)
     listing = Listing(directory=TEST.path.parent)
     beside = Beside(name=Segment("test_billing.py"))
-    tool = replace(case.check.tool, scans=FrozenList((listing, beside)))
-    unit = replace(case, check=replace(case.check, tool=tool))
+    tool = amend(case.check.tool, to(Tool, scans=FrozenList((listing, beside))))
+    unit = amend(case, to(Unit, check=amend(case.check, to(Check, tool=tool))))
     graph = dependency_graph((unit,), snapshot=snapshot)
     links = graph.inputs(unit) & graph.consumers(TEST.path)
     evidence = FrozenOrderedSet(
@@ -228,8 +234,9 @@ def test_discovery_paths_keep_both_reasons_for_the_same_lookup() -> None:
 
 
 def test_a_check_can_read_the_source_position_of_its_test() -> None:
-    snapshot = replace(
-        _snapshot(TEST_SOURCES), position_readers=FrozenOrderedSet((TEST,))
+    snapshot = amend(
+        _snapshot(TEST_SOURCES),
+        to(Snapshot, position_readers=FrozenOrderedSet((TEST,))),
     )
     unit = _case(snapshot)
     graph = dependency_graph((unit,), snapshot=snapshot)
@@ -536,10 +543,13 @@ def test_redirecting_a_call_inside_one_recursive_group_rekeys_the_caller() -> (
 def test_a_rule_reports_a_new_entry_to_the_same_recursive_group() -> None:
     before = _recursive_call(FIXTURE)
     after = _recursive_call(GUESSED)
-    check = replace(
+    check = amend(
         _case(before).check,
-        rule=units.RuleCode(symbol=entry(before.graph.by_id, TEST)),
-        reach=units.Local(),
+        to(
+            Check,
+            rule=units.RuleCode(symbol=entry(before.graph.by_id, TEST)),
+            reach=units.Local(),
+        ),
     )
     unit = Unit(check=check, subject=units.Whole())
     redirect = _redirect(unit, before=before, after=after)

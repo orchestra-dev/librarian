@@ -11,7 +11,7 @@ from std.collections import (
     FrozenOrderedSet,
 )
 from std.consumers import grouped, related, tallied
-from std.record import record, replace
+from std.record import amend, record, to
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.closures import connected, fixed_point
@@ -310,7 +310,7 @@ def cycles(links: Links) -> FrozenList[FrozenList[int]]:
 
 
 def _cycled(node: GraphNode, *, cycle: int | None) -> GraphNode:
-    return replace(node, cycle=cycle)
+    return amend(node, to(GraphNode, cycle=cycle))
 
 
 def _categories(profile: Profile) -> OrderedSet[str]:

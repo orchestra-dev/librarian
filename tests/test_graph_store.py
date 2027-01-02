@@ -12,13 +12,17 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedMapping,
 )
-from std.record import replace
+from std.record import amend, to
 from std.result import FailureError
 from std.schema import Malformed
 lazy from std.collections import OrderedSequence
 
 from librarian.core.claims import EditSources
-from librarian.core.collection import DEFAULT_COLLECTION, PytestDiscovery
+from librarian.core.collection import (
+    DEFAULT_COLLECTION,
+    CollectionSettings,
+    PytestDiscovery,
+)
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, Evidence, Site
 from librarian.core.holds import Commit
@@ -37,6 +41,7 @@ from librarian.core.selection import ImportRows
 from librarian.core.symbols import SymbolId, body_of
 from librarian.core.sync import WorktreeStatus, read_files
 from librarian.core.tree import FileTree, file_tree
+from librarian.shell.infrastructure.graph import GraphUpdate
 from tests.examples import billing_files, fixtures_files, imports_py_files
 from tests.fakes import FakeNotes
 from tests.recorded import (
@@ -344,7 +349,7 @@ def test_a_parser_change_invalidates_the_working_graph_and_its_retained_rows(
     read = partial(read_files, contents=sources)
     assert stored(graph, sources).parsed == 0
     with graph.updating() as writer:
-        other = replace(writer, parser=Digest("different"))
+        other = amend(writer, to(GraphUpdate, parser=Digest("different")))
         assert other.load_index(RECORDED_STAMP, contents=_no_contents)
         assert other.store(current, read=read).parsed == len(current)
     assert not graph.is_exact(REPORT)
@@ -365,7 +370,7 @@ def test_an_unknown_parser_cannot_restore_or_publish_a_graph(
     read = partial(read_files, contents=sources)
     for _ in range(2):
         with graph.updating() as writer:
-            unproven = replace(writer, parser=None)
+            unproven = amend(writer, to(GraphUpdate, parser=None))
             assert unproven.load_index(RECORDED_STAMP, contents=_no_contents)
             assert unproven.store(current, read=read).parsed == 1
             assert not writer.history.roots()
@@ -491,10 +496,13 @@ def test_interrupted_refresh_keeps_the_previous_index_and_parses(
 
 def _redirected(files: RecordingFiles, *, edge: Edge) -> IndexContents:
     original = recorded_contents(files, repo_sources(files))
-    return replace(
+    return amend(
         original,
-        edges=FrozenList(
-            edge if item == CALLS else item for item in original.edges
+        to(
+            IndexContents,
+            edges=FrozenList(
+                edge if item == CALLS else item for item in original.edges
+            ),
         ),
     )
 
@@ -505,7 +513,7 @@ def test_retargeting_an_unchanged_caller_replaces_both_directions(
     files = billing_files()
     graph = _indexed(tmp_path, files)
     before = graph.synced()
-    redirected = replace(CALLS, dst=AMOUNT)
+    redirected = amend(CALLS, to(Edge, dst=AMOUNT))
     with graph.updating() as writer:
         assert writer.load_index(
             "redirected", contents=partial(_redirected, files, edge=redirected)
@@ -559,7 +567,10 @@ def test_discovery_changes_relink_unchanged_files(tmp_path: Path) -> None:
     fixture = symbol("tests/conftest.py::invoice")
     assert graph.edges_to(fixture)
     sources = repo_sources(files)
-    settings = replace(DEFAULT_COLLECTION, functions=FrozenList(("check",)))
+    settings = amend(
+        DEFAULT_COLLECTION,
+        to(CollectionSettings, functions=FrozenList(("check",))),
+    )
     with graph.updating() as writer:
         report = writer.store(
             present(sources),

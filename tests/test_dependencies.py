@@ -12,7 +12,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSet,
 )
-from std.record import field, replace, stateful
+from std.record import amend, field, stateful, to
 
 from librarian.core import agents, units
 from librarian.core.agents import AgentName
@@ -546,8 +546,12 @@ def test_keying_refuses_a_package_the_lock_doesnt_list_where_tests_run(
         files=FrozenList(),
         source=Registry(),
     )
-    tested = replace(
-        found, tree=FakeTree(root=TREE_ROOT, tested=FrozenList((extra,)))
+    tested = amend(
+        found,
+        to(
+            Librarian,
+            tree=FakeTree(root=TREE_ROOT, tested=FrozenList((extra,))),
+        ),
     )
     refused = Keys.opened(tested)
     assert refused == Unlocked(
@@ -612,10 +616,13 @@ def test_a_shared_cache_uses_the_environment_passed_to_the_indexer(
         version="1",
         files=FrozenList((DistributionFile("dep/mod.py"),)),
     )
-    second = replace(
+    second = amend(
         first,
-        environment=PythonEnvironment(
-            paths=FrozenList(), packages=FrozenList((package,))
+        to(
+            DependencyIndexer,
+            environment=PythonEnvironment(
+                paths=FrozenList(), packages=FrozenList((package,))
+            ),
         ),
     )
     cache = tmp_path / "cache"
@@ -796,7 +803,7 @@ def test_a_failed_first_index_waits_for_new_inputs_or_a_retry(
         refused.error == "compiler indexing failed during index output decoding"
     )
     assert not first.holds.active()
-    working = replace(failed, data=REPO_INDEX)
+    working = amend(failed, to(DependencyIndexer, data=REPO_INDEX))
     reopened = _opened(root, cache=cache, indexer=working)
     assert claim(reopened, "b", Aspect.BODY, MAKE).error == refused.error
     assert not reopened.holds.active()
@@ -818,8 +825,8 @@ def test_an_uncommitted_correction_retries_the_failed_first_index(
     assert not claim(first, "a", Aspect.BODY, MAKE).ok
     assert failed.index_runs() == 1
     write_file(root, "app.py", APP)
-    working = replace(failed, data=REPO_INDEX)
-    opened = replace(first, indexer=working)
+    working = amend(failed, to(DependencyIndexer, data=REPO_INDEX))
+    opened = amend(first, to(Librarian, indexer=working))
     assert claim(opened, "a", Aspect.BODY, MAKE).ok
     assert (working.index_runs(), working.dependency_runs()) == (TWO, 1)
 
@@ -830,8 +837,8 @@ def test_a_dependency_correction_retries_the_failed_first_index(
     root = _repo(tmp_path / "repo")
     failed = DependencyIndexer(data=b"\xff")
     first = _opened(root, cache=tmp_path / "cache", indexer=failed)
-    working = replace(failed, data=REPO_INDEX)
-    reopened = replace(first, indexer=working)
+    working = amend(failed, to(DependencyIndexer, data=REPO_INDEX))
+    reopened = amend(first, to(Librarian, indexer=working))
     write_file(root, "README.md", "Notes\n")
     stage(root)
     assert not claim(reopened, "a", Aspect.BODY, MAKE).ok
@@ -1002,7 +1009,7 @@ def _detected(
         )),
     )
     assert found is not None
-    return replace(found, indexer=indexer)
+    return amend(found, to(Librarian, indexer=indexer))
 
 
 def test_a_recorded_graph_is_reused_only_with_matching_bindings(
@@ -1113,7 +1120,7 @@ def test_a_run_requires_the_dependency_files_used_to_key_it(
         return ""
 
     tracked_tree = TrackedTree.of(Repository(root))
-    tree = replace(tracked_tree, start=install)
+    tree = amend(tracked_tree, to(TrackedTree, start=install))
     with tree.run(snapshot) as original:
         assert isinstance(original, TreeRun)
     write_file(root, f"{SITE}/{BASE_FILE}", CHANGED_BASE)

@@ -4,12 +4,12 @@ from typing import Final
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 lazy from std.collections import OrderedSequence
 
 from librarian.core.indexers import RUST_ANALYZER
 from librarian.core.resync import SyncedFilePath
-from librarian.core.scip import IndexMeta, index_meta
+from librarian.core.scip import IndexMeta, Snapshot, SnapshotRef, index_meta
 from librarian.core.sync import read_files
 from librarian.shell.graph_nodes import index_for
 from librarian.shell.history_objects import restored
@@ -89,7 +89,7 @@ def _observed(source: IndexDocuments, *, log: CallLog) -> IndexDocuments:
         log.add("snapshot", str(found.path))
         return found
 
-    return replace(source, read=read, stored=snapshot)
+    return amend(source, to(IndexDocuments, read=read, stored=snapshot))
 
 
 def _refresh(
@@ -191,13 +191,16 @@ def test_new_parse_facts_invalidate_a_lookup_with_unchanged_source_and_scip(
 ) -> None:
     before = _source(index(CALLER, PROVIDER, OTHER), *SOURCES)
     original = before.contents().meta
-    meta = replace(
+    meta = amend(
         original,
-        files=FrozenList(
-            replace(snap, imports=FrozenList((5,)))
-            if str(snap.path) == "a.py"
-            else snap
-            for snap in original.files
+        to(
+            IndexMeta[Snapshot],
+            files=FrozenList(
+                amend(snap, to(Snapshot, imports=FrozenList((5,))))
+                if str(snap.path) == "a.py"
+                else snap
+                for snap in original.files
+            ),
         ),
     )
     after = index_documents(
@@ -318,9 +321,12 @@ def _resolved_claim(
     stamp: str,
     log: CallLog,
 ) -> GraphStore:
-    graph = replace(
+    graph = amend(
         GraphStore.open(root / f"{stamp}.db"),
-        claim_cache=root / "claim-resolution.zst",
+        to(
+            GraphStore,
+            claim_cache=root / "claim-resolution.zst",
+        ),
     )
     observed = partial(_observed, source, log=log)
     with graph.updating() as writer:
@@ -413,7 +419,15 @@ def test_same_compiler_documents_with_different_snapshot_inputs_resolve_again(
 ) -> None:
     source = _compiler_outputs(tmp_path)
     _ = _resolved_claim(tmp_path, source=source, stamp="first", log=CallLog())
-    changed = replace(source, meta=replace(source.meta, commit="a" * 40))
+    changed = amend(
+        source,
+        to(
+            IndexDocuments,
+            meta=amend(
+                source.meta, to(IndexMeta[SnapshotRef], commit="a" * 40)
+            ),
+        ),
+    )
     log = CallLog()
     _ = _resolved_claim(tmp_path, source=changed, stamp="second", log=log)
     assert log.calls
@@ -428,7 +442,7 @@ def test_a_changed_compiler_document_invalidates_the_saved_resolution(
     )
     data = index(document("a.py"), PROVIDER) + _mixed_documents()
     alternate = _source(data, *_mixed_sources().items())
-    changed = replace(source, versions=alternate.versions)
+    changed = amend(source, to(IndexDocuments, versions=alternate.versions))
     log = CallLog()
     current = _resolved_claim(tmp_path, source=changed, stamp="second", log=log)
     assert log.calls
@@ -689,8 +703,11 @@ def test_reordered_competing_providers_rebind_the_caller(
 
 def _rust_source(data: bytes, *sources: tuple[str, bytes]) -> IndexDocuments:
     source = _source(data, *sources)
-    meta = replace(source.meta, indexers=FrozenList((RUST_ANALYZER,)))
-    return replace(source, meta=meta)
+    meta = amend(
+        source.meta,
+        to(IndexMeta[SnapshotRef], indexers=FrozenList((RUST_ANALYZER,))),
+    )
+    return amend(source, to(IndexDocuments, meta=meta))
 
 
 def test_rust_collisions_only_invalidate_calls_without_local_evidence(

@@ -2,7 +2,7 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 from std.collections import FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 
 from librarian.shell.read_view import ReadView
 
@@ -24,7 +24,9 @@ def test_guest_mounts_are_absolute_disjoint_and_restricted(
 ) -> None:
     for guest in ("relative", "/", "/guest/../elsewhere", "/project/child"):
         extra = FrozenOrderedDict(((PurePosixPath(guest), tmp_path / "src"),))
-        assert not replace(view, roots=view.roots | extra).available()
+        assert not amend(
+            view, to(ReadView, roots=view.roots | extra)
+        ).available()
     namespace = view.namespace(
         directory=PurePosixPath("/project"),
         program=PurePosixPath("/project/tool"),
@@ -32,19 +34,29 @@ def test_guest_mounts_are_absolute_disjoint_and_restricted(
     )
     assert namespace.prefix() is not None
     assert (
-        replace(namespace, request=PurePosixPath("/project/input")).prefix()
+        amend(
+            namespace,
+            to(type(namespace), request=PurePosixPath("/project/input")),
+        ).prefix()
         is None
     )
     assert (
-        replace(namespace, request=PurePosixPath("/proc/input")).prefix()
+        amend(
+            namespace, to(type(namespace), request=PurePosixPath("/proc/input"))
+        ).prefix()
         is None
     )
     assert (
-        replace(namespace, request=PurePosixPath("/request/input")).prefix()
+        amend(
+            namespace,
+            to(type(namespace), request=PurePosixPath("/request/input")),
+        ).prefix()
         is not None
     )
     assert (
-        replace(namespace, executable=PurePosixPath("/outside")).prefix()
+        amend(
+            namespace, to(type(namespace), executable=PurePosixPath("/outside"))
+        ).prefix()
         is None
     )
 
@@ -67,4 +79,7 @@ def test_aliases_cannot_shadow_mounts_or_expose_undeclared_paths(
         aliases = FrozenOrderedDict((
             (PurePosixPath(name), PurePosixPath(target)),
         ))
-        assert replace(namespace, aliases=aliases).prefix() is None
+        assert (
+            amend(namespace, to(type(namespace), aliases=aliases)).prefix()
+            is None
+        )

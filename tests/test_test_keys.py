@@ -3,11 +3,11 @@ from typing import Final
 lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core import units
-from librarian.core.declarations import AlwaysRuns, Limit
+from librarian.core.declarations import AlwaysRuns, Declarations, Limit
 from librarian.core.declared_reads import Reach
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.explanations import ChangedKey, UnavailableKey, UnitPair
@@ -61,6 +61,7 @@ from librarian.core.units import (
     RuleGroup,
     RuleId,
     RuleTool,
+    TestCase,
     Tool,
     ToolName,
     Unit,
@@ -388,7 +389,7 @@ def _tool(name: str) -> Check:
 
 
 PYTEST: Final = _tool("pytest")
-MUTMUT: Final = replace(_tool("mutmut"), reach=Composed(by=PYTEST))
+MUTMUT: Final = amend(_tool("mutmut"), to(Check, reach=Composed(by=PYTEST)))
 
 
 def _test(snapshot: Snapshot, name: str) -> Unit:
@@ -440,7 +441,9 @@ def test_parameter_cases_share_the_function_key() -> None:
     unit = _test(snapshot, "test_double")
     assert isinstance(unit.subject, units.TestCase)
     cases = FrozenList(
-        replace(unit, subject=replace(unit.subject, case=case))
+        amend(
+            unit, to(Unit, subject=amend(unit.subject, to(TestCase, case=case)))
+        )
         for case in (None, "one", "two")
     )
     keys = unit_keys(cases, snapshot=snapshot)
@@ -451,7 +454,7 @@ def test_parameter_cases_share_the_function_key() -> None:
 
 def _broken(path_text: str) -> OrderedMapping[str, UnitKey]:
     errors = FrozenOrderedSet((repo_path(path_text),))
-    revised_snapshot = replace(_snapshot(), syntax_errors=errors)
+    revised_snapshot = amend(_snapshot(), to(Snapshot, syntax_errors=errors))
     return _test_keys(revised_snapshot)
 
 
@@ -558,7 +561,9 @@ def test_refreshed_keys_recheck_absent_imports_with_reused_definitions() -> (
     tests = FrozenList(_test(original, name) for name in TESTED)
     before = keys.analysis.static_unit_keys(tests)
     shadowed = _snapshot(("pkg/calc/__init__.py", ""))
-    branched = replace(keys, application=FakeApplication(snapshot=shadowed))
+    branched = amend(
+        keys, to(Keys, application=FakeApplication(snapshot=shadowed))
+    )
     refreshed = branched.refreshed()
     assert isinstance(refreshed, Keys)
     after = refreshed.analysis.static_unit_keys(tests)
@@ -1053,7 +1058,7 @@ def test_a_package_no_test_reaches_rekeys_no_test() -> None:
 
 def _interface_key(*edits: tuple[str, str]) -> UnitKey:
     snapshot = _snapshot(*edits)
-    check = replace(_tool("basedpyright"), reach=Interface())
+    check = amend(_tool("basedpyright"), to(Check, reach=Interface()))
     unit = Unit(
         check=check, subject=InFile(file=tracked_file(snapshot.tree, CALC))
     )
@@ -1154,8 +1159,8 @@ def _configured_mutant(*edits: tuple[str, str]) -> MutantKeys:
         under=ROOT_KEY,
     )
     unit = _mutant(snapshot)
-    check = replace(unit.check, config=FrozenList((config,)))
-    configured = replace(unit, check=check)
+    check = amend(unit.check, to(Check, config=FrozenList((config,))))
+    configured = amend(unit, to(Unit, check=check))
     return _static_mutant(configured, snapshot=snapshot)
 
 
@@ -1177,27 +1182,33 @@ def test_mutator_and_test_adapter_edits_rekey_exact_kills_and_survivors() -> (
         snapshot = _snapshot(*edits)
         mutator = entry(snapshot.graph.by_id, symbol("mutator.py::run"))
         tester = entry(snapshot.graph.by_id, symbol("tester.py::run"))
-        test_check = replace(
+        test_check = amend(
             PYTEST,
-            rule=RuleGroup(
-                rules=FrozenList((
-                    RuleTool(id=RuleId("pytest")),
-                    RuleCode(symbol=tester),
-                ))
+            to(
+                Check,
+                rule=RuleGroup(
+                    rules=FrozenList((
+                        RuleTool(id=RuleId("pytest")),
+                        RuleCode(symbol=tester),
+                    ))
+                ),
             ),
         )
         unit = _mutant(snapshot)
-        adapted = replace(
+        adapted = amend(
             unit.check,
-            rule=RuleGroup(
-                rules=FrozenList((
-                    RuleTool(id=RuleId("mutmut")),
-                    RuleCode(symbol=mutator),
-                ))
+            to(
+                Check,
+                rule=RuleGroup(
+                    rules=FrozenList((
+                        RuleTool(id=RuleId("mutmut")),
+                        RuleCode(symbol=mutator),
+                    ))
+                ),
+                reach=Composed(by=test_check),
             ),
-            reach=Composed(by=test_check),
         )
-        adapted_unit = replace(unit, check=adapted)
+        adapted_unit = amend(unit, to(Unit, check=adapted))
         return _static_mutant(adapted_unit, snapshot=snapshot)
 
     source = "def run():\n    return 1\n"
@@ -1383,12 +1394,16 @@ def test_one_always_run_candidate_cannot_make_an_unindexed_kill_reusable() -> (
 ):
     initial = _snapshot()
     excluded = symbol(f"{TESTS}::test_box")
-    declarations = replace(
-        initial.declarations, always=FrozenOrderedSet((excluded,))
+    declarations = amend(
+        initial.declarations,
+        to(Declarations, always=FrozenOrderedSet((excluded,))),
     )
-    snapshot = replace(
+    snapshot = amend(
         initial,
-        declarations=declarations,
+        to(
+            Snapshot,
+            declarations=declarations,
+        ),
     )
     keys = _opened(snapshot)
     profile = RunnerProfile(
@@ -1397,21 +1412,30 @@ def test_one_always_run_candidate_cannot_make_an_unindexed_kill_reusable() -> (
             (effect, FixedInput()) for effect in InputEffect
         ),
     )
-    check = replace(
+    check = amend(
         PYTEST,
-        invocation=Invocation(arguments=FrozenList(("pytest",))),
-        execution=profile,
+        to(
+            Check,
+            invocation=Invocation(arguments=FrozenList(("pytest",))),
+            execution=profile,
+        ),
     )
     base = _triple_unit(snapshot)
-    new_check = replace(
+    new_check = amend(
         base.check,
-        reach=Composed(by=check),
-        execution=profile,
-        invocation=Invocation(arguments=FrozenList(("mutmut",))),
+        to(
+            Check,
+            reach=Composed(by=check),
+            execution=profile,
+            invocation=Invocation(arguments=FrozenList(("mutmut",))),
+        ),
     )
-    unit = replace(
+    unit = amend(
         base,
-        check=new_check,
+        to(
+            Unit,
+            check=new_check,
+        ),
     )
     details = entry(keys.analysis.explain((unit,), enforced=(profile,)), unit)
     assert details.key == AlwaysRuns(test=excluded)
@@ -1428,7 +1452,7 @@ def test_a_mutation_explanation_requires_all_candidate_keys_for_a_survivor() -> 
 ):
     snapshot = _snapshot()
     before = _opened(snapshot)
-    after = replace(before, session=_snapshot((TESTS, BOX_EDITED)))
+    after = amend(before, to(Keys, session=_snapshot((TESTS, BOX_EDITED))))
     unit = _triple_unit(snapshot)
     mutant = _tripled(snapshot)
     survivor = Commit("survived")
@@ -1456,7 +1480,7 @@ def test_a_mutation_explanation_requires_all_candidate_keys_for_a_survivor() -> 
 def test_a_mutation_explanation_traces_a_kill_to_the_matching_test() -> None:
     snapshot = _snapshot()
     before = _opened(snapshot)
-    after = replace(before, session=_snapshot((TESTS, BOX_EDITED)))
+    after = amend(before, to(Keys, session=_snapshot((TESTS, BOX_EDITED))))
     unit = _triple_unit(snapshot)
     mutant = _tripled(snapshot)
     killer = _test(snapshot, "test_double")
@@ -1507,7 +1531,7 @@ def test_map_names_the_killing_test_and_keeps_execution_limits() -> None:
     before.observe_fates(
         FrozenOrderedDict(((mutant, _killed(snapshot)),)), commit=Commit("kill")
     )
-    after = replace(before, session=_snapshot((TESTS, BOX_EDITED)))
+    after = amend(before, to(Keys, session=_snapshot((TESTS, BOX_EDITED))))
     run = MapRun(base="before", units=FrozenList((unit,)))
     [found] = verification_map(before, after, run=run).checks
     assert found.reason.startswith("Run check")
@@ -1535,7 +1559,7 @@ def test_map_distinguishes_a_surviving_mutation_from_a_new_candidate_set() -> (
     [same] = verification_map(before, before, run=run).checks
     assert "survived" in same.reason
     assert same.origin == "survived"
-    after = replace(before, session=_snapshot((TESTS, BOX_EDITED)))
+    after = amend(before, to(Keys, session=_snapshot((TESTS, BOX_EDITED))))
     [changed] = verification_map(before, after, run=run).checks
     assert "survived" in changed.previous_result
     assert "survived" not in changed.reason

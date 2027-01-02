@@ -17,7 +17,7 @@ from std.collections import (
 )
 from std.consumers import duplicated
 from std.effect import Steps, do, effect
-from std.record import record, replace
+from std.record import amend, record, to
 from std.result import catching
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 lazy from std.result import Result
@@ -152,7 +152,7 @@ class PreparedInputs:
             (guest, self._source(guest, path))
             for guest, path in self.namespace.readonly.items()
         )
-        return replace(self.inputs, readonly=mounted)
+        return amend(self.inputs, to(ProcessInputs, readonly=mounted))
 
     @do
     def intact(self) -> Steps[bool, Never]:
@@ -460,7 +460,9 @@ def _prepared(
         (guest, mount.source) for guest, mount in visible.items()
     )
     namespace = (
-        replace(layout, readonly=readonly) if folder is not None else None
+        amend(layout, to(Namespace, readonly=readonly))
+        if folder is not None
+        else None
     )
     evidence = ProcessEvidence(
         invocation=invocation_digest(

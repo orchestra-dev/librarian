@@ -8,7 +8,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.record import field, record, replace
+from std.record import amend, field, record, to
 from std.result import Err, Ok, Result, Steps, collected, do
 lazy from std.collections import OrderedSet
 
@@ -567,7 +567,7 @@ def _granted(
         edit for edit in terms.edits if not _covered(edit, mine=mine)
     )
     protected = _protected(terms.edits, pending=pending)
-    asked = replace(terms, edits=FrozenOrderedSet(protected))
+    asked = amend(terms, to(Terms, edits=FrozenOrderedSet(protected)))
     if not asked.size:
         return ClaimPlan(grant=None, conflicts=FrozenList(), error=None)
     claim = claim_of(agent, terms=asked, tree=snapshot.tree)
@@ -635,13 +635,16 @@ def released(
         edit for edit in edits if target_subject(edit.target) not in subjects
     )
     protected = _protected(edits, pending=pending)
-    terms = replace(
+    terms = amend(
         held.terms,
-        edits=FrozenOrderedSet(protected),
-        reads=FrozenList(
-            reading
-            for reading in held.terms.reads
-            if target_subject(reading.target) not in subjects
+        to(
+            Terms,
+            edits=FrozenOrderedSet(protected),
+            reads=FrozenList(
+                reading
+                for reading in held.terms.reads
+                if target_subject(reading.target) not in subjects
+            ),
         ),
     )
     if not terms.size:
@@ -649,8 +652,11 @@ def released(
     if terms == held.terms:
         return held
     claim = claim_of(held.agent, terms=terms, tree=snapshot.tree)
-    return replace(
-        held, terms=terms, fingerprint=fingerprint(claim, snapshot=snapshot)
+    return amend(
+        held,
+        to(
+            Held, terms=terms, fingerprint=fingerprint(claim, snapshot=snapshot)
+        ),
     )
 
 

@@ -2,7 +2,7 @@ from typing import Final
 
 import pytest
 from std.collections import FrozenList
-from std.record import replace
+from std.record import amend, to
 
 from librarian.core.python_index import python_input
 from librarian.core.scip import Diagnostic, Document, Occurrence, ScipPath
@@ -54,15 +54,23 @@ def test_equivalent_names_keep_only_the_compiler_output() -> None:
         _document(BINDING),
         _document(READ),
         _document(BINDING, READ, READ),
-        _document(BINDING, replace(READ, symbol="local 2")),
-        _document(BINDING, replace(READ, roles=1)),
-        _document(BINDING, replace(READ, diagnostic=Diagnostic.ERROR)),
-        _document(BINDING, replace(READ, end=Position(line=3, column=17))),
+        _document(BINDING, amend(READ, to(Occurrence, symbol="local 2"))),
+        _document(BINDING, amend(READ, to(Occurrence, roles=1))),
         _document(
-            replace(BINDING, symbol="global"), replace(READ, symbol="global")
+            BINDING, amend(READ, to(Occurrence, diagnostic=Diagnostic.ERROR))
         ),
         _document(
-            BINDING, READ, replace(READ, start=Position(line=4, column=0))
+            BINDING,
+            amend(READ, to(Occurrence, end=Position(line=3, column=17))),
+        ),
+        _document(
+            amend(BINDING, to(Occurrence, symbol="global")),
+            amend(READ, to(Occurrence, symbol="global")),
+        ),
+        _document(
+            BINDING,
+            READ,
+            amend(READ, to(Occurrence, start=Position(line=4, column=0))),
         ),
     )),
 )
@@ -135,10 +143,13 @@ def test_a_reference_in_an_assignment_can_reach_the_documentation(
 ) -> None:
     prefix = b"def convert() -> int:\n    count = Alias\n    alias = "
     source = prefix + expression + b"\n    return 0\n"
-    reference = replace(
+    reference = amend(
         READ,
-        start=Position(line=3, column=column),
-        end=Position(line=3, column=column + len("count")),
+        to(
+            Occurrence,
+            start=Position(line=3, column=column),
+            end=Position(line=3, column=column + len("count")),
+        ),
     )
     doc = _document(BINDING, reference)
     assert python_input(NAME, source=source, doc=doc).bindings is None

@@ -1,7 +1,7 @@
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 lazy from std.collections import OrderedMapping
 
 from librarian.core.dependencies import (
@@ -46,7 +46,13 @@ from librarian.core.keys import (
 )
 from librarian.core.lockfiles import DistributionFile
 from librarian.core.packages import PackageName
-from librarian.core.scip import IndexContext, IndexRevision, index_meta
+from librarian.core.scip import (
+    IndexContext,
+    IndexMeta,
+    IndexRevision,
+    Snapshot,
+    index_meta,
+)
 from librarian.core.tree import RepoPath, Segment
 from librarian.shell.index_wire import EncodedMeta
 from tests.support import regular, repo_path
@@ -135,7 +141,7 @@ def test_a_project_index_rechecks_the_full_inventory_between_commands() -> None:
         outputs=FrozenList(),
     )
     base = index_meta(None, commands=FrozenList(INDEXED), sources=SOURCES)
-    built = replace(base, revision=revision)
+    built = amend(base, to(IndexMeta[Snapshot], revision=revision))
     assert index_behind(built, files=_files(current)) is None
     path = repo_path(resource)
     behind = IndexBehind(paths=FrozenList((path,)))
@@ -172,9 +178,12 @@ def test_an_incremental_index_detects_edited_added_and_removed_settings() -> (
     input_index_meta = index_meta(
         None, commands=FrozenList(INDEXED), sources=SOURCES
     )
-    built = replace(
+    built = amend(
         input_index_meta,
-        revision=revision,
+        to(
+            IndexMeta[Snapshot],
+            revision=revision,
+        ),
     )
     paths = IndexBehind(paths=FrozenList((repo_path(lock),)))
     assert index_behind(built, files=_files(SOURCES)) == paths
@@ -344,12 +353,16 @@ def test_mounted_files_of_a_dependency_the_lock_dropped_are_behind() -> None:
 
 
 def test_a_package_installed_from_its_locked_source_is_kept() -> None:
-    installed = replace(_installed("std", "0.1.0"), source=Git(commit=PINNED))
+    installed = amend(
+        _installed("std", "0.1.0"), to(Installed, source=Git(commit=PINNED))
+    )
     assert reinstalled(FrozenList((installed,)), locked=STD_LOCK) is None
 
 
 def test_a_package_installed_from_another_source_is_named() -> None:
-    elsewhere = replace(_installed("std", "0.1.0"), source=Git(commit="b" * 40))
+    elsewhere = amend(
+        _installed("std", "0.1.0"), to(Installed, source=Git(commit="b" * 40))
+    )
     found = reinstalled(
         FrozenList((elsewhere, _installed("ruff", "0.9.1"))), locked=STD_LOCK
     )

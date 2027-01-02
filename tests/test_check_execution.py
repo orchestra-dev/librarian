@@ -2,15 +2,17 @@ from pathlib import Path
 lazy from collections.abc import Callable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 from std.result import raised
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core import execution, verification
+from librarian.core.execution import Completion, Program
 from librarian.core.holds import Commit
 from librarian.core.outcomes import Evidence, Observed, Passed
 from librarian.core.receipts import Coverage
 from librarian.core.units import InFile, Unit
+from librarian.core.verification import Target
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.interfaces.verification import Checks, Driver, Reply
 from librarian.shell.pytest_audit import PytestAudit, PytestRun
@@ -35,7 +37,7 @@ def _running() -> Keys:
     keys = unit_plans.profile_keys()
     assert keys.index_plan is not None
     application = FakeApplication(snapshot=keys.session, plan=keys.index_plan)
-    return replace(keys, application=application)
+    return amend(keys, to(Keys, application=application))
 
 
 def _definitions(
@@ -203,7 +205,7 @@ def test_one_local_invocation_covers_all_files_with_the_same_proof() -> None:
     first, *rest = reply
     assert coverage(FrozenList(rest)) is None
     for other in (None, verification.LocalBinding("other")):
-        changed = replace(first, local=other)
+        changed = amend(first, to(Completion, local=other))
         assert coverage(FrozenList((changed, *rest))) is None
 
 
@@ -329,7 +331,9 @@ def test_a_reply_must_cover_exactly_the_scheduled_scopes_once() -> None:
     ok = execution.Completion(
         scope=verification.ScopeName("."), outcome=Passed()
     )
-    other = replace(ok, scope=verification.ScopeName("not-planned"))
+    other = amend(
+        ok, to(Completion, scope=verification.ScopeName("not-planned"))
+    )
     for items in ((), (ok, ok), (ok, other)):
         driver = _driver(requests=requests, reply=FrozenList(items))
         done = session.execute(
@@ -364,7 +368,7 @@ def test_missing_or_stale_check_bindings_call_no_driver() -> None:
     requests = _fresh_requests(keys)
     session = Checks(keys=keys)
     program = session.prepare(_definitions(requests), part=CHECK_PART)
-    missing = replace(program, checks=FrozenOrderedDict())
+    missing = amend(program, to(Program[str], checks=FrozenOrderedDict()))
     for current, bound in (
         (session, missing),
         (Checks(keys=_running()), program),
@@ -583,7 +587,9 @@ def test_an_audit_cannot_publish_the_passing_half_of_a_contradiction(
     original = unit_plans.pytest_requests(keys, profile)
     match entry(original, CHECK_NAME):
         case [target]:
-            other = replace(target, scope=verification.ScopeName("alias"))
+            other = amend(
+                target, to(Target, scope=verification.ScopeName("alias"))
+            )
         case _:
             raise AssertionError
     requests = FrozenOrderedDict[str, verification.Request]((
@@ -706,7 +712,9 @@ def test_an_unfinished_scan_keeps_an_independent_audited_pass(
     done = session.execute(
         program,
         initial=FrozenList[str](),
-        driver=replace(driver, execute=incomplete),
+        driver=amend(
+            driver, to(Driver[str, FrozenList[str]], execute=incomplete)
+        ),
     )
     assert done.coverage is None
     assert key in done.written

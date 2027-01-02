@@ -4,7 +4,7 @@ from pathlib import Path
 
 from std import blocking, runtime
 from std.collections import FrozenList, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 from std.result import raised, value
 lazy from std.collections import OrderedSequence
 
@@ -246,7 +246,7 @@ def test_replacing_a_module_rebuilds_its_declarations(tmp_path: Path) -> None:
         tree=parse("class Item: ...\n"),
     )
     first = source.bindings
-    selected = replace(source, module=ModuleName("selected"))
+    selected = amend(source, to(ModuleSource, module=ModuleName("selected")))
     assert source.bindings is first
     assert selected.bindings.source.module == "selected"
     assert selected.bindings is not first

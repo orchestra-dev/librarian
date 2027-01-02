@@ -2,7 +2,7 @@ from typing import Final
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import replace
+from std.record import amend, to
 
 from librarian.core.codemap import (
     CodeMap,
@@ -129,7 +129,7 @@ def _views_at(pytester: pytest.Pytester) -> Librarian:
         pytester.path, environment=FrozenOrderedDict[str, str]()
     )
     assert librarian is not None
-    return replace(librarian, indexers=Disabled())
+    return amend(librarian, to(Librarian, indexers=Disabled()))
 
 
 def test_pytest_plugin_saves_the_cases_selected_by_the_invocation(

@@ -3,13 +3,14 @@ from typing import Final
 
 from pygit2 import Commit, Repository, Tree
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 lazy from std.collections import OrderedSequence
 
 from librarian.core import holds
 from librarian.core.keys import Key
 from librarian.core.observations import Refused, Synced
 from librarian.core.outcomes import NonDeterministic, Observed, Passed
+from librarian.core.recordings import CaseRecording, Recording
 from librarian.shell.infrastructure.notes.store import (
     LOCAL_OUTCOMES,
     RUNS,
@@ -52,12 +53,13 @@ def test_run_notes_ignore_traversal_order(
 ) -> None:
     symbols = FrozenOrderedSet(reversed(SHOP))
     opened = FrozenOrderedSet(reversed(DATA))
-    reordered = replace(
+    reordered = amend(
         SHOP_CASE,
-        symbols=symbols,
-        opened=opened,
+        to(CaseRecording, symbols=symbols, opened=opened),
     )
-    second = replace(SHOP_RECORDING, cases=FrozenList((reordered,)))
+    second = amend(
+        SHOP_RECORDING, to(Recording, cases=FrozenList((reordered,)))
+    )
     store = RecordingNotes(repository=clones.ours)
     store.put((SHOP_RECORDING,))
     tip = note_repositories.tip(clones.ours)

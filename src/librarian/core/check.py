@@ -8,7 +8,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.record import record, replace
+from std.record import amend, record, to
 
 from librarian.core.claims import Edit, Module, Terms, describe
 from librarian.core.diff import (
@@ -148,14 +148,17 @@ def config_proposed(
     before: SettingDigests,
     after: SettingDigests,
 ) -> Proposed:
-    return replace(
+    return amend(
         proposal,
-        edits=FrozenOrderedSet(
-            Edit(
-                target=Setting(file=classify(path), path=key),
-                aspect=Aspect.BODY,
-            )
-            for key in changed_settings(before, after=after)
+        to(
+            Proposed,
+            edits=FrozenOrderedSet(
+                Edit(
+                    target=Setting(file=classify(path), path=key),
+                    aspect=Aspect.BODY,
+                )
+                for key in changed_settings(before, after=after)
+            ),
         ),
     )
 

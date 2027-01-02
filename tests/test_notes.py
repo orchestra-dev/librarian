@@ -4,7 +4,7 @@ import pytest
 from pygit2 import Blob, Commit, Oid, Repository, Signature, Tree
 from pygit2.enums import FileMode
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import replace
+from std.record import amend, to
 from std.result import raised
 lazy from std.collections import OrderedMapping
 
@@ -12,7 +12,13 @@ from librarian.core import holds
 from librarian.core.digests import Digest
 from librarian.core.observations import Refused, Synced
 from librarian.core.outcomes import NonDeterministic, Observed
-from librarian.core.recordings import Recording, case_names, module_name
+from librarian.core.recordings import (
+    CaseRecording,
+    ModuleRecording,
+    Recording,
+    case_names,
+    module_name,
+)
 from librarian.core.symbols import body_of, extract
 from librarian.shell.infrastructure.notes.data import about_key, notes_tree
 from librarian.shell.infrastructure.notes.snapshots import materialize
@@ -129,9 +135,9 @@ def test_sync_shares_the_closure_but_keeps_distinct_opened_paths(
     clones: Clones,
 ) -> None:
     RecordingNotes(repository=clones.ours).put((SHOP_RECORDING,))
-    other = replace(SHOP_CASE, opened=CENTS.opened)
+    other = amend(SHOP_CASE, to(CaseRecording, opened=CENTS.opened))
     RecordingNotes(repository=clones.theirs).put((
-        replace(SHOP_RECORDING, cases=FrozenList((other,))),
+        amend(SHOP_RECORDING, to(Recording, cases=FrozenList((other,)))),
     ))
     for repository in (clones.ours, clones.theirs):
         assert sync(
@@ -203,10 +209,14 @@ def _revision(
 def _from_source(data: bytes) -> Recording:
     defined = extract(NOTED_RECORDING.test, source=data)
     toplevel = entry(defined, symbol(f"{TEST_FILE}::<toplevel>"))
-    module = replace(NOTED_RECORDING.module, body=body_of(toplevel))
+    module = amend(
+        NOTED_RECORDING.module, to(ModuleRecording, body=body_of(toplevel))
+    )
     body = body_of(entry(defined, CENTS.test))
-    ran = replace(CENTS, body=body)
-    return replace(NOTED_RECORDING, module=module, cases=FrozenList((ran,)))
+    ran = amend(CENTS, to(CaseRecording, body=body))
+    return amend(
+        NOTED_RECORDING, to(Recording, module=module, cases=FrozenList((ran,)))
+    )
 
 
 def _old_run(repository: Repository, data: bytes) -> Recording:
@@ -447,7 +457,7 @@ def test_local_and_published_evidence_must_agree(
     Outcomes(repository=clones.remote).put(FrozenOrderedDict(((UNIT, FAILED),)))
     tip = clones.remote.lookup_reference(LOCAL_OUTCOMES).peel(Commit).id
     _ = clones.remote.references.create(MAIN_REF, tip)
-    later = replace(other, commit=holds.Commit("c9"))
+    later = amend(other, to(Observed, commit=holds.Commit("c9")))
     Outcomes(repository=clones.ours).put(FrozenOrderedDict(((UNIT, later),)))
     assert isinstance(
         fetched(

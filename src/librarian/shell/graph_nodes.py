@@ -9,7 +9,7 @@ lazy from collections.abc import Callable, Generator, Iterable, Iterator
 from std.codec import Json, Tags
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.consumers import related
-from std.record import record, replace, stateful
+from std.record import amend, record, stateful, to
 from std.result import raised
 lazy from std.collections import OrderedMapping
 
@@ -214,7 +214,7 @@ class _SharedParse:
             return
         _, node = result.addition
         if len(node.data) <= MAX_ROW_BYTES:
-            self.cached = replace(result, parses=0)
+            self.cached = amend(result, to(_File, parses=0))
 
     def read(self, path: RepoPath, data: bytes) -> _File:
         with self.lock:
@@ -282,7 +282,7 @@ def files_for(
     parser: Digest | None,
 ) -> Files:
     private = _SourceRows(parser=parser, prepared=prepared, project=None)
-    shared = replace(private, project=_PROJECT.get())
+    shared = amend(private, to(_SourceRows, project=_PROJECT.get()))
     found = FrozenOrderedDict(
         (
             file.path,

@@ -6,7 +6,7 @@ from std.codec import Json, Tags
 from std.collections import FrozenList, FrozenOrderedSet
 from std.effect import do
 from std.files import file_stat, read, unlinked, write
-from std.record import record, replace
+from std.record import amend, record, to
 from std.result import Ok
 from std.schema import Malformed
 lazy from std.effect import Effect, Steps
@@ -140,7 +140,7 @@ class CatalogFiles:
     ) -> Steps[None, Unsaved]:
         _ = yield from directories_below(self.directory.parent, self.directory)
         current = yield from self.catalog()
-        revised = replace(current, failed=failed)
+        revised = amend(current, to(Catalog, failed=failed))
         yield from self.save(revised)
         stamp = yield from self.failure_stamp(revised)
         if stamp is None:

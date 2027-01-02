@@ -9,7 +9,7 @@ import tree_sitter_python
 import tree_sitter_rust
 import tree_sitter_typescript
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record, replace, stateful
+from std.record import amend, record, stateful, to
 from tree_sitter import Language, Node, Parser, Query, QueryCursor, Tree
 lazy from std.collections import OrderedSequence, OrderedSet
 lazy from tree_sitter import TreeCursor
@@ -144,10 +144,13 @@ TYPESCRIPT: Final = LanguageSpec(
     literal_types=FrozenOrderedSet(("string", "template_string")),
 )
 
-TSX: Final = replace(
+TSX: Final = amend(
     TYPESCRIPT,
-    grammar=Grammar.TSX,
-    extensions=FrozenOrderedSet((".tsx", ".js", ".jsx", ".mjs", ".cjs")),
+    to(
+        LanguageSpec,
+        grammar=Grammar.TSX,
+        extensions=FrozenOrderedSet((".tsx", ".js", ".jsx", ".mjs", ".cjs")),
+    ),
 )
 
 RUST: Final = LanguageSpec(

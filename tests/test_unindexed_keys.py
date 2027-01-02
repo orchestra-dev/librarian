@@ -4,7 +4,7 @@ lazy from collections.abc import Iterator
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 lazy from std.collections import OrderedMapping
 
 from librarian.core.keys import Snapshot, Version, without_names
@@ -174,6 +174,8 @@ def test_a_rust_file_in_the_index_has_an_interface_key(tmp_path: Path) -> None:
     path = repo_path(CALLER)
     file = snapshot.tree.file(path)
     assert isinstance(file, File)
-    indexed = replace(snapshot, indexed_sources=FrozenOrderedSet((path,)))
+    indexed = amend(
+        snapshot, to(Snapshot, indexed_sources=FrozenOrderedSet((path,)))
+    )
     unit = Unit(check=INTERFACE, subject=InFile(file=file))
     assert isinstance(unit_keys((unit,), snapshot=indexed).get(unit), str)

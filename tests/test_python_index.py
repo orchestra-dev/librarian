@@ -2,7 +2,7 @@ from typing import Final
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import replace
+from std.record import amend, to
 lazy from std.collections import OrderedSequence
 
 from librarian.core.digests import content_digest
@@ -23,7 +23,15 @@ from librarian.core.indexers import (
     detected,
     indexer_pins,
 )
-from librarian.core.scip import index_meta
+from librarian.core.scip import (
+    IndexContext,
+    IndexMeta,
+    IndexOutput,
+    IndexRevision,
+    Snapshot,
+    SnapshotRef,
+    index_meta,
+)
 from librarian.shell.index_wire import EncodedMeta
 from tests.indexer import DISCOUNTED, PRICE
 from tests.scip_fixtures import (
@@ -71,8 +79,8 @@ OUTPUTS: Final = FrozenList((PYTHON, SCRIPT))
 PRICE_EDIT: Final = FrozenOrderedDict[str, bytes]((
     ("table.ts", sample("data/web/export-ui.ts").encode()),
 ))
-EDIT: Final = replace(
-    SOURCE, commit="edit", sources=SOURCE.sources | PRICE_EDIT
+EDIT: Final = amend(
+    SOURCE, to(BuildSources, commit="edit", sources=SOURCE.sources | PRICE_EDIT)
 )
 
 
@@ -106,8 +114,13 @@ def _manifest(
     approved = revision(
         taken=taken, plan=plan, identity=identity, products=products
     )
-    recorded = replace(
-        meta, revision=approved, indexers=indexer_pins(plan.commands)
+    recorded = amend(
+        meta,
+        to(
+            IndexMeta[Snapshot],
+            revision=approved,
+            indexers=indexer_pins(plan.commands),
+        ),
     )
     return EncodedMeta.of(recorded).manifest
 
@@ -133,11 +146,14 @@ def _local_source(name: str) -> BuildSources:
         "        return 0\n"
         f"    return {name} * unit\n"
     )
-    return replace(
+    return amend(
         SOURCE,
-        commit=name,
-        sources=SOURCE.sources
-        | FrozenOrderedDict((("item.py", source.encode()),)),
+        to(
+            BuildSources,
+            commit=name,
+            sources=SOURCE.sources
+            | FrozenOrderedDict((("item.py", source.encode()),)),
+        ),
     )
 
 
@@ -173,7 +189,9 @@ def test_a_proven_local_rename_refreshes_only_the_source_snapshot() -> None:
     assert encoded.manifest == _manifest(edited, outputs=outputs)
     assert encoded.manifest.files != previous.files
     assert encoded.manifest.data == previous.data
-    followup = replace(edited, sources=edited.sources | PRICE_EDIT)
+    followup = amend(
+        edited, to(BuildSources, sources=edited.sources | PRICE_EDIT)
+    )
     refresh = _update(encoded.manifest, taken=followup, data=data)
     assert isinstance(refresh, CommandRefresh)
     assert refresh.plan.commands == PLAN.commands[1:]
@@ -189,24 +207,29 @@ def test_source_reuse_has_to_prove_the_parser_and_each_input() -> None:
     assert FrozenList(unchanged.files.values()) == previous.files
     assert not unchanged.working
     for parser in (None, content_digest(b"other parser")):
-        context = replace(current.context, parser=parser)
-        changed = replace(current, context=context)
+        context = amend(current.context, to(IndexContext, parser=parser))
+        changed = amend(current, to(IndexRevision, context=context))
         rebuilt = SourceSnapshots.of(
             SOURCE.sources, revision=changed, previous=previous
         )
         assert len(rebuilt.working) == len(SOURCE.sources)
-    incomplete = replace(
+    incomplete = amend(
         current,
-        sources=FrozenOrderedDict(
-            (name, key)
-            for name, key in current.sources.items()
-            if name != "item.py"
+        to(
+            IndexRevision,
+            sources=FrozenOrderedDict(
+                (name, key)
+                for name, key in current.sources.items()
+                if name != "item.py"
+            ),
         ),
     )
     repaired = SourceSnapshots.of(
         SOURCE.sources,
         revision=current,
-        previous=replace(previous, revision=incomplete),
+        previous=amend(
+            previous, to(IndexMeta[SnapshotRef], revision=incomplete)
+        ),
     )
     [fresh] = repaired.working.values()
     assert all(str(symbol.id.path) == "item.py" for symbol in fresh.symbols)
@@ -268,9 +291,21 @@ def test_only_whole_matching_outputs_can_be_combined() -> None:
     previous = _manifest()
     base = previous.revision
     assert base is not None
-    assert _update(replace(previous, files=previous.files[:-1])) is None
+    assert (
+        _update(
+            amend(
+                previous, to(IndexMeta[SnapshotRef], files=previous.files[:-1])
+            )
+        )
+        is None
+    )
     errors = FrozenList((repo_path("item.py"),))
-    assert _update(replace(previous, syntax_errors=errors)) is None
+    assert (
+        _update(
+            amend(previous, to(IndexMeta[SnapshotRef], syntax_errors=errors))
+        )
+        is None
+    )
     assert _update(previous, data=SCRIPT + PYTHON) is None
     assert _update(previous, data=PYTHON + SCRIPT[:-1]) is None
     assert (
@@ -285,22 +320,28 @@ def test_only_whole_matching_outputs_can_be_combined() -> None:
     ):
         python, typescript = base.outputs
         first, second = sizes
-        bad = replace(
+        bad = amend(
             base,
-            outputs=FrozenList((
-                replace(python, size=first),
-                replace(typescript, size=second),
-            )),
+            to(
+                IndexRevision,
+                outputs=FrozenList((
+                    amend(python, to(IndexOutput, size=first)),
+                    amend(typescript, to(IndexOutput, size=second)),
+                )),
+            ),
         )
-        assert _update(replace(previous, revision=bad)) is None
+        assert (
+            _update(amend(previous, to(IndexMeta[SnapshotRef], revision=bad)))
+            is None
+        )
     assert _update(previous, taken=SOURCE) is None
 
 
 def test_a_python_patch_is_never_treated_as_whole_command_evidence() -> None:
     previous = _manifest()
     edit = FrozenOrderedDict[str, bytes]((("item.py", DISCOUNTED.encode()),))
-    first = replace(SOURCE, sources=SOURCE.sources | edit)
-    both = replace(EDIT, sources=EDIT.sources | edit)
+    first = amend(SOURCE, to(BuildSources, sources=SOURCE.sources | edit))
+    both = amend(EDIT, to(BuildSources, sources=EDIT.sources | edit))
     assert _update(previous, taken=both) is None
     patch = _update(previous, taken=first)
     assert isinstance(patch, PythonPatch)
@@ -317,18 +358,24 @@ def test_a_python_patch_is_never_treated_as_whole_command_evidence() -> None:
 @pytest.mark.parametrize(
     "environment",
     FrozenList((
-        replace(ENVIRONMENT, projections=FrozenOrderedDict()),
-        replace(
+        amend(
             ENVIRONMENT,
-            projections=FrozenOrderedDict(
-                (command, content_digest(b"new node"))
-                for command in PLAN.commands
+            to(AnalysisEnvironment, projections=FrozenOrderedDict()),
+        ),
+        amend(
+            ENVIRONMENT,
+            to(
+                AnalysisEnvironment,
+                projections=FrozenOrderedDict(
+                    (command, content_digest(b"new node"))
+                    for command in PLAN.commands
+                ),
             ),
         ),
-        replace(ENVIRONMENT, location="/other"),
-        replace(ENVIRONMENT, version="2"),
-        replace(ENVIRONMENT, python=b"changed"),
-        replace(ENVIRONMENT, mounted=b"changed"),
+        amend(ENVIRONMENT, to(AnalysisEnvironment, location="/other")),
+        amend(ENVIRONMENT, to(AnalysisEnvironment, version="2")),
+        amend(ENVIRONMENT, to(AnalysisEnvironment, python=b"changed")),
+        amend(ENVIRONMENT, to(AnalysisEnvironment, mounted=b"changed")),
     )),
 )
 def test_every_input_to_the_other_command_must_match(
@@ -343,32 +390,51 @@ def test_every_input_to_the_other_command_must_match(
 
 def test_unknown_plans_settings_or_membership_require_a_new_index() -> None:
     setup = FrozenList(("setup",))
-    assert project_scripts(replace(PLAN, setup=setup), taken=EDIT) is None
     assert (
-        project_scripts(replace(PLAN, commands=PLAN.commands[::-1]), taken=EDIT)
+        project_scripts(amend(PLAN, to(IndexPlan, setup=setup)), taken=EDIT)
+        is None
+    )
+    assert (
+        project_scripts(
+            amend(PLAN, to(IndexPlan, commands=PLAN.commands[::-1])), taken=EDIT
+        )
         is None
     )
     locations = FrozenList((repo_path("src"),))
-    roots = replace(PLAN, python_roots=locations)
+    roots = amend(PLAN, to(IndexPlan, python_roots=locations))
     assert _identity(EDIT, plan=roots).context != _identity(SOURCE).context
     settings = FrozenOrderedDict[str, bytes]((("uv.lock", b"edited"),))
-    assert _update(_manifest(), taken=replace(EDIT, settings=settings)) is None
+    assert (
+        _update(
+            _manifest(), taken=amend(EDIT, to(BuildSources, settings=settings))
+        )
+        is None
+    )
     for source in ("view.js", "app.ts", "extra.pyi"):
         sources = EDIT.sources | FrozenOrderedDict[str, bytes](((source, b""),))
         assert (
-            _update(_manifest(), taken=replace(EDIT, sources=sources)) is None
+            _update(
+                _manifest(),
+                taken=amend(EDIT, to(BuildSources, sources=sources)),
+            )
+            is None
         )
     missing = FrozenOrderedDict(
         (name, value)
         for name, value in EDIT.sources.items()
         if name != "view.tsx"
     )
-    assert _update(_manifest(), taken=replace(EDIT, sources=missing)) is None
+    assert (
+        _update(
+            _manifest(), taken=amend(EDIT, to(BuildSources, sources=missing))
+        )
+        is None
+    )
 
 
 def test_a_manifest_that_starts_another_indexer_excludes_projection() -> None:
     more = SOURCE.settings | FrozenOrderedDict((("Cargo.toml", b""),))
-    taken = replace(SOURCE, settings=more)
+    taken = amend(SOURCE, to(BuildSources, settings=more))
     plan = detected(FrozenList((*taken.sources, *more)), project="shop")
     assert project_scripts(plan, taken=taken) is None
 
@@ -378,7 +444,7 @@ def _python_change(taken: BuildSources) -> BuildSources:
     sources = taken.sources | FrozenOrderedDict[str, bytes]((
         ("item.py", altered.encode()),
     ))
-    return replace(taken, commit="python", sources=sources)
+    return amend(taken, to(BuildSources, commit="python", sources=sources))
 
 
 def test_python_changes_replace_whole_index_while_keeping_the_verified_scripts() -> (
@@ -427,11 +493,14 @@ def test_complete_python_output_supports_the_next_script_edit() -> None:
 
 def test_each_indexer_needs_its_own_isolated_complete_output() -> None:
     python, scripts = PLAN.commands
-    environment = replace(
+    environment = amend(
         ENVIRONMENT,
-        projections=FrozenOrderedDict((
-            (python, content_digest(b"only python")),
-        )),
+        to(
+            AnalysisEnvironment,
+            projections=FrozenOrderedDict((
+                (python, content_digest(b"only python")),
+            )),
+        ),
     )
     previous = _manifest(environment=environment)
     assert isinstance(
@@ -440,10 +509,13 @@ def test_each_indexer_needs_its_own_isolated_complete_output() -> None:
     changed = _python_change(SOURCE)
     assert _update(previous, taken=changed, environment=environment) is None
     assert _update(previous, taken=changed) is None
-    other = replace(
+    other = amend(
         ENVIRONMENT,
-        projections=ENVIRONMENT.projections
-        | FrozenOrderedDict(((scripts, content_digest(b"other package")),)),
+        to(
+            AnalysisEnvironment,
+            projections=ENVIRONMENT.projections
+            | FrozenOrderedDict(((scripts, content_digest(b"other package")),)),
+        ),
     )
     assert _update(_manifest(), taken=changed, environment=other) is None
     original = _manifest()
@@ -451,16 +523,30 @@ def test_each_indexer_needs_its_own_isolated_complete_output() -> None:
     assert basis is not None
     first, second = basis.outputs
     for proof in (None, content_digest(b"wrong")):
-        outputs = FrozenList((first, replace(second, complete=proof)))
-        damaged = replace(original, revision=replace(basis, outputs=outputs))
+        outputs = FrozenList((
+            first,
+            amend(second, to(IndexOutput, complete=proof)),
+        ))
+        damaged = amend(
+            original,
+            to(
+                IndexMeta[SnapshotRef],
+                revision=amend(basis, to(IndexRevision, outputs=outputs)),
+            ),
+        )
         assert _update(damaged, taken=changed) is None
 
 
 def test_isolated_scripts_can_survive_an_unisolated_python_run() -> None:
     _, scripts = PLAN.commands
-    environment = replace(
+    environment = amend(
         ENVIRONMENT,
-        projections=FrozenOrderedDict(((scripts, content_digest(b"scripts")),)),
+        to(
+            AnalysisEnvironment,
+            projections=FrozenOrderedDict((
+                (scripts, content_digest(b"scripts")),
+            )),
+        ),
     )
     previous = _manifest(environment=environment)
     change = _python_change(SOURCE)
@@ -496,12 +582,15 @@ def test_complete_replacement_requires_every_document_exactly_once() -> None:
 
 
 def _python_only(taken: BuildSources) -> BuildSources:
-    return replace(
+    return amend(
         taken,
-        sources=FrozenOrderedDict(
-            (path, data)
-            for path, data in taken.sources.items()
-            if path in PLAN.python_files
+        to(
+            BuildSources,
+            sources=FrozenOrderedDict(
+                (path, data)
+                for path, data in taken.sources.items()
+                if path in PLAN.python_files
+            ),
         ),
     )
 
@@ -516,8 +605,16 @@ def test_scope_with_scripts_cannot_propose_a_single_command_patch() -> None:
     previous = _manifest(before, plan=plan, outputs=FrozenList((data,)))
     basis = previous.revision
     assert basis is not None
-    context = replace(basis.context, scripts=FrozenList(("use.py",)))
-    recorded = replace(previous, revision=replace(basis, context=context))
+    context = amend(
+        basis.context, to(IndexContext, scripts=FrozenList(("use.py",)))
+    )
+    recorded = amend(
+        previous,
+        to(
+            IndexMeta[SnapshotRef],
+            revision=amend(basis, to(IndexRevision, context=context)),
+        ),
+    )
     assert proposed(plan, taken=after, data=data, recorded=recorded) is None
 
 
@@ -539,7 +636,9 @@ def test_a_python_only_project_requires_a_complete_isolated_index() -> None:
     assert EncodedMeta.of(
         change.prepare(previous, taken=edited).meta
     ).manifest == _manifest(edited, plan=plan, outputs=outputs)
-    plain = replace(ENVIRONMENT, projections=FrozenOrderedDict())
+    plain = amend(
+        ENVIRONMENT, to(AnalysisEnvironment, projections=FrozenOrderedDict())
+    )
     unisolated = _manifest(
         original, plan=plan, outputs=outputs, environment=plain
     )
@@ -565,15 +664,24 @@ def test_the_compiler_must_have_proved_the_binding_for_every_edited_source() -> 
     missing = _manifest(original)
     assert isinstance(_update(missing, taken=edited), CommandRefresh)
     for proof in (None, content_digest(b"other")):
-        entries = FrozenList((replace(python, complete=proof), scripts))
-        invalid = replace(previous, revision=replace(basis, outputs=entries))
+        entries = FrozenList((
+            amend(python, to(IndexOutput, complete=proof)),
+            scripts,
+        ))
+        invalid = amend(
+            previous,
+            to(
+                IndexMeta[SnapshotRef],
+                revision=amend(basis, to(IndexRevision, outputs=entries)),
+            ),
+        )
         assert isinstance(
             _update(invalid, taken=edited, data=data), CommandRefresh
         )
     another = edited.sources | FrozenOrderedDict((
         ("use.py", b"from item import cost\n"),
     ))
-    more = replace(edited, sources=another)
+    more = amend(edited, to(BuildSources, sources=another))
     assert isinstance(_update(previous, taken=more, data=data), CommandRefresh)
 
 
@@ -581,7 +689,9 @@ def test_an_unchanged_caller_follows_its_new_compiler_bindings() -> None:
     original = _local_source("count")
     previous = _manifest(original)
     edit = FrozenOrderedDict((("use.py", b"from item import cost\n"),))
-    provider = replace(original, sources=original.sources | edit)
+    provider = amend(
+        original, to(BuildSources, sources=original.sources | edit)
+    )
     update = _update(previous, taken=provider)
     assert isinstance(update, CommandRefresh)
     fresh = _local_output()
@@ -592,7 +702,7 @@ def test_an_unchanged_caller_follows_its_new_compiler_bindings() -> None:
     outputs = FrozenList((fresh, SCRIPT))
     assert encoded.manifest == _manifest(provider, outputs=outputs)
     renamed = _local_source("units")
-    edited = replace(renamed, sources=renamed.sources | edit)
+    edited = amend(renamed, to(BuildSources, sources=renamed.sources | edit))
     next_change = _update(encoded.manifest, taken=edited, data=changed.data)
     assert isinstance(next_change, IndexChange)
     assert next_change.data == changed.data

@@ -16,7 +16,7 @@ from std.collections import (
 )
 from std.effect import effect
 from std.files import read, write
-from std.record import replace
+from std.record import amend, to
 from std.result import Ok, catching, raised
 
 from librarian.core.symbols import SymbolId
@@ -316,7 +316,13 @@ async def _write(path: Path, trail: ReadTrail) -> Ok[None]:
     root = Path(trail.root)
     paths = FrozenOrderedSet(root / str(read.path) for read in trail.reads)
     complete = (
-        replace(trail, gaps=FrozenList((*trail.gaps, AuditGap.UNRESOLVED_PATH)))
+        amend(
+            trail,
+            to(
+                ReadTrail,
+                gaps=FrozenList((*trail.gaps, AuditGap.UNRESOLVED_PATH)),
+            ),
+        )
         if any(opened != opened.resolve() for opened in paths)
         else trail
     )

@@ -4,7 +4,7 @@ lazy from pathlib import Path
 
 from hypothesis import given, strategies
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 lazy from std.collections import OrderedSequence, OrderedSet
 
 from librarian.core.digests import Digest
@@ -123,7 +123,7 @@ def test_one_selects_the_symbol() -> None:
 
 
 def test_one_selects_the_current_symbol_with_its_id() -> None:
-    stale = replace(HELPER, body=Digest("old"))
+    stale = amend(HELPER, to(Function, body=Digest("old")))
     assert _selected(One(symbol=stale)) == FrozenList((HELPER,))
 
 

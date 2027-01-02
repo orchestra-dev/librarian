@@ -5,7 +5,7 @@ lazy from collections.abc import Iterator
 
 from std.codec import Json, Tags
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record, replace
+from std.record import amend, record, to
 from std.result import Err, Ok, collected
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
@@ -44,6 +44,7 @@ from librarian.core.scip import (
     PythonIndexInput,
     ScannedSource,
     ScipPath,
+    Snapshot,
     decoded_document,
     decoded_documents,
     index_fields,
@@ -124,7 +125,8 @@ def project_scripts(
     pins = (SCIP_PYTHON, SCIP_TYPESCRIPT) if scripts else (SCIP_PYTHON,)
     return (
         scripts
-        if plan == replace(expected, python_roots=plan.python_roots)
+        if plan
+        == amend(expected, to(IndexPlan, python_roots=plan.python_roots))
         and indexer_pins(plan.commands) == pins
         else None
     )
@@ -501,18 +503,22 @@ class IndexChange:
     ) -> IndexPublication:
         changed = FrozenOrderedDict(_sources(self.files, taken=taken))
         keys = FrozenOrderedDict(_parse_keys(changed))
-        updated_revision = replace(
-            self.revision, sources=self.revision.sources | keys
+        updated_revision = amend(
+            self.revision,
+            to(IndexRevision, sources=self.revision.sources | keys),
         )
         fresh = SourceSnapshots.of(changed, revision=updated_revision)
         updated = FrozenList[IndexFile](
             fresh.files.get(each.path, each) for each in recorded.files
         )
-        meta = replace(
+        meta = amend(
             recorded.with_files(updated),
-            commit=taken.commit,
-            data=content_digest(self.data),
-            revision=updated_revision,
+            to(
+                IndexMeta[Snapshot | SnapshotRef],
+                commit=taken.commit,
+                data=content_digest(self.data),
+                revision=updated_revision,
+            ),
         )
         return IndexPublication(
             data=self.data,
@@ -546,7 +552,7 @@ class PythonPatch:
             *basis.outputs[1:],
         ))
         updated = FrozenOrderedDict(
-            (name, replace(prior, bindings=None))
+            (name, amend(prior, to(PythonIndexInput, bindings=None)))
             for name in self.plan.python_files
             if (prior := basis.python.get(name)) is not None
         )
@@ -554,8 +560,11 @@ class PythonPatch:
             files=FrozenList(map(ScipPath, self.plan.python_files)),
             data=b"".join((patched.data, *others)),
             decoded=patched.decoded,
-            revision=replace(
-                basis, outputs=proofs, python=basis.python | updated
+            revision=amend(
+                basis,
+                to(
+                    IndexRevision, outputs=proofs, python=basis.python | updated
+                ),
             ),
         )
 
@@ -609,7 +618,9 @@ class CommandRefresh:
             files=self.files,
             data=b"".join(parts),
             decoded=FrozenList(checked.values()),
-            revision=replace(basis, outputs=proofs, python=inputs),
+            revision=amend(
+                basis, to(IndexRevision, outputs=proofs, python=inputs)
+            ),
         )
 
     def _inputs(
@@ -751,9 +762,14 @@ class _Previous:
     ) -> CommandRefresh | None:
         if not self.basis.context.scripts:
             return None
-        python = replace(plan, commands=plan.commands[:1], tsconfig=None)
-        scripts = replace(
-            plan, commands=plan.commands[1:], python_files=FrozenList()
+        python = amend(
+            plan, to(IndexPlan, commands=plan.commands[:1], tsconfig=None)
+        )
+        scripts = amend(
+            plan,
+            to(
+                IndexPlan, commands=plan.commands[1:], python_files=FrozenList()
+            ),
         )
         if requested == SCIP_PYTHON:
             selected, companion = python, scripts
@@ -849,7 +865,9 @@ def _python_change(
             files=FrozenList(map(ScipPath, changed)),
             data=b"".join(previous.outputs),
             decoded=FrozenList(decoded.values()),
-            revision=replace(previous.basis, python=known_python | inputs),
+            revision=amend(
+                previous.basis, to(IndexRevision, python=known_python | inputs)
+            ),
         )
     if any(
         (prior := known_python.get(name)) is None
@@ -858,11 +876,14 @@ def _python_change(
     ):
         return language
     return PythonPatch(
-        plan=replace(
+        plan=amend(
             plan,
-            commands=plan.commands[:1],
-            python_files=FrozenList(changed),
-            tsconfig=None,
+            to(
+                IndexPlan,
+                commands=plan.commands[:1],
+                python_files=FrozenList(changed),
+                tsconfig=None,
+            ),
         ),
         previous=previous,
     )

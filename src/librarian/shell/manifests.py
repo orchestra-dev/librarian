@@ -16,7 +16,7 @@ from std.collections import (
     OrderedSequence,
     OrderedSet,
 )
-from std.record import record, replace
+from std.record import amend, record, to
 from std.result import Err, Ok, Result, catching
 from std.schema import Malformed
 
@@ -787,7 +787,7 @@ def _products(value: TomlValue) -> FrozenList[Product] | Misdeclared:
             input_starmap = starmap(_product, products.items())
             found = _valid(input_starmap)
             return (
-                replace(found, section=PRODUCTS_SECTION)
+                amend(found, to(Misdeclared, section=PRODUCTS_SECTION))
                 if isinstance(found, Misdeclared)
                 else FrozenList(found)
             )
@@ -1114,7 +1114,10 @@ class ConfigReads:
         )
         match self.collection:
             case PytestDiscovery() if plan.python_files:
-                return replace(plan, python_roots=self.collection.python_roots)
+                return amend(
+                    plan,
+                    to(IndexPlan, python_roots=self.collection.python_roots),
+                )
             case _:
                 pass
         return plan
@@ -1214,7 +1217,7 @@ def _local_settings(
                 yield wrong
                 return
             case CollectionSettings() as local:
-                yield replace(local, root=directory)
+                yield amend(local, to(CollectionSettings, root=directory))
             case _:
                 pass
 
@@ -1262,12 +1265,15 @@ def collection_ignores(
         for path in conftests
         if (source := reads.data(path)) is not None
     )
-    return replace(
+    return amend(
         collection,
-        ignored=FrozenOrderedSet(
-            found for values in ignores for found in values.paths
-        ),
-        ignored_globs=FrozenList(
-            found for values in ignores for found in values.patterns
+        to(
+            PytestDiscovery,
+            ignored=FrozenOrderedSet(
+                found for values in ignores for found in values.paths
+            ),
+            ignored_globs=FrozenList(
+                found for values in ignores for found in values.patterns
+            ),
         ),
     )

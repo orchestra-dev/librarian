@@ -18,7 +18,7 @@ from std.collections import (
 )
 from std.effect import effect
 from std.files import FileKind, file_kind, read, renamed, unlinked, write
-from std.record import record, replace, stateful
+from std.record import amend, record, stateful, to
 from std.result import Err, FailureError, Ok, catching, raised, value
 from std.schema import camel, keyed
 
@@ -706,7 +706,7 @@ class ProcessIndexer:
         taken: BuildSources,
         environment: PythonEnvironment,
     ) -> ProcessIndexer:
-        fresh = replace(self, projection=None)
+        fresh = amend(self, to(ProcessIndexer, projection=None))
         if (venv := self.environment.get(UV_ENVIRONMENT)) is None:
             return fresh
         match self.policy:
@@ -718,7 +718,9 @@ class ProcessIndexer:
                 return fresh
         if inputs is None:
             return fresh
-        scripts = replace(plan, commands=FrozenList(inputs.selection))
+        scripts = amend(
+            plan, to(IndexPlan, commands=FrozenList(inputs.selection))
+        )
         available = self._runtimes(
             root, venv=Path(venv), plan=scripts, environment=environment
         )
@@ -730,7 +732,7 @@ class ProcessIndexer:
             or projection.commands.keys() != inputs.selection.keys()
         ):
             return fresh
-        return replace(fresh, projection=projection)
+        return amend(fresh, to(ProcessIndexer, projection=projection))
 
     def _runtimes(
         self,
@@ -909,8 +911,8 @@ class ProcessIndexer:
         environment: PythonEnvironment,
         output: Path,
     ) -> None:
-        parts = replace(
-            self, workdir=output.parent, projection=None
+        parts = amend(
+            self, to(ProcessIndexer, workdir=output.parent, projection=None)
         ).index_target(
             root,
             plan=dependency_plan(dependency.name),

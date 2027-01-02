@@ -14,7 +14,7 @@ from std.collections import (
     OrderedSequence,
 )
 from std.consumers import related
-from std.record import record, replace, stateful
+from std.record import amend, record, stateful, to
 from std.result import Err, Ok, Result
 from tree_sitter import Node
 lazy from std.collections import OrderedSet
@@ -531,23 +531,40 @@ def _folded(definitions: OrderedSequence[Symbol]) -> Symbol:
     selected_items = FrozenList(map(body_of, definitions))
     body = _joined(selected_items)
     match last:
-        case Function() | Class() | Constant():
-            return replace(
-                last,
-                span=_spanning(definitions, last=last),
-                signature=signature,
-                body=body,
-            )
-        case Contract() | Alias():
-            return replace(
-                last,
-                span=_spanning(definitions, last=last),
-                signature=_joined((signature, body)),
-            )
-        case TopLevel():
-            return replace(last, body=body)
         case File():
-            return replace(last, content=body)
+            return last
+        case TopLevel():
+            return amend(last, to(TopLevel, body=body))
+        case _:
+            span = _spanning(definitions, last=last)
+            return _refolded(last, span=span, signature=signature, body=body)
+
+
+def _refolded(
+    last: Declaration,
+    *,
+    span: Span,
+    signature: Digest,
+    body: Digest,
+) -> Declaration:
+    combined = _joined((signature, body))
+    match last:
+        case Function():
+            return amend(
+                last, to(Function, span=span, signature=signature, body=body)
+            )
+        case Class():
+            return amend(
+                last, to(Class, span=span, signature=signature, body=body)
+            )
+        case Constant():
+            return amend(
+                last, to(Constant, span=span, signature=signature, body=body)
+            )
+        case Contract():
+            return amend(last, to(Contract, span=span, signature=combined))
+        case Alias():
+            return amend(last, to(Alias, span=span, signature=combined))
         case _:
             assert_never(last)
 
@@ -809,17 +826,29 @@ def _bound(
 def _with_binds(symbol: Symbol, *, binds: Digest | None) -> Symbol:
     if binds is None:
         return symbol
+    changed: Symbol
     match symbol:
-        case Function(body=body) | Class(body=body) | Constant(body=body):
-            return replace(symbol, body=_joined((body, binds)))
-        case Contract(signature=signature) | Alias(signature=signature):
-            return replace(symbol, signature=_joined((signature, binds)))
+        case Function(body=body):
+            changed = amend(symbol, to(Function, body=_joined((body, binds))))
+        case Class(body=body):
+            changed = amend(symbol, to(Class, body=_joined((body, binds))))
+        case Constant(body=body):
+            changed = amend(symbol, to(Constant, body=_joined((body, binds))))
+        case Contract(signature=signature):
+            changed = amend(
+                symbol, to(Contract, signature=_joined((signature, binds)))
+            )
+        case Alias(signature=signature):
+            changed = amend(
+                symbol, to(Alias, signature=_joined((signature, binds)))
+            )
         case TopLevel(body=body):
-            return replace(symbol, body=_joined((body, binds)))
+            changed = amend(symbol, to(TopLevel, body=_joined((body, binds))))
         case File():
-            return symbol
+            changed = symbol
         case _:
             assert_never(symbol)
+    return changed
 
 
 def whole_file(path: RepoPath, *, source: bytes) -> File:

@@ -2,7 +2,7 @@ from typing import Final, final
 lazy from collections.abc import Callable
 
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import record, replace, stateful
+from std.record import amend, record, stateful, to
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core.digests import Digest
@@ -42,7 +42,7 @@ class DocumentBlob:
         doc = self._original(loaded)
         if not self.prefix:
             return doc
-        return replace(doc, relative_path=self.path(loaded))
+        return amend(doc, to(Document, relative_path=self.path(loaded)))
 
 
 type Documents = FrozenOrderedDict[Digest, Document]

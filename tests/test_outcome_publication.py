@@ -5,7 +5,7 @@ from typing import Final
 import pytest
 from pygit2 import Commit, Repository, Signature, init_repository
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import replace
+from std.record import amend, to
 lazy from std.collections import OrderedMapping
 
 from librarian.core import holds
@@ -72,12 +72,12 @@ def test_publication_refuses_an_edited_plan(
     plan = _plan(checkout)
     attest_plan(checkout, plan)
     manifest = tmp_path / "plan.json"
-    revised_plan = replace(plan, keys=FrozenList((LIVE,)))
+    revised_plan = amend(plan, to(OutcomePlan, keys=FrozenList((LIVE,))))
     revised_json = plan_json(revised_plan)
     _ = manifest.write_text(revised_json)
     assert _publish(checkout, manifest) == cli.REFUSED
     assert "run checks outcome-plan" in capsys.readouterr().err
-    duplicate_plan = replace(plan, keys=FrozenList((LIVE, LIVE)))
+    duplicate_plan = amend(plan, to(OutcomePlan, keys=FrozenList((LIVE, LIVE))))
     duplicate_json = plan_json(duplicate_plan)
     _ = manifest.write_text(duplicate_json)
     assert _publish(checkout, manifest) == cli.REFUSED
@@ -93,7 +93,7 @@ def test_publication_keeps_only_staged_keys_in_the_attested_plan(
     )
     _ = checkout.remotes.create("origin", server.path)
     push_head(checkout)
-    plan = replace(_plan(checkout), keys=FrozenList((LIVE,)))
+    plan = amend(_plan(checkout), to(OutcomePlan, keys=FrozenList((LIVE,))))
     attest_plan(checkout, plan)
     manifest = tmp_path / "plan.json"
     _ = manifest.write_text(plan_json(plan))

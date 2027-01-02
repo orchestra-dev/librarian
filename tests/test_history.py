@@ -1,8 +1,9 @@
 lazy from pathlib import Path
 
 from std.collections import FrozenList
-from std.record import replace
+from std.record import amend, to
 
+from librarian.core.digests import SourceFile
 from librarian.core.edges import Edge, EdgeKind
 from librarian.shell.history import Advance, History, Observation
 from tests import revision_sources
@@ -90,7 +91,7 @@ def test_edits_propagate_to_callers_and_a_revert_uses_the_original_view(
         edited = history.record(
             Advance(branch="main", expected=first),
             info=BASE,
-            files=(replace(SOURCE, data=changed.encode()),),
+            files=(amend(SOURCE, to(SourceFile, data=changed.encode())),),
             observation=Observation(
                 context="py", snapshot=revision_sources.snapshot(text=changed)
             ),
@@ -125,7 +126,7 @@ def test_recursive_members_share_edits_and_keep_distinct_versions(
         before = history.record(
             START,
             info=BASE,
-            files=(replace(SOURCE, data=text.encode()),),
+            files=(amend(SOURCE, to(SourceFile, data=text.encode())),),
             observation=Observation(
                 context="py",
                 snapshot=revision_sources.snapshot(text=text, extra=(back,)),
@@ -134,7 +135,7 @@ def test_recursive_members_share_edits_and_keep_distinct_versions(
         after = history.record(
             Advance(branch="main", expected=before),
             info=BASE,
-            files=(replace(SOURCE, data=changed.encode()),),
+            files=(amend(SOURCE, to(SourceFile, data=changed.encode())),),
             observation=Observation(
                 context="py",
                 snapshot=revision_sources.snapshot(text=changed, extra=(back,)),

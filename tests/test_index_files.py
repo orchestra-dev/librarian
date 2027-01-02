@@ -9,7 +9,7 @@ from typing import Final, final
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import record, replace
+from std.record import amend, record, to
 lazy from std.collections import OrderedMapping
 
 from librarian.core.digests import Digest
@@ -124,7 +124,7 @@ def test_a_catalog_cannot_select_an_analysis_from_another_parser(
     [entry] = catalog.recent
     assert entry.parser is not None
     for parser in (None, Digest("different")):
-        invalid = replace(entry, parser=parser)
+        invalid = amend(entry, to(type(entry), parser=parser))
         store.select(invalid, commit=catalog.commit)
         assert files.view().state.stamp == NO_INDEX
     store.select(entry, commit=catalog.commit)
@@ -226,7 +226,9 @@ def test_a_broken_catalog_counts_as_no_index(tmp_path: Path) -> None:
 
 def test_a_graph_reload_decodes_only_new_documents(tmp_path: Path) -> None:
     database = tmp_path / "documents.db"
-    files = replace(index_builds.files(tmp_path), documents_db=database)
+    files = amend(
+        index_builds.files(tmp_path), to(IndexFiles, documents_db=database)
+    )
     _ = index_builds.publish(files, ONE)
     log = CallLog()
 
@@ -238,7 +240,7 @@ def test_a_graph_reload_decodes_only_new_documents(tmp_path: Path) -> None:
     _ = index_builds.publish(files, ONE + TWO)
     assert (
         files.view(decode=decode).contents()
-        == replace(files, documents_db=None).view().contents()
+        == amend(files, to(IndexFiles, documents_db=None)).view().contents()
     )
     _ = index_builds.publish(files, TWO)
     _ = files.view(decode=decode).contents()
@@ -255,7 +257,9 @@ def test_reloading_leaves_an_older_readers_documents_intact(
     tmp_path: Path,
 ) -> None:
     database = tmp_path / "documents.db"
-    files = replace(index_builds.files(tmp_path), documents_db=database)
+    files = amend(
+        index_builds.files(tmp_path), to(IndexFiles, documents_db=database)
+    )
     _ = index_builds.publish(files, ONE)
     with closing(connect(database, isolation_level=None)) as old:
         _ = old.executescript(
@@ -263,7 +267,7 @@ def test_reloading_leaves_an_older_readers_documents_intact(
         )
         assert (
             files.view().contents()
-            == replace(files, documents_db=None).view().contents()
+            == amend(files, to(IndexFiles, documents_db=None)).view().contents()
         )
         assert old.execute(
             "SELECT digest, payload FROM scip_documents_v1"
@@ -274,7 +278,7 @@ def test_an_override_view_keeps_the_input_that_identifies_it(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "supplied.scip"
-    files = replace(index_builds.files(tmp_path), supplied=path)
+    files = amend(index_builds.files(tmp_path), to(IndexFiles, supplied=path))
     log = CallLog()
 
     def decode(raw: bytes) -> Decoded[Document]:
@@ -305,7 +309,7 @@ def test_a_valid_scip_override_can_use_the_document_cache_filename(
     files = IndexFiles.beside(database, override=str(chosen), cache=tmp_path)
     assert (
         files.view().contents()
-        == replace(files, documents_db=None).view().contents()
+        == amend(files, to(IndexFiles, documents_db=None)).view().contents()
     )
     assert chosen.read_bytes() == billing_index()
 
@@ -318,7 +322,7 @@ def test_an_unreadable_document_cache_still_loads_the_index(
     database = tmp_path / "damaged.db"
     _ = database.write_bytes(b"invalid SQLite database")
     assert (
-        replace(files, documents_db=database).view().contents()
+        amend(files, to(IndexFiles, documents_db=database)).view().contents()
         == files.view().contents()
     )
 
@@ -511,7 +515,11 @@ def test_a_revert_selects_the_retained_analysis_at_the_new_commit(
         root, files=reopened, indexer=indexer, commit="def"
     )
     assert len(indexer.log.calls) == REBUILT
-    assert restored == files.built() == replace(original, commit="def")
+    assert (
+        restored
+        == files.built()
+        == amend(original, to(IndexMeta, commit="def"))
+    )
     assert files.view().state.stamp == stamp
     fresh = index_builds.files(root)
     assert (
@@ -534,7 +542,7 @@ def test_a_damaged_retained_analysis_cannot_replace_the_current_one(
     indexer = ShopIndex()
     original = index_builds.shop_build(root, files=files, indexer=indexer)
     path = index_builds.published(files).with_suffix(suffix)
-    other = replace(SHOP, project="other")
+    other = amend(SHOP, to(IndexPlan, project="other"))
     changed = index_builds.shop_build(
         root, files=files, indexer=indexer, chosen=other
     )
@@ -556,7 +564,7 @@ def test_interrupted_publication_keeps_the_previous_selection(
     files = index_builds.files(tmp_path)
     indexer = ShopIndex()
     original = index_builds.shop_build(root, files=files, indexer=indexer)
-    other = replace(SHOP, project="other")
+    other = amend(SHOP, to(IndexPlan, project="other"))
     separate = index_builds.files(root)
     _ = index_builds.shop_build(
         root, files=separate, indexer=indexer, chosen=other
@@ -624,8 +632,9 @@ def test_inferred_javascript_support_changes_the_analysis(
     files = index_builds.files(tmp_path)
     indexer = ShopIndex()
     _ = index_builds.shop_build(root, files=files, indexer=indexer)
-    changed = replace(
-        SHOP, tsconfig=InferredTsconfig(allow_js=JavaScript.ALLOWED)
+    changed = amend(
+        SHOP,
+        to(IndexPlan, tsconfig=InferredTsconfig(allow_js=JavaScript.ALLOWED)),
     )
     _ = index_builds.shop_build(
         root, files=files, indexer=indexer, chosen=changed
@@ -828,7 +837,7 @@ def test_a_different_project_cannot_reuse_the_same_source_index(
         root,
         files=files,
         indexer=indexer,
-        chosen=replace(SHOP, project="store"),
+        chosen=amend(SHOP, to(IndexPlan, project="store")),
     )
     full = call("index", SHOP.python_files, SHOP.commands)
     assert indexer.log.calls == FrozenList((full, full))
@@ -847,9 +856,12 @@ def test_new_resolution_inputs_prevent_reusing_a_typed_body(
     _ = (root / "item.py").write_text(DISCOUNTED)
     settings = b'[project]\nname = "shop"\n'
     _ = (root / "pyproject.toml").write_bytes(settings)
-    taken = replace(
+    taken = amend(
         index_builds.taken(root, "item.py", "use.py"),
-        settings=FrozenOrderedDict((("pyproject.toml", settings),)),
+        to(
+            BuildSources,
+            settings=FrozenOrderedDict((("pyproject.toml", settings),)),
+        ),
     )
 
     def snapshot() -> BuildSources:
@@ -1046,7 +1058,7 @@ def test_a_kept_index_records_the_new_commit(tmp_path: Path) -> None:
     kept = index_builds.outcome(view)
     assert indexer.starts() == 1
     assert isinstance(first, IndexMeta)
-    assert kept == files.built() == replace(first, commit="def")
+    assert kept == files.built() == amend(first, to(IndexMeta, commit="def"))
 
 
 def test_a_rebuild_launches_the_rebuild_module_with_its_log(
@@ -1067,5 +1079,5 @@ def test_a_rebuild_launches_the_rebuild_module_with_its_log(
         ),
         marker=marker,
     )
-    assert replace(files, launch=launcher).rebuild(root)
+    assert amend(files, to(IndexFiles, launch=launcher)).rebuild(root)
     assert marker.exists()

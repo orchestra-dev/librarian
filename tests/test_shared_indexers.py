@@ -4,7 +4,7 @@ from typing import Final, final
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import record, replace
+from std.record import amend, record, to
 
 from librarian.core.indexers import (
     NO_ENVIRONMENT,
@@ -26,7 +26,7 @@ from tests.commands import Command
 PATCHED: Final = f"{SCIP_PYTHON_TAG}-{SCIP_PYTHON_PATCH}"
 OTHER_PATCH: Final = "0" * 64
 REPATCHED: Final = f"{SCIP_PYTHON_TAG}-{OTHER_PATCH}"
-BUMPED: Final = replace(SCIP_PYTHON, version=REPATCHED)
+BUMPED: Final = amend(SCIP_PYTHON, to(IndexerPin, version=REPATCHED))
 
 
 @final
@@ -82,10 +82,15 @@ def _repo_indexer(
     indexer = ProcessIndexer.beside(
         database, installs=tmp_path / "shared", venv=tmp_path / "venv"
     )
-    return replace(
+    return amend(
         indexer,
-        installs=replace(indexer.installs, install=installer),
-        start=Recorder(journal=tmp_path / "started"),
+        to(
+            ProcessIndexer,
+            installs=amend(
+                indexer.installs, to(SharedInstalls, install=installer)
+            ),
+            start=Recorder(journal=tmp_path / "started"),
+        ),
     )
 
 
