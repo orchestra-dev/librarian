@@ -3,9 +3,11 @@ from typing import Final
 lazy from collections.abc import Callable
 
 from pygit2 import Repository
+from std import blocking
 from std.collections import FrozenList, FrozenOrderedDict
 from std.result import raised
 from std.runtime import run
+lazy from std.effect import Effect
 
 from librarian.core.hermetic import EnvironmentFailed, TreeSync
 from librarian.core.resync import IndexPolicy
@@ -14,6 +16,7 @@ from tests.calls import CallLog
 from tests.commands import Command, Invocation
 from tests.support import init, stage, write_file
 
+type Starter = Callable[[Command], Effect[str, OSError]]
 UV_SYNC: Final = FrozenList(
     "uv", "sync", "--frozen", "--all-packages", "--all-groups", "--quiet"
 )
@@ -27,7 +30,8 @@ TRACKED: Final = FrozenOrderedDict(
 )
 
 
-def starting(log: CallLog, *, printed: str = "") -> Callable[[Command], str]:
+def starting(log: CallLog, *, printed: str = "") -> Starter:
+    @blocking.step
     def start(process: Command) -> str:
         log.add("start", Invocation.capture(process))
         return printed
@@ -35,6 +39,7 @@ def starting(log: CallLog, *, printed: str = "") -> Callable[[Command], str]:
     return start
 
 
+@blocking.step(catching=OSError)
 def failed_start(process: Command) -> str:
     raise ChildProcessError(process.arguments)
 
@@ -56,7 +61,7 @@ def repo(tmp_path: Path) -> Path:
 def tree(
     root: Path,
     *,
-    starts: Callable[[Command], str] | None = None,
+    starts: Starter | None = None,
 ) -> TrackedTree:
     found = TrackedTree.of(Repository(root))
     return TrackedTree(

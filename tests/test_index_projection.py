@@ -4,6 +4,7 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import amend, to
 from std.result import Err, raised
+from std.runtime import run
 
 from librarian.core.indexers import BuildSources
 from librarian.shell.infrastructure.index.runtime import (
@@ -51,9 +52,10 @@ def test_the_projected_process_sees_only_supplied_files_and_configuration(
     staging = tmp_path / "staging"
     staging.mkdir()
     settings = _controls()
-    [process] = view.processes(
-        FrozenList("index"), staging=staging, configuration=settings
+    starting = view.processes(
+        staging, arguments=FrozenList("index"), configuration=settings
     )
+    [process] = raised(starting > run)
     assert (staging / "project/pkg/app.py").read_bytes() == b"visible"
     assert (staging / "project/pkg/provider.json").read_bytes() == b"partial"
     assert (staging / "project/empty").is_dir()
@@ -79,19 +81,17 @@ def test_a_projected_command_refuses_an_existing_or_redirected_view(
     staging = tmp_path / "staging"
     staging.mkdir()
     controls = _controls()
-    _ = next(first.processes(args, staging=staging, configuration=controls))
+    earlier = first.processes(staging, arguments=args, configuration=controls)
+    later = second.processes(staging, arguments=args, configuration=controls)
+    _ = raised(earlier > run)
     with pytest.raises(FileExistsError):
-        _ = next(
-            second.processes(args, staging=staging, configuration=controls)
-        )
+        _ = raised(later > run)
     original = staging / "project"
     assert not (original / "app.ts").exists()
     saved = original.rename(tmp_path / "saved")
     original.symlink_to(saved, target_is_directory=True)
     with pytest.raises(FileExistsError):
-        _ = next(
-            second.processes(args, staging=staging, configuration=controls)
-        )
+        _ = raised(later > run)
     assert not (saved / "app.ts").exists()
 
 
@@ -107,9 +107,10 @@ def test_a_runtime_probe_precedes_indexing_in_the_same_view(
     staging = tmp_path / "staging"
     staging.mkdir()
     settings = _controls()
-    check, index = view.processes(
-        FrozenList("index"), staging=staging, configuration=settings
+    starting = view.processes(
+        staging, arguments=FrozenList("index"), configuration=settings
     )
+    check, index = raised(starting > run)
     assert check.arguments[-2:] == FrozenList.of(probe)
     assert check.arguments[:-2] == index.arguments[:-3]
     assert amend(check, to(type(check), arguments=index.arguments)) == index
@@ -252,9 +253,10 @@ def test_the_second_command_sees_scripts_and_settings_but_no_python(
     staging = tmp_path / "scripts"
     staging.mkdir()
     arguments = FrozenList("index")
-    [process] = second.processes(
-        arguments, staging=staging, configuration=config
+    starting = second.processes(
+        staging, arguments=arguments, configuration=config
     )
+    [process] = raised(starting > run)
     assert (staging / "project/app.ts").read_bytes() == b"hidden"
     assert (staging / "project/uv.lock").read_bytes() == b"lock"
     assert (staging / "project/pkg/provider.json").read_bytes() == b"partial"

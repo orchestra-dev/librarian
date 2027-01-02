@@ -31,7 +31,6 @@ from std.result import (
 )
 lazy from std.effect import Effect
 lazy from std.result import Result
-lazy from std.schema import Malformed
 
 from librarian.core.dependencies import Dependency
 from librarian.core.digests import (
@@ -143,6 +142,7 @@ from librarian.shell.infrastructure.index.commands import (
     IndexerError,
     ProcessIndexer,
     RustAnalyzerVersionError,
+    Uncompiled,
 )
 from librarian.shell.infrastructure.index.documents import (
     TABLE,
@@ -177,6 +177,7 @@ from librarian.shell.syntax import parser_digest, parser_digested
 from librarian.shell.tracked_files import attempted_inputs
 from librarian.shell.version import VERSION
 lazy from librarian.core.indexers import Build, BuildSources, IndexPlan
+lazy from librarian.core.keys import Version
 lazy from librarian.core.scip import IndexRevision
 lazy from librarian.core.sync import ParsedFiles
 lazy from librarian.shell.infrastructure.index.runtime import ProjectedIndex
@@ -572,20 +573,16 @@ class _DependencyBuild:
     sources: OrderedMapping[str, bytes]
     indexer: Indexer
 
+    @effect.catching(OSError, SubprocessError)
     @do
-    def _output(self, work: Path) -> Steps[bytes, OSError | SubprocessError]:
+    def _output(self, work: Path) -> Steps[bytes, Uncompiled]:
         staging = work / STAGING
-        compiling = blocking.step(catching=(OSError, SubprocessError))(
-            self.indexer.index_dependency
-        )
-        yield from (
-            self.root
-            >> compiling(
-                dependency=self.indexed.dependency,
-                environment=self.environment,
-                source=work / SOURCE,
-                output=staging,
-            )
+        yield from self.indexer.index_dependency(
+            self.root,
+            dependency=self.indexed.dependency,
+            environment=self.environment,
+            source=work / SOURCE,
+            output=staging,
         )
         data = yield from (staging >> read)
         return data
@@ -767,7 +764,7 @@ class DependencyIndexes:
 
 def _failure(
     stage: IndexStage,
-    error: OSError | SubprocessError | FailureError | Malformed,
+    error: Uncompiled,
 ) -> IndexFailure:
     match error:
         case ChangedProjectError():
@@ -807,6 +804,7 @@ class _Analyzed:
 
 
 type Product = _Analyzed | IndexFailure
+type Proposal = PythonPatch | CommandRefresh | IndexChange
 
 
 @stateful
@@ -824,33 +822,51 @@ class _Job:
     history: Callable[[IndexRevision], IndexManifest | None]
     verified: ValidatedDocuments = NO_VALIDATIONS
 
+    @effect.catching(OSError, SubprocessError, FailureError)
+    @do
+    def _environment(
+        self,
+        plan: IndexPlan,
+    ) -> Steps[PythonEnvironment, Uncompiled]:
+        if self.prepared is not None:
+            return self.prepared
+        ready = yield from self.indexer.prepare(self.root, plan=plan)
+        return ready
+
+    @effect.catching(OSError, SubprocessError, FailureError)
+    @do
+    def _compiled(
+        self,
+        prepared: PythonEnvironment,
+        *,
+        plan: IndexPlan,
+        staging: Path,
+    ) -> Steps[FrozenList[bytes], Uncompiled]:
+        parts = yield from self.indexer.index(
+            self.root, plan=plan, output=staging, prepared=prepared
+        )
+        return parts
+
+    @do
     def _output(
         self,
         plan: IndexPlan,
         *,
         staging: Path,
-    ) -> FrozenList[bytes] | IndexFailure:
+    ) -> Steps[FrozenList[bytes] | IndexFailure, Never]:
         if not plan.commands:
             return FrozenList()
-        if self.prepared is not None:
-            prepared = self.prepared
-        else:
-            prepare = catching(OSError, SubprocessError, FailureError)(
-                self.indexer.prepare
-            )
-            match prepare(self.root, plan=plan):
-                case Err(error):
-                    return _failure(IndexStage.PREPARATION, error)
-                case ready:
-                    prepared = ready.value
-        execute = catching(OSError, SubprocessError, FailureError)(
-            self.indexer.index
-        )
-        match execute(self.root, plan=plan, output=staging, prepared=prepared):
-            case Err(error):
+        match (yield from self._environment(plan).merged()):
+            case PythonEnvironment() as prepared:
+                pass
+            case error:
+                return _failure(IndexStage.PREPARATION, error)
+        compiling = self._compiled(prepared, plan=plan, staging=staging)
+        match (yield from compiling.merged()):
+            case FrozenList() as parts:
+                return parts
+            case error:
                 return _failure(IndexStage.COMMAND, error)
-            case attempted:
-                return attempted.value
 
     @property
     def projection(self) -> ProjectedIndex | None:
@@ -931,106 +947,114 @@ class _Job:
             and analysis.dependencies == self.mounted
         )
 
+    @do
     def analyzed(
         self,
         taken: BuildSources,
         *,
         staging: Path,
-    ) -> Product:
-        previous = self.previous
-        if previous is None or not self.compatible(previous):
-            product = self.complete(staging)
-        else:
-            recorded = previous.stored.meta
-            match self._proposal(previous, taken=taken):
-                case None:
-                    product = self.complete(staging)
-                case IndexChange() as change:
-                    ready = change.prepare(recorded, taken=taken)
-                    if not self.inputs_intact():
-                        return IndexFailure(stage=IndexStage.INPUTS)
-                    return _Analyzed(publication=ready)
-                case update:
-                    product = self._changed(
-                        update, recorded=recorded, staging=staging
-                    )
+    ) -> Steps[Product, Never]:
+        proposing = partial(self._proposal, taken=taken)
+        match (yield from blocking.call(proposing)):
+            case None:
+                product = yield from self.complete(staging)
+            case IndexChange() as change, recorded:
+                preparing = blocking.step(change.prepare)
+                ready = yield from (recorded >> preparing(taken=taken))
+                intact = yield from blocking.call(self.inputs_intact)
+                if not intact:
+                    return IndexFailure(stage=IndexStage.INPUTS)
+                return _Analyzed(publication=ready)
+            case update, recorded:
+                product = yield from self._changed(
+                    update, recorded=recorded, staging=staging
+                )
         match product:
             case IndexFailure():
                 return product
-            case _ if self._unchanged():
+            case _ if (yield from blocking.call(self._unchanged)):
                 return product
             case _:
                 return IndexFailure(stage=IndexStage.INPUTS)
 
     def _proposal(
         self,
-        previous: Analysis,
         *,
         taken: BuildSources,
-    ) -> PythonPatch | CommandRefresh | IndexChange | None:
+    ) -> tuple[Proposal, IndexManifest] | None:
+        previous = self.previous
+        if previous is None or not self.compatible(previous):
+            return None
+        recorded = previous.stored.meta
         match previous.payload.validated() > run:
             case Ok(data):
-                return proposed(
-                    self.plan,
-                    taken=taken,
-                    recorded=previous.stored.meta,
-                    data=data,
+                update = proposed(
+                    self.plan, taken=taken, recorded=recorded, data=data
                 )
+                return (update, recorded) if update is not None else None
             case _:
                 return None
 
+    @do
     def _changed(
         self,
         update: CommandRefresh | PythonPatch,
         *,
         recorded: IndexManifest,
         staging: Path,
-    ) -> Product:
-        match self._output(
-            update.plan, staging=staging.with_suffix(".partial")
-        ):
+    ) -> Steps[Product, Never]:
+        partly = staging.with_suffix(".partial")
+        match (yield from self._output(update.plan, staging=partly)):
             case IndexFailure() as failure:
                 return failure
             case [patch, *rest] if update.confirmed(FrozenList.of(rest)):
-                result = update.apply(patch, taken=self.taken)
+                applying = blocking.step(update.apply)
+                result = yield from (patch >> applying(taken=self.taken))
             case [_, *_] if isinstance(update, PythonPatch):
-                return self.complete(staging)
+                whole = yield from self.complete(staging)
+                return whole
             case _:
                 return IndexFailure(stage=IndexStage.OUTPUT)
         match result, update:
             case None, CommandRefresh():
-                return self._completed_pair(
+                pair = yield from self._completed_pair(
                     update, output=patch, staging=staging
                 )
+                return pair
             case None, _:
-                return self.complete(staging)
+                fresh = yield from self.complete(staging)
+                return fresh
             case _:
-                return _Analyzed(
-                    publication=result.prepare(recorded, taken=self.taken)
-                )
+                preparing = blocking.step(result.prepare)
+                ready = yield from (recorded >> preparing(taken=self.taken))
+                return _Analyzed(publication=ready)
 
+    @do
     def _completed_pair(
         self,
         update: CommandRefresh,
         *,
         output: bytes,
         staging: Path,
-    ) -> Product:
-        match self._output(update.companion, staging=staging):
+    ) -> Steps[Product, Never]:
+        match (yield from self._output(update.companion, staging=staging)):
             case IndexFailure() as failure:
                 return failure
             case [other]:
                 parts = update.assembled(output, companion=other)
-                return self._product(parts)
+                product = yield from blocking.step(self._product)(parts)
+                return product
             case _:
                 return IndexFailure(stage=IndexStage.OUTPUT)
 
-    def complete(self, staging: Path) -> Product:
-        match self._output(self.plan, staging=staging):
+    @do
+    def complete(self, staging: Path) -> Steps[Product, Never]:
+        match (yield from self._output(self.plan, staging=staging)):
             case IndexFailure() as failure:
                 return failure
             case fresh:
-                return self._product(fresh)
+                product = yield from blocking.step(self._product)(fresh)
+                return product
 
     def _product(
         self,
@@ -1122,6 +1146,15 @@ def _validating(
 
 
 @stateful
+class _Scoped:
+    indexer: Indexer
+    environment: PythonEnvironment
+    version: Version
+    taken: BuildSources
+    proofs: FrozenOrderedDict[str, Digest]
+
+
+@stateful
 class _Drafting:
     root: Path
     plan: IndexPlan
@@ -1129,13 +1162,45 @@ class _Drafting:
     taken: BuildSources
     parser: Digest | None
 
-    def environment(self) -> PythonEnvironment:
+    def environment(self) -> Effect[PythonEnvironment, Uncompiled]:
         if self.plan.environment is not None:
             return self.indexer.prepare(self.root, plan=self.plan)
         if self.taken.dependencies:
             packages = dependency_plan(UNNAMED)
             return self.indexer.prepare(self.root, plan=packages)
-        return NO_ENVIRONMENT
+        return settled(Ok(NO_ENVIRONMENT))
+
+    @do
+    def scoped(
+        self,
+        environment: PythonEnvironment,
+    ) -> Steps[_Scoped, Uncompiled]:
+        plan, taken = self.plan, self.taken
+        match self.indexer:
+            case ProcessIndexer() as indexer:
+                prepared = yield from indexer.scoped(
+                    self.root, plan=plan, taken=taken, environment=environment
+                )
+                proofs = yield from prepared.projected_inputs(
+                    plan, environment=environment
+                )
+                return _Scoped(
+                    indexer=prepared,
+                    environment=environment,
+                    version=prepared.version,
+                    taken=prepared.projection.inputs.captured
+                    if prepared.projection is not None
+                    else taken,
+                    proofs=proofs,
+                )
+            case indexer:
+                return _Scoped(
+                    indexer=indexer,
+                    environment=environment,
+                    version=VERSION,
+                    taken=taken,
+                    proofs=FrozenOrderedDict(),
+                )
 
 
 @do
@@ -1194,42 +1259,23 @@ class _IndexBuild:
 
     def _assembled(
         self,
-        environment: PythonEnvironment,
+        scoped: _Scoped,
         *,
         drafting: _Drafting,
         mounted: OrderedSequence[DependencyIndex],
     ) -> _Job | IndexFailure:
-        root, plan, taken = drafting.root, drafting.plan, drafting.taken
-        parser = drafting.parser
-        match drafting.indexer:
-            case ProcessIndexer() as indexer:
-                prepared = indexer.scoped(
-                    root, plan=plan, taken=taken, environment=environment
-                )
-                version = prepared.version
-                captured = (
-                    prepared.projection.inputs.captured
-                    if prepared.projection is not None
-                    else taken
-                )
-                proofs = FrozenOrderedDict.of_pairs(
-                    prepared.projected_inputs(plan, environment=environment)
-                )
-            case indexer:
-                prepared = indexer
-                version = VERSION
-                captured = taken
-                proofs = FrozenOrderedDict[str, Digest]()
+        root, plan, parser = drafting.root, drafting.plan, drafting.parser
+        prepared, captured = scoped.indexer, scoped.taken
         identity = analysis_identity(
             plan,
             taken=captured,
             environment=AnalysisEnvironment(
                 location=str(root),
                 parser=parser,
-                version=version,
-                python=raised(ENVIRONMENT.render(environment)).encode(),
+                version=scoped.version,
+                python=raised(ENVIRONMENT.render(scoped.environment)).encode(),
                 mounted=dependency_manifest(mounted),
-                projections=proofs,
+                projections=scoped.proofs,
             ),
         )
         if identity is None:
@@ -1250,12 +1296,14 @@ class _IndexBuild:
             mounted=FrozenList.of(mounted),
             identity=identity,
             previous=None,
-            proofs=proofs,
+            proofs=scoped.proofs,
             commands=commands,
             history=self._source_history(
                 captured, previous=None, commands=commands
             ),
-            prepared=environment if plan.environment is not None else None,
+            prepared=scoped.environment
+            if plan.environment is not None
+            else None,
         )
 
     @effect.catching(OSError, SubprocessError, FailureError)
@@ -1263,9 +1311,9 @@ class _IndexBuild:
     def _prepared(
         self,
         drafting: _Drafting,
-    ) -> Steps[_Job | IndexFailure, Unsaved]:
+    ) -> Steps[_Job | IndexFailure, Uncompiled]:
         yield from reporting("Checking toolchains and package inputs")
-        environment = yield from blocking.call(drafting.environment)
+        environment = yield from drafting.environment()
         taken = drafting.taken
         mounted = yield from collected(
             (
@@ -1283,9 +1331,10 @@ class _IndexBuild:
         ready = FrozenList.of(each for each in mounted if each is not None)
         if len(ready) != len(taken.dependencies):
             return IndexFailure(stage=IndexStage.DEPENDENCIES)
+        scoped = yield from drafting.scoped(environment)
         assembling = blocking.step(self._assembled)
         job = yield from (
-            environment >> assembling(drafting=drafting, mounted=ready)
+            scoped >> assembling(drafting=drafting, mounted=ready)
         )
         return job
 
@@ -1376,8 +1425,7 @@ class _IndexBuild:
         taken: BuildSources,
     ) -> Steps[Published | IndexFailure, Never]:
         staging = work / STAGING
-        analyzing = partial(job.analyzed, taken, staging=staging)
-        match (yield from blocking.call(analyzing)):
+        match (yield from job.analyzed(taken, staging=staging)):
             case IndexFailure() as failure:
                 return failure
             case analyzed:

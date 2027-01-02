@@ -1,19 +1,19 @@
 from enum import Enum, auto
 from locale import getpreferredencoding
 from os import environ
-from subprocess import CalledProcessError
+from subprocess import CalledProcessError, SubprocessError
 from typing import Final, final
 lazy from collections.abc import Callable
 lazy from pathlib import Path
 
+from std import effect
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import CAPTURE, DISCARD, INHERIT, PARENT_STDERR, Argv, executed
-from std.effect import effect
 from std.record import record
-from std.result import Ok, raised, value
+from std.result import catching, raised
 lazy from std.command import Exited
+lazy from std.effect import Effect
 
-from librarian.shell.runtime import run
 lazy from librarian.shell.process_environment import ProcessEnvironment
 
 TOOLCHAIN_VARIABLES: Final = FrozenOrderedSet(
@@ -73,6 +73,7 @@ class Process:
             CAPTURE if self.output is ProcessOutput.CAPTURE else PARENT_STDERR
         )
 
+    @catching(CalledProcessError, UnicodeError)
     def checked_output(self, child: Exited) -> str:
         captured = self.output is ProcessOutput.CAPTURE
         if status := child.status:
@@ -89,11 +90,16 @@ class Process:
         return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-type Start = Callable[[Process], str]
+type Stopped = OSError | SubprocessError | UnicodeError
+type Start = Callable[[Process], Effect[str, Stopped]]
 
 
-@effect
-async def _start(process: Process, *, inherited: ProcessEnvironment) -> Ok[str]:
+@effect.catching(OSError, SubprocessError, UnicodeError)
+async def start_process(
+    process: Process,
+    *,
+    inherited: ProcessEnvironment = environ,
+) -> str:
     exact = process.inherit is Inherit.NONE
     launch = Argv(*process.arguments) >> executed(
         cwd=process.cwd,
@@ -102,13 +108,5 @@ async def _start(process: Process, *, inherited: ProcessEnvironment) -> Ok[str]:
         stdin=None if exact else INHERIT,
         env=process.variables(inherited),
     )
-    child = raised(await launch)
-    return Ok(process.checked_output(child))
-
-
-def start_process(
-    process: Process,
-    *,
-    inherited: ProcessEnvironment = environ,
-) -> str:
-    return value(_start(process, inherited=inherited) > run)
+    exited = raised(await launch)
+    return raised(process.checked_output(exited))

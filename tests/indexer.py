@@ -2,7 +2,10 @@ from pathlib import Path
 from typing import Final
 
 from std.collections import FrozenList
+from std.effect import settled
 from std.record import record
+from std.result import Ok
+lazy from std.effect import Effect
 
 from librarian.core.indexers import NO_ENVIRONMENT, IndexPlan, PythonEnvironment
 
@@ -17,9 +20,14 @@ def fixture_environment(
     /,
     *,
     plan: IndexPlan,
-) -> PythonEnvironment:
+) -> Effect[PythonEnvironment]:
     _ = plan
-    return NO_ENVIRONMENT
+    return settled(Ok(NO_ENVIRONMENT))
+
+
+def compiled(*parts: bytes) -> Effect[FrozenList[bytes]]:
+    outputs = FrozenList(*parts)
+    return settled(Ok(outputs))
 
 
 @record
@@ -27,7 +35,7 @@ class RecordedIndex:
     data: bytes
 
     @staticmethod
-    def prepare(root: Path, /, *, plan: IndexPlan) -> PythonEnvironment:
+    def prepare(root: Path, /, *, plan: IndexPlan) -> Effect[PythonEnvironment]:
         return fixture_environment(root, plan=plan)
 
     def index(
@@ -35,8 +43,8 @@ class RecordedIndex:
         _root: Path,
         /,
         **_options: object,
-    ) -> FrozenList[bytes]:
-        return FrozenList(self.data)
+    ) -> Effect[FrozenList[bytes]]:
+        return compiled(self.data)
 
     def index_dependency(
         self,
@@ -45,8 +53,9 @@ class RecordedIndex:
         *,
         output: Path,
         **_options: object,
-    ) -> None:
+    ) -> Effect[None]:
         _ = output.write_bytes(self.data)
+        return settled(Ok(None))
 
 
 EMPTY_INDEX: Final = RecordedIndex(data=b"")

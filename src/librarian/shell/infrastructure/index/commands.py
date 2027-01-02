@@ -1,13 +1,13 @@
-from contextlib import contextmanager
 from functools import partial
 from pathlib import Path, PurePosixPath
 from shlex import quote, split
 from subprocess import CalledProcessError, SubprocessError
-from typing import Final, Protocol, TypedDict, final, override
-lazy from collections.abc import Callable, Generator, Iterable, Iterator
+from typing import Final, Never, Protocol, TypedDict, final, override
+lazy from collections.abc import Callable, Iterable
 
 from pygit2 import Commit, Diff, GitError, init_repository
 from pygit2.enums import ApplyLocation, ResetMode
+from std import blocking, effect
 from std.codec import Json, Tags
 from std.collections import (
     FrozenList,
@@ -15,7 +15,7 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedSequence,
 )
-from std.effect import effect
+from std.effect import Steps, collected, do
 from std.files import (
     File,
     FileKind,
@@ -23,11 +23,14 @@ from std.files import (
     file_kind,
     read,
     renamed,
+    resolved_path,
     unlinked,
 )
 from std.record import amend, record, stateful, to
-from std.result import Err, FailureError, Ok, catching, raised, value
+from std.result import Err, FailureError, Ok, catching, raised
 from std.schema import camel, keyed
+lazy from std.effect import Effect
+lazy from std.schema import Malformed
 
 from librarian.core.dependencies import Dependency
 from librarian.core.indexers import (
@@ -63,7 +66,7 @@ from librarian.shell.index_progress import (
     check_request,
     queued,
     release_preparation,
-    report,
+    reporting,
 )
 from librarian.shell.infrastructure.index.python import PythonTools
 from librarian.shell.infrastructure.index.runtime import (
@@ -76,24 +79,23 @@ from librarian.shell.infrastructure.index.runtime import (
 from librarian.shell.infrastructure.index.typescript import TypescriptTools
 from librarian.shell.infrastructure.shared.files import (
     Removal,
+    Waiting,
     cache_home,
-    ensure_directory,
-    ensure_parents,
-    interruptible,
-    remove_tree,
-    resolved,
-    scratch_directory,
+    directories_below,
+    in_turn,
+    removed_tree,
+    scratch,
 )
 from librarian.shell.infrastructure.shared.processes import (
     Inherit,
     Process,
     ProcessOutput,
     Start,
+    Stopped,
     start_process,
 )
 from librarian.shell.installations import uv_environment
 from librarian.shell.process_environment import EnvironmentVariables
-from librarian.shell.runtime import run
 from librarian.shell.version import VERSION
 lazy from librarian.core.digests import Digest
 lazy from librarian.core.indexers import (
@@ -161,6 +163,9 @@ SCIP_PYTHON_ENTRY: Final = NPM_BIN / "scip-python"
 EXECUTABLE: Final = 0o755
 
 
+type Uncompiled = Stopped | FailureError | Malformed
+
+
 class Indexer(Protocol):
     def index(
         self,
@@ -170,7 +175,7 @@ class Indexer(Protocol):
         plan: IndexPlan,
         output: Path,
         prepared: PythonEnvironment,
-    ) -> FrozenList[bytes]: ...
+    ) -> Effect[FrozenList[bytes], Uncompiled]: ...
 
     def prepare(
         self,
@@ -178,7 +183,7 @@ class Indexer(Protocol):
         /,
         *,
         plan: IndexPlan,
-    ) -> PythonEnvironment: ...
+    ) -> Effect[PythonEnvironment, Uncompiled]: ...
 
     def index_dependency(
         self,
@@ -189,10 +194,10 @@ class Indexer(Protocol):
         source: Path,
         environment: PythonEnvironment,
         output: Path,
-    ) -> None: ...
+    ) -> Effect[None, Uncompiled]: ...
 
 
-type Install = Callable[[IndexerPin, Path], None]
+type Install = Callable[[IndexerPin, Path], Effect[None, Stopped]]
 
 
 @final
@@ -213,15 +218,20 @@ class IndexerError(SubprocessError):
         self,
         pin: IndexerPin,
         *,
-        problem: OSError | SubprocessError | FailureError,
+        problem: Uncompiled,
     ) -> None:
         super().__init__(f"indexing failed for {pin}")
         self.pin: Final = pin
         self.problem: Final = problem
 
 
-def _npm(arguments: Iterable[str], *, cwd: Path, downloads: Path) -> None:
-    _ = start_process(
+def _npm(
+    arguments: Iterable[str],
+    *,
+    cwd: Path,
+    downloads: Path,
+) -> Effect[str, Stopped]:
+    return start_process(
         Process(
             arguments=FrozenList.of(arguments),
             cwd=cwd,
@@ -231,14 +241,15 @@ def _npm(arguments: Iterable[str], *, cwd: Path, downloads: Path) -> None:
     )
 
 
-def npm_install(spec: IndexerPin, into: Path) -> None:
+@do
+def npm_install(spec: IndexerPin, into: Path) -> Steps[None, Stopped]:
     downloads = into / NPM_DOWNLOADS
-    _npm(
+    yield from _npm(
         (*split(NPM_INSTALL), str(into), str(spec)),
         cwd=into,
         downloads=downloads,
     )
-    remove_tree(downloads, mode=Removal.BEST_EFFORT)
+    yield from removed_tree(downloads, mode=Removal.BEST_EFFORT)
 
 
 @final
@@ -251,9 +262,9 @@ class UpstreamError(OSError):
         )
 
 
-def scip_python_patch() -> bytes:
+def scip_python_patch() -> Effect[bytes, OSError]:
     patch = Path(__file__).parent.with_name(PATCHES) / SCIP_PYTHON_PATCH_FILE
-    return raised(patch >> read > run)
+    return patch >> read
 
 
 def _checked(commit: Commit) -> Commit:
@@ -262,8 +273,8 @@ def _checked(commit: Commit) -> Commit:
     return commit
 
 
-def _patched_source(source: Path) -> None:
-    match _patch_source(source):
+def _patched_source(source: Path, *, patch: bytes) -> None:
+    match _patch_source(source, patch=patch):
         case Err(error):
             raise UpstreamError from error
         case _:
@@ -271,7 +282,7 @@ def _patched_source(source: Path) -> None:
 
 
 @catching(GitError)
-def _patch_source(source: Path) -> None:
+def _patch_source(source: Path, *, patch: bytes) -> None:
     repository = init_repository(str(source))
     remote = repository.remotes.create(
         "origin", SCIP_PYTHON_UPSTREAM, f"+{SCIP_PYTHON_REF}:{SCIP_PYTHON_REF}"
@@ -279,11 +290,10 @@ def _patch_source(source: Path) -> None:
     _ = remote.fetch(depth=1)
     commit = _checked(repository.revparse_single(SCIP_PYTHON_REF).peel(Commit))
     repository.reset(commit.id, ResetMode.HARD)
-    parse_diff = Diff.parse_diff(scip_python_patch())
-    repository.apply(parse_diff, ApplyLocation.WORKDIR)
+    repository.apply(Diff.parse_diff(patch), ApplyLocation.WORKDIR)
 
 
-@effect
+@effect.effect
 async def _bundled(built: Path, *, into: Path) -> Ok[None]:
     package = into / SCIP_PYTHON_PACKAGE
     raised(await (package >> ensured_directory))
@@ -296,16 +306,20 @@ async def _bundled(built: Path, *, into: Path) -> Ok[None]:
     return Ok(None)
 
 
-def build_scip_python(_spec: IndexerPin, into: Path) -> None:
+@effect.catching(OSError)
+@do
+def build_scip_python(_spec: IndexerPin, into: Path) -> Steps[None, Stopped]:
     source = into / SCIP_PYTHON_SOURCE
     downloads = into / NPM_DOWNLOADS
-    _patched_source(source)
+    patch = yield from scip_python_patch()
+    yield from (source >> blocking.step(_patched_source)(patch=patch))
     for part in SCIP_PYTHON_WORKSPACES:
-        _npm(split(NPM_CI), cwd=source / part, downloads=downloads)
-    _npm(split(WEBPACK), cwd=source / SCIP_PYTHON_BUILT, downloads=downloads)
-    value(_bundled(source / SCIP_PYTHON_BUILT, into=into) > run)
-    remove_tree(source, mode=Removal.REQUIRED)
-    remove_tree(downloads, mode=Removal.BEST_EFFORT)
+        yield from _npm(split(NPM_CI), cwd=source / part, downloads=downloads)
+    built = source / SCIP_PYTHON_BUILT
+    yield from _npm(split(WEBPACK), cwd=built, downloads=downloads)
+    yield from _bundled(built, into=into)
+    yield from removed_tree(source, mode=Removal.REQUIRED)
+    yield from removed_tree(downloads, mode=Removal.BEST_EFFORT)
 
 
 BUILDS: Final = FrozenOrderedDict[IndexerPin, Install]((
@@ -314,26 +328,24 @@ BUILDS: Final = FrozenOrderedDict[IndexerPin, Install]((
 ))
 
 
-def pinned_install(spec: IndexerPin, into: Path) -> None:
-    BUILDS.get(spec, npm_install)(spec, into)
+def pinned_install(spec: IndexerPin, into: Path) -> Effect[None, Stopped]:
+    return BUILDS.get(spec, npm_install)(spec, into)
 
 
-@contextmanager
-def staging_for(target: Path) -> Generator[Path]:
-    with scratch_directory(
-        prefix=f".{target.name}-", inside=target.parent
-    ) as staging:
-        yield staging
+@do
+def _installed(target: Path) -> Steps[bool, Never]:
+    kind = yield from (target >> file_kind).merged()
+    return kind is FileKind.DIRECTORY
 
 
-def _published(staging: Path, target: Path) -> None:
-    match renamed(staging, to=target) > run:
-        case Err(error) if (target >> file_kind > run) != Ok(
-            FileKind.DIRECTORY
-        ):
-            raise error
+@do
+def _published(staging: Path, *, target: Path) -> Steps[None, OSError]:
+    match (yield from renamed(staging, to=target).merged()):
+        case OSError() as error:
+            if not (yield from _installed(target)):
+                yield from Err(error)
         case _:
-            return
+            pass
 
 
 @stateful
@@ -356,14 +368,28 @@ class SharedInstalls:
     def directory(self, spec: IndexerPin) -> Path:
         return self.path / PurePosixPath(spec.name).name / spec.version
 
-    def tool(self, spec: IndexerPin) -> Path:
+    @do
+    def _filled(
+        self,
+        staging: Path,
+        *,
+        spec: IndexerPin,
+        target: Path,
+    ) -> Steps[None, Stopped]:
+        yield from self.install(spec, staging)
+        yield from _published(staging, target=target)
+
+    @do
+    def tool(self, spec: IndexerPin) -> Steps[Path, Stopped]:
         name = PurePosixPath(spec.name).name
         target = self.directory(spec)
-        if (target >> file_kind > run) != Ok(FileKind.DIRECTORY):
-            ensure_parents(target.parent)
-            with staging_for(target) as staging:
-                self.install(spec, staging)
-                _published(staging, target)
+        if not (yield from _installed(target)):
+            yield from (target.parent >> ensured_directory)
+            yield from scratch(
+                partial(self._filled, spec=spec, target=target),
+                prefix=f".{target.name}-",
+                inside=target.parent,
+            )
         return target / NPM_BIN / name
 
 
@@ -373,13 +399,14 @@ class Target:
     project: str
     version: str
 
+    @do
     def install_controls(
         self,
         controls: OrderedSequence[tuple[str, Controls]],
         *,
         workdir: Path,
         projection: ProjectedIndex | None,
-    ) -> None:
+    ) -> Steps[None, OSError]:
         installed = FrozenOrderedSet.of(
             configuration
             for command, configuration in controls
@@ -388,10 +415,9 @@ class Target:
         )
         if not installed:
             return
-        ensure_directory(workdir)
-        checkout = resolved(self.source)
+        yield from directories_below(workdir.parent, workdir)
         for configuration in installed:
-            raised(configuration.place(workdir, checkout=checkout) > run)
+            yield from configuration.place(workdir, checkout=self.source)
 
     def format(
         self,
@@ -400,8 +426,7 @@ class Target:
         workdir: Path,
         output: PurePosixPath,
     ) -> str:
-        directory = str(resolved(workdir))
-        path = str(output)
+        directory, path = str(workdir), str(output)
         return command.format(
             project=quote(self.project),
             version=quote(self.version),
@@ -428,10 +453,9 @@ class Target:
 def _python_controls(
     plan: IndexPlan,
     *,
-    source: Path,
+    checkout: Path,
     environment: PythonEnvironment,
 ) -> Controls:
-    checkout = resolved(source)
     config = pyright_config(
         PurePosixPath(checkout),
         search_paths=environment.paths,
@@ -460,9 +484,12 @@ def _python_controls(
     )
 
 
-def _typescript_controls(inferred: InferredTsconfig, *, root: Path) -> Controls:
-    pure_posix_path = PurePosixPath(resolved(root))
-    config = typescript_config(pure_posix_path, inferred=inferred)
+def _typescript_controls(
+    inferred: InferredTsconfig,
+    *,
+    checkout: Path,
+) -> Controls:
+    config = typescript_config(PurePosixPath(checkout), inferred=inferred)
     rendered = raised(
         TSCONFIG_FILE.render(
             TsconfigFile(
@@ -486,7 +513,7 @@ NO_CONTROLS: Final = Controls(files=FrozenOrderedDict())
 def _controls(
     plan: IndexPlan,
     *,
-    source: Path,
+    checkout: Path,
     environment: PythonEnvironment,
 ) -> OrderedSequence[tuple[str, Controls]]:
     scripts = FrozenOrderedSet.of(
@@ -495,12 +522,12 @@ def _controls(
         if indexer_pins((command,)) == FrozenList(SCIP_TYPESCRIPT)
     )
     python = (
-        _python_controls(plan, source=source, environment=environment)
+        _python_controls(plan, checkout=checkout, environment=environment)
         if any(command not in scripts for command in plan.commands)
         else NO_CONTROLS
     )
     typescript = (
-        _typescript_controls(plan.tsconfig, root=source)
+        _typescript_controls(plan.tsconfig, checkout=checkout)
         if plan.tsconfig is not None
         else NO_CONTROLS
     )
@@ -510,51 +537,81 @@ def _controls(
     )
 
 
+@do
 def _retained(
     command: str,
     *,
     projection: ProjectedIndex | None,
     root: Path,
-) -> bytes | None:
+) -> Steps[bytes | None, ChangedProjectError]:
     if projection is None:
         return None
     if command in projection.commands:
         part = projection.retained.get(command)
         if part is not None:
             [pin] = indexer_pins((command,))
-            report(f"Reusing verified {pin.name} output")
+            yield from reporting(f"Reusing verified {pin.name} output")
         return part
-    if not projection.inputs.intact(root):
-        raise ChangedProjectError(root)
+    intact = yield from (root >> blocking.step(projection.inputs.intact))
+    if not intact:
+        yield from Err(ChangedProjectError(root))
     return None
 
 
-def _completed_part(part: Path) -> bytes:
-    data = raised(part >> read > run)
-    raised(part >> unlinked > run)
-    return data
-
-
-@contextmanager
-def _admission(
+@do
+def _identified(
     command: str,
     *,
+    compiling: Effect[Path, Uncompiled],
+) -> Steps[Path, Uncompiled]:
+    match (yield from compiling.merged()):
+        case Path() as part:
+            return part
+        case error:
+            pass
+    match indexer_pins((command,)):
+        case [pin, *_]:
+            failed = yield from Err(IndexerError(pin, problem=error))
+        case _:
+            failed = yield from Err(error)
+    return failed
+
+
+@do
+def _analyzing[T, E](work: Effect[T, E]) -> Steps[T, E]:
+    release_preparation(PreparationReleased(reason="analyzer-admitted"))
+    done = yield from work
+    return done
+
+
+def _admitted[T, E](
+    command: str,
+    *,
+    work: Effect[T, E],
     claim_lock: Path | None,
     resumed: Callable[[], None] | None,
-) -> Generator[None]:
+) -> Effect[T, E | OSError]:
     pins = indexer_pins((command,))
     if claim_lock is None or pins != (RUST_ANALYZER,):
-        yield
-        return
+        return work
     message = "Waiting for rust-analyzer in another worktree of this repository"
-    with interruptible(
-        claim_lock,
-        blocked=partial(queued, message),
-        check=check_request,
-        resumed=resumed,
-    ):
-        release_preparation(PreparationReleased(reason="analyzer-admitted"))
-        yield
+    notices = Waiting(
+        blocked=partial(queued, message), check=check_request, resumed=resumed
+    )
+    return in_turn(claim_lock, _analyzing(work), notices=notices)
+
+
+@do
+def _compiled_apart(
+    staging: Path,
+    *,
+    processes: Callable[[Path], Effect[FrozenList[Process], OSError]],
+    start: Start,
+    part: Path,
+) -> Steps[None, Stopped]:
+    for process in (yield from processes(staging)):
+        yield from start(process)
+    yield from renamed(staging / "output" / INDEX, to=part)
 
 
 @stateful
@@ -621,28 +678,35 @@ class ProcessIndexer:
             claim_lock=claim_lock,
         )
 
-    def _resolved(self, arguments: OrderedSequence[str]) -> FrozenList[str]:
+    @do
+    def _resolved(
+        self,
+        arguments: OrderedSequence[str],
+    ) -> Steps[FrozenList[str], Stopped]:
         match arguments:
             case ["npx", "--yes", spec, *rest] | [spec, *rest] if (
                 pin := SHARED_PINS.get(spec)
             ) is not None:
-                return FrozenList(str(self.installs.tool(pin)), *rest)
+                tool = yield from self.installs.tool(pin)
+                return FrozenList(str(tool), *rest)
             case [first, *rest]:
-                return FrozenList(first, *self._resolved(FrozenList.of(rest)))
+                others = yield from self._resolved(FrozenList.of(rest))
+                return FrozenList(first, *others)
             case _:
                 return FrozenList()
 
+    @do
     def _started(
         self,
         command: str,
         *,
         root: Path,
         output: ProcessOutput,
-    ) -> str:
-        items_split = FrozenList.of(split(command))
-        arguments = self._resolved(items_split)
+    ) -> Steps[str, Stopped]:
+        words = FrozenList.of(split(command))
+        arguments = yield from self._resolved(words)
         program, *_ = arguments
-        return self.start(
+        text = yield from self.start(
             Process(
                 arguments=arguments,
                 cwd=root,
@@ -653,7 +717,10 @@ class ProcessIndexer:
                 else Inherit.CALLER,
             )
         )
+        return text
 
+    @effect.catching(OSError, SubprocessError, FailureError)
+    @do
     def _run(
         self,
         command: str,
@@ -662,41 +729,47 @@ class ProcessIndexer:
         target: Target,
         part: Path,
         configuration: Controls,
-    ) -> Path:
+    ) -> Steps[Path, Uncompiled]:
         if pins := indexer_pins((command,)):
             [pin] = pins
-            report(f"Running {pin.name}")
+            yield from reporting(f"Running {pin.name}")
         if FrozenList.of(split(command)) == RUST_ARGUMENTS:
-            version = self._started(
+            found = yield from self._started(
                 RUST_ANALYZER_VERSION, root=root, output=ProcessOutput.CAPTURE
-            ).strip()
+            )
+            version = found.strip()
             if version != f"{RUST_ANALYZER.name} {RUST_ANALYZER.version}":
-                raise RustAnalyzerVersionError(version)
+                yield from Err(RustAnalyzerVersionError(version))
+        workdir = yield from (self.workdir >> resolved_path)
         if (
             self.projection is not None
             and (view := self.projection.commands.get(command)) is not None
         ):
-            with staging_for(part) as folder:
-                destination = folder / "output" / INDEX
-                processes = view.processes(
-                    target.arguments(command, workdir=self.workdir),
-                    staging=folder,
-                    configuration=configuration,
-                )
-                for process in processes:
-                    _ = self.start(process)
-                raised(renamed(destination, to=part) > run)
+            processes = partial(
+                view.processes,
+                arguments=target.arguments(command, workdir=workdir),
+                configuration=configuration,
+            )
+            yield from scratch(
+                partial(
+                    _compiled_apart,
+                    processes=processes,
+                    start=self.start,
+                    part=part,
+                ),
+                prefix=f".{part.name}-",
+                inside=part.parent,
+            )
             return part
         formatted = target.format(
-            command, workdir=self.workdir, output=PurePosixPath(part)
+            command, workdir=workdir, output=PurePosixPath(part)
         )
-        _ = self._started(
-            formatted,
-            root=root,
-            output=ProcessOutput.DIAGNOSTIC,
+        yield from self._started(
+            formatted, root=root, output=ProcessOutput.DIAGNOSTIC
         )
         return part
 
+    @do
     def scoped(
         self,
         root: Path,
@@ -704,27 +777,29 @@ class ProcessIndexer:
         plan: IndexPlan,
         taken: BuildSources,
         environment: PythonEnvironment,
-    ) -> ProcessIndexer:
+    ) -> Steps[ProcessIndexer, Stopped]:
         fresh = amend(self, to(ProcessIndexer, projection=None))
         if (venv := self.environment.get(UV_ENVIRONMENT)) is None:
             return fresh
         match self.policy:
             case IndexPolicy.LOCAL:
-                inputs = project_inputs(root, taken=taken, plan=plan)
+                reading = blocking.step(project_inputs)
             case IndexPolicy.CLAIM:
-                inputs = claim_inputs(root, taken=taken, plan=plan)
+                reading = blocking.step(claim_inputs)
             case _:
                 return fresh
+        inputs = yield from (root >> reading(taken=taken, plan=plan))
         if inputs is None:
             return fresh
         scripts = amend(
             plan, to(IndexPlan, commands=FrozenList.of(inputs.selection))
         )
-        available = self._runtimes(
+        available = yield from self._runtimes(
             root, venv=Path(venv), plan=scripts, environment=environment
         )
-        projection = ProjectedIndex.prepare(
-            inputs, runtimes=FrozenList.of(available), reads=self.directories
+        projecting = blocking.step(ProjectedIndex.prepare)
+        projection = yield from (
+            inputs >> projecting(runtimes=available, reads=self.directories)
         )
         if self.policy is IndexPolicy.CLAIM and (
             projection is None
@@ -733,6 +808,7 @@ class ProcessIndexer:
             return fresh
         return amend(fresh, to(ProcessIndexer, projection=projection))
 
+    @do
     def _runtimes(
         self,
         root: Path,
@@ -740,65 +816,78 @@ class ProcessIndexer:
         venv: Path,
         plan: IndexPlan,
         environment: PythonEnvironment,
-    ) -> Iterator[tuple[str, NodeRuntime]]:
+    ) -> Steps[FrozenList[tuple[str, NodeRuntime]], Stopped]:
         python, *others = plan.commands
+        program = yield from self.installs.tool(SCIP_PYTHON)
         tools = PythonTools(
             venv=venv,
-            program=self.installs.tool(SCIP_PYTHON),
+            program=program,
             workdir=self.workdir,
             start=self.start,
             search=self.search,
         )
-        match tools.runtime(root, environment=environment):
-            case Ok(view) if view is not None:
-                yield python, view
-            case _:
-                pass
+        first = yield from (
+            tools.runtime(root, environment=environment) | Ok(None)
+        )
         if plan.tsconfig is None or not others:
-            return
-        [scripts] = others
-        typescript = TypescriptTools(
-            program=self.installs.tool(SCIP_TYPESCRIPT),
-            workdir=self.workdir,
-            start=self.start,
-            search=self.search,
+            found = FrozenList((python, first))
+        else:
+            [scripts] = others
+            launcher = yield from self.installs.tool(SCIP_TYPESCRIPT)
+            typescript = TypescriptTools(
+                program=launcher,
+                workdir=self.workdir,
+                start=self.start,
+                search=self.search,
+            )
+            second = yield from (
+                typescript.runtime(root, reads=self.directories) | Ok(None)
+            )
+            found = FrozenList((python, first), (scripts, second))
+        return FrozenList.of(
+            (command, view) for command, view in found if view is not None
         )
-        match typescript.runtime(root, reads=self.directories):
-            case Ok(second) if second is not None:
-                yield scripts, second
-            case _:
-                pass
 
+    @do
     def projected_inputs(
         self,
         plan: IndexPlan,
         *,
         environment: PythonEnvironment,
-    ) -> Iterator[tuple[str, Digest]]:
+    ) -> Steps[FrozenOrderedDict[str, Digest], OSError]:
         if self.projection is None:
-            return
-        source = self.projection.root
+            return FrozenOrderedDict()
+        source, workdir = yield from collected(
+            path >> resolved_path
+            for path in (self.projection.root, self.workdir)
+        )
         target = Target(
             source=source, project=plan.project, version=self.version
         )
-        controls = _controls(plan, source=source, environment=environment)
-        for command, configuration in controls:
-            match self.projection.commands.get(command):
-                case None:
-                    continue
-                case view:
-                    arguments = target.arguments(command, workdir=self.workdir)
-                    invocation = view.digest(
-                        arguments, configuration=configuration
-                    )
-                    yield (
-                        command,
-                        view.complete_digest(invocation)
-                        if self.policy is IndexPolicy.CLAIM
-                        else invocation,
-                    )
+        controls = _controls(plan, checkout=source, environment=environment)
+        views = self.projection.commands
+        invocations = FrozenOrderedDict.of_pairs(
+            (
+                command,
+                (
+                    view,
+                    view.digest(
+                        target.arguments(command, workdir=workdir),
+                        configuration=configuration,
+                    ),
+                ),
+            )
+            for command, configuration in controls
+            if (view := views.get(command)) is not None
+        )
+        claimed = self.policy is IndexPolicy.CLAIM
+        return FrozenOrderedDict.of_pairs(
+            (command, view.complete_digest(digest) if claimed else digest)
+            for command, (view, digest) in invocations.items()
+        )
 
-    def _rust_installed(self, root: Path) -> bool:
+    @do
+    def _rust_installed(self, root: Path) -> Steps[bool, Stopped]:
         settings = FrozenOrderedDict(("RUSTUP_AUTO_INSTALL", "0"))
         probe = Process(
             arguments=RUST_COMPONENTS,
@@ -806,41 +895,75 @@ class ProcessIndexer:
             environment=self.environment | settings,
             output=ProcessOutput.CAPTURE,
         )
-        inspect = catching(CalledProcessError, UnicodeError)(self.start)
-        match inspect(probe):
-            case Ok(inventory):
+        match (yield from self.start(probe).merged()):
+            case str() as inventory:
                 return rust_installed(inventory)
-            case Err(error=CalledProcessError() as failure) if (
-                failure.returncode < 0
-            ):
-                raise failure
-            case _:
+            case CalledProcessError(returncode=status) if status >= 0:
                 return False
+            case UnicodeError():
+                return False
+            case failure:
+                failed = yield from Err(failure)
+                return failed
 
-    def prepare(self, root: Path, /, *, plan: IndexPlan) -> PythonEnvironment:
+    @do
+    def prepare(
+        self,
+        root: Path,
+        /,
+        *,
+        plan: IndexPlan,
+    ) -> Steps[PythonEnvironment, Uncompiled]:
         for command in plan.setup:
-            if command == RUST_INSTALL and self._rust_installed(root):
+            if command == RUST_INSTALL and (
+                yield from self._rust_installed(root)
+            ):
                 continue
-            _ = self._started(
+            yield from self._started(
                 command, root=root, output=ProcessOutput.DIAGNOSTIC
             )
-        return self._environment(plan.environment, root=root)
+        if plan.environment is None:
+            return NO_ENVIRONMENT
+        text = yield from self._started(
+            plan.environment, root=root, output=ProcessOutput.CAPTURE
+        )
+        found = yield from ENVIRONMENT.parse(text)
+        return found
 
-    def _environment(
+    @do
+    def _part(
         self,
-        command: str | None,
+        command: str,
         *,
         root: Path,
-    ) -> PythonEnvironment:
-        match command:
-            case None:
-                return NO_ENVIRONMENT
-            case _:
-                text = self._started(
-                    command, root=root, output=ProcessOutput.CAPTURE
-                )
-                return raised(ENVIRONMENT.parse(text))
+        target: Target,
+        part: Path,
+        configuration: Controls,
+    ) -> Steps[bytes, Uncompiled]:
+        claimed = self.policy is IndexPolicy.CLAIM
+        kept = yield from _retained(
+            command, projection=self.projection if claimed else None, root=root
+        )
+        if kept is not None:
+            return kept
+        compiling = self._run(
+            command,
+            root=root,
+            target=target,
+            part=part,
+            configuration=configuration,
+        )
+        written = yield from _admitted(
+            command,
+            work=_identified(command, compiling=compiling),
+            claim_lock=self.claim_lock if claimed else None,
+            resumed=self.resumed,
+        )
+        data = yield from (written >> read)
+        yield from (written >> unlinked)
+        return data
 
+    @do
     def index_target(
         self,
         root: Path,
@@ -849,38 +972,26 @@ class ProcessIndexer:
         target: Target,
         output: Path,
         prepared: PythonEnvironment,
-    ) -> Iterator[bytes]:
-        controls = _controls(plan, source=target.source, environment=prepared)
-        target.install_controls(
+    ) -> Steps[FrozenList[bytes], Uncompiled]:
+        checkout = yield from (target.source >> resolved_path)
+        controls = _controls(plan, checkout=checkout, environment=prepared)
+        yield from amend(target, to(Target, source=checkout)).install_controls(
             controls, workdir=self.workdir, projection=self.projection
         )
-        verified = self.projection if self.policy is IndexPolicy.CLAIM else None
-        lock = self.claim_lock if self.policy is IndexPolicy.CLAIM else None
-        execute = catching(OSError, SubprocessError, FailureError)(self._run)
-
-        for number, (command, configuration) in enumerate(controls):
-            if (
-                kept := _retained(command, projection=verified, root=root)
-            ) is not None:
-                yield kept
-                continue
-            with _admission(command, claim_lock=lock, resumed=self.resumed):
-                result = execute(
+        parts = yield from collected(
+            (
+                self._part(
                     command,
                     root=root,
                     target=target,
                     part=output.with_name(f"{output.name}.part{number}"),
                     configuration=configuration,
                 )
-            match result:
-                case Err(error):
-                    pins = indexer_pins((command,))
-                    if not pins:
-                        raise error
-                    [pin] = pins
-                    raise IndexerError(pin, problem=error) from error
-                case _:
-                    yield _completed_part(result.value)
+                for number, (command, configuration) in enumerate(controls)
+            ),
+            at_once=1,
+        )
+        return parts
 
     def index(
         self,
@@ -889,8 +1000,8 @@ class ProcessIndexer:
         plan: IndexPlan,
         output: Path,
         prepared: PythonEnvironment,
-    ) -> FrozenList[bytes]:
-        parts = self.index_target(
+    ) -> Effect[FrozenList[bytes], Uncompiled]:
+        return self.index_target(
             root,
             plan=plan,
             prepared=prepared,
@@ -899,8 +1010,8 @@ class ProcessIndexer:
             ),
             output=output,
         )
-        return FrozenList.of(parts)
 
+    @do
     def index_dependency(
         self,
         root: Path,
@@ -909,10 +1020,11 @@ class ProcessIndexer:
         source: Path,
         environment: PythonEnvironment,
         output: Path,
-    ) -> None:
-        parts = amend(
+    ) -> Steps[None, Uncompiled]:
+        apart = amend(
             self, to(ProcessIndexer, workdir=output.parent, projection=None)
-        ).index_target(
+        )
+        parts = yield from apart.index_target(
             root,
             plan=dependency_plan(dependency.name),
             prepared=environment,
@@ -923,7 +1035,7 @@ class ProcessIndexer:
             ),
             output=output,
         )
-        _ = raised(b"".join(parts) >> File(output) > run)
+        yield from (b"".join(parts) >> File(output))
 
 
 def indexer_cache(environment: EnvironmentVariables) -> Path:

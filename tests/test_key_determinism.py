@@ -9,9 +9,11 @@ from pygit2 import Commit, Repository, Signature, init_repository
 from pygit2.enums import ResetMode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import Argv, executed
+from std.effect import settled
 from std.record import amend, record, to
-from std.result import raised
+from std.result import Ok, raised
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
+lazy from std.effect import Effect
 
 from librarian.core import holds, units
 from librarian.core.codemap import map_data, summary
@@ -54,6 +56,7 @@ from librarian.shell.infrastructure.shared.processes import (
     Inherit,
     Process,
     ProcessOutput,
+    Stopped,
     start_process,
 )
 from librarian.shell.infrastructure.trees import TrackedTree
@@ -228,7 +231,7 @@ def _record(
     environment: OrderedMapping[str, str],
     output: ProcessOutput = ProcessOutput.DIAGNOSTIC,
 ) -> str:
-    return start_process(
+    recording = start_process(
         Process(
             arguments=FrozenList(PYTHON, "-m", "pytest", "-p", RECORDER),
             cwd=clone,
@@ -237,6 +240,7 @@ def _record(
             output=output,
         )
     )
+    return raised(recording > run)
 
 
 def _audit_shop(
@@ -1256,7 +1260,7 @@ def _shop_runner(clone: Path, *, mode: str) -> Keys:
     librarian = Librarian.at(clone, environment=environment)
     assert librarian is not None
 
-    def start(process: Process) -> str:
+    def start(process: Process) -> Effect[str, Stopped]:
         if process.inherit is Inherit.NONE:
             revised_process = amend(
                 process,
@@ -1269,7 +1273,7 @@ def _shop_runner(clone: Path, *, mode: str) -> Keys:
                 revised_process,
                 inherited=environment,
             )
-        return ""
+        return settled(Ok(""))
 
     tracked_tree = TrackedTree.of(Repository(clone))
     tree = amend(tracked_tree, to(TrackedTree, start=start))

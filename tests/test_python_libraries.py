@@ -1,7 +1,9 @@
 from pathlib import Path, PurePosixPath
 
+from std import blocking
 from std.collections import FrozenList
 from std.result import raised
+from std.runtime import run
 
 from librarian.core.indexers import PythonEnvironment, PythonSearchPath
 from librarian.shell.infrastructure.index.python import (
@@ -32,6 +34,7 @@ def test_a_missing_archive_and_checkout_local_search_roots_are_required(
     assert python_libraries(paths, root=root, venv=venv, python=python) is None
 
 
+@blocking.step
 def _linked(_process: object) -> str:
     return (
         "libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x222)\n"
@@ -78,7 +81,7 @@ def test_the_indexer_follows_a_minor_version_link_to_the_prepared_library(
         search=str(tmp_path),
     )
     runtime = raised(
-        tools.runtime(tmp_path / "project", environment=environment)
+        tools.runtime(tmp_path / "project", environment=environment) > run
     )
     assert runtime is not None
     assert runtime.files.get(PurePosixPath(interpreter)) == interpreter

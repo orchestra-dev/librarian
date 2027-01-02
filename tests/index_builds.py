@@ -6,10 +6,12 @@ lazy from collections.abc import Callable, Iterable
 
 from std import blocking
 from std.collections import FrozenList, FrozenOrderedDict
+from std.effect import settled
 from std.record import amend, record, to
-from std.result import raised
+from std.result import Ok, raised
 from std.runtime import run
 lazy from std.collections import OrderedMapping, OrderedSequence
+lazy from std.effect import Effect
 
 from librarian.core.digests import content_digest
 from librarian.core.indexers import (
@@ -36,7 +38,7 @@ from librarian.shell.infrastructure.index.store import (
 )
 from tests.calls import CallLog
 from tests.commands import Command, Invocation
-from tests.indexer import DISCOUNTED, PRICE, fixture_environment
+from tests.indexer import DISCOUNTED, PRICE, compiled, fixture_environment
 from tests.scip_fixtures import CALLER, Range, doc, index, occ
 from tests.support import BILLING, entry, sample
 
@@ -88,7 +90,7 @@ class FakeStarter:
     replies: FrozenOrderedDict[Invocation, Reply]
     journal: Path
 
-    def __call__(self, process: Command) -> str:
+    def __call__(self, process: Command) -> Effect[str]:
         arguments = process.arguments
         target = output(arguments)
         normalized = FrozenList.of(
@@ -104,7 +106,7 @@ class FakeStarter:
             _ = journal.write(join(normalized) + "\n")
         if target is not None:
             _ = target.write_bytes(reply.output)
-        return reply.stdout
+        return settled(Ok(reply.stdout))
 
 
 def files(tmp_path: Path) -> IndexFiles:
@@ -253,7 +255,7 @@ class ShopIndex:
         plan: IndexPlan,
         prepared: PythonEnvironment,
         **_options: object,
-    ) -> FrozenList[bytes]:
+    ) -> Effect[FrozenList[bytes]]:
         _ = prepared
         self.log.add("index", plan.python_files, plan.commands)
         item = (
@@ -263,16 +265,16 @@ class ShopIndex:
         )
         if plan.python_files == SHOP.python_files:
             if plan.commands == PYTHON_SHOP.commands:
-                return FrozenList(index(USE, item))
-            return FrozenList(index(USE, item), index(UI))
+                return compiled(index(USE, item))
+            return compiled(index(USE, item), index(UI))
         patch = (
             self.partial_output
             if self.partial_output is not None
             else index(item, USE)
         )
         if plan.commands == SHOP.commands:
-            return FrozenList(patch, self.companion)
-        return FrozenList(patch)
+            return compiled(patch, self.companion)
+        return compiled(patch)
 
     def index_dependency(
         self,
@@ -281,9 +283,10 @@ class ShopIndex:
         *,
         output: Path,
         **_options: object,
-    ) -> None:
+    ) -> Effect[None]:
         self.log.add("index_dependency")
         _ = output.write_bytes(b"")
+        return settled(Ok(None))
 
 
 def shop(root: Path) -> None:

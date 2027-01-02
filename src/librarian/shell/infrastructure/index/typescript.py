@@ -1,20 +1,22 @@
 from pathlib import Path, PurePosixPath
-from shutil import which
 from subprocess import SubprocessError
 
+from std import blocking, effect
 from std.collections import FrozenOrderedDict
+from std.effect import Steps, do
+from std.files import resolved_path
 from std.record import stateful
-from std.result import FailureError, catching
+from std.result import FailureError
 
 from librarian.shell.infrastructure.index.runtime import (
     NodeRuntime,
     Packages,
+    node_program,
     settings,
     shared_libraries,
 )
-from librarian.shell.infrastructure.shared.files import resolved
 lazy from librarian.shell.file_reads import DirectoryReads
-lazy from librarian.shell.infrastructure.shared.processes import Start
+lazy from librarian.shell.infrastructure.shared.processes import Start, Stopped
 
 
 @stateful
@@ -24,21 +26,26 @@ class TypescriptTools:
     start: Start
     search: str
 
-    @catching(OSError, SubprocessError, FailureError, ValueError, RuntimeError)
+    @effect.catching(
+        OSError, SubprocessError, FailureError, ValueError, RuntimeError
+    )
+    @do
     def runtime(
         self,
         root: Path,
         *,
         reads: DirectoryReads | None = None,
-    ) -> NodeRuntime | None:
-        executable = which("node", path=self.search)
-        if executable is None or not Path(executable).is_absolute():
+    ) -> Steps[NodeRuntime | None, Stopped]:
+        executable = yield from (self.search >> node_program)
+        if executable is None:
             return None
-        node = resolved(Path(executable))
-        modules = Packages.installed(self.program, reads=reads)
+        node = yield from (executable >> resolved_path)
+        installed = blocking.step(Packages.installed)
+        modules = yield from (self.program >> installed(reads=reads))
+        libraries = yield from shared_libraries(node, start=self.start)
         files = FrozenOrderedDict(
             (PurePosixPath(node), node),
-            *shared_libraries(node, start=self.start),
+            *libraries.items(),
             *((PurePosixPath(path), path) for path in modules.files),
         )
         return NodeRuntime(

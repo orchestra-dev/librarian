@@ -12,6 +12,8 @@ from pygit2 import (
 )
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
+from std.result import raised
+from std.runtime import run
 lazy from std.collections import OrderedMapping
 
 from librarian.core import units
@@ -185,7 +187,7 @@ def _ensure_python_indexer() -> None:
     cache = indexer_cache(environ)
     cache.mkdir(parents=True, exist_ok=True)
     with occupying(cache / "python.lock"):
-        _ = SharedInstalls(path=cache).tool(SCIP_PYTHON)
+        _ = raised(SharedInstalls(path=cache).tool(SCIP_PYTHON) > run)
 
 
 @record

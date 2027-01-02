@@ -1,24 +1,27 @@
 from os import pathsep
 from pathlib import Path, PurePosixPath
-from shutil import which
 from subprocess import SubprocessError
 from typing import Final
 
+from std import blocking, effect
 from std.collections import FrozenList, FrozenOrderedDict
+from std.effect import Steps, collected, do
+from std.files import resolved_path
 from std.record import record, stateful
-from std.result import Err, FailureError, catching
+from std.result import Err, FailureError
 lazy from std.collections import OrderedSequence
 
 from librarian.core.indexers import SITE_PACKAGES
 from librarian.shell.file_reads import FILE_LSTAT
 from librarian.shell.infrastructure.index.runtime import (
     NodeRuntime,
+    node_program,
     settings,
     shared_libraries,
 )
 from librarian.shell.infrastructure.shared.files import resolved
 lazy from librarian.core.indexers import PythonEnvironment
-lazy from librarian.shell.infrastructure.shared.processes import Start
+lazy from librarian.shell.infrastructure.shared.processes import Start, Stopped
 
 CHECK_PATHS: Final = (
     "import sys\n"
@@ -81,31 +84,39 @@ class PythonTools:
     start: Start
     search: str
 
-    @catching(OSError, SubprocessError, FailureError, ValueError, RuntimeError)
+    @effect.catching(
+        OSError, SubprocessError, FailureError, ValueError, RuntimeError
+    )
+    @do
     def runtime(
         self,
         root: Path,
         *,
         environment: PythonEnvironment,
-    ) -> NodeRuntime | None:
+    ) -> Steps[NodeRuntime | None, Stopped]:
         search = pathsep.join((str(self.venv / "bin"), self.search))
-        executable = which("node", path=search)
-        if executable is None or not Path(executable).is_absolute():
+        executable = yield from (search >> node_program)
+        if executable is None:
             return None
-        node = resolved(Path(executable))
-        python = resolved(self.venv / "bin/python3")
+        node, python, alias, program = yield from collected(
+            path >> resolved_path
+            for path in (
+                executable,
+                self.venv / "bin/python3",
+                self.venv / "bin/python",
+                self.program,
+            )
+        )
         paths = FrozenList.of(map(Path, environment.paths))
-        match python_libraries(paths, root=root, venv=self.venv, python=python):
-            case PythonLibraries() as libraries if python == resolved(
-                self.venv / "bin/python"
-            ):
-                pass
-            case _:
-                return None
-        native = _binaries(
+        recognized = blocking.step(python_libraries)
+        libraries = yield from recognized(
+            paths, root=root, venv=self.venv, python=python
+        )
+        if libraries is None or python != alias:
+            return None
+        native = yield from _binaries(
             node, python=python, venv=self.venv, start=self.start
         )
-        program = resolved(self.program)
         return NodeRuntime(
             node=node,
             program=program,
@@ -138,22 +149,23 @@ class PythonTools:
         )
 
 
+@do
 def _binaries(
     node: Path,
     *,
     python: Path,
     venv: Path,
     start: Start,
-) -> FrozenOrderedDict[PurePosixPath, Path]:
-    node_libs = FrozenOrderedDict.of_pairs(shared_libraries(node, start=start))
-    python_libs = FrozenOrderedDict.of_pairs(
-        shared_libraries(python, start=start)
+) -> Steps[FrozenOrderedDict[PurePosixPath, Path], Stopped]:
+    node_libs, python_libs = yield from collected(
+        shared_libraries(binary, start=start) for binary in (node, python)
     )
     if any(
         guest in python_libs and python_libs.get(guest) != source
         for guest, source in node_libs.items()
     ):
-        raise OSError(python)
+        refused = yield from Err(OSError(python))
+        return refused
     cfg = venv / "pyvenv.cfg"
     entries = FrozenList(
         (PurePosixPath(node), node),
@@ -163,5 +175,6 @@ def _binaries(
     )
     files = FrozenOrderedDict.of_pairs(entries)
     if len(entries) != len(files):
-        raise OSError(venv)
+        refused = yield from Err(OSError(venv))
+        return refused
     return files

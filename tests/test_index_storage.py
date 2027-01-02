@@ -9,12 +9,15 @@ from typing import Final
 lazy from collections.abc import Generator
 
 import pytest
+from std import blocking
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import Exited
+from std.effect import settled
 from std.record import amend, record, to
-from std.result import raised
+from std.result import Ok, raised
 from std.runtime import run
 lazy from std.collections import OrderedSequence
+lazy from std.effect import Effect
 
 from librarian.core.agents import AgentName
 from librarian.core.digests import Digest, blob_id, content_digest
@@ -102,7 +105,7 @@ from librarian.shell.infrastructure.index.store import (
     IndexView,
     busy,
 )
-from librarian.shell.infrastructure.shared.processes import Process
+from librarian.shell.infrastructure.shared.processes import Process, Stopped
 from tests import billing_workspace, index_builds, projections, settings_inputs
 from tests.activity import recording, tracking
 from tests.calls import CallLog, call
@@ -122,7 +125,7 @@ from tests.index_builds import (
     Reply,
     ShopIndex,
 )
-from tests.indexer import fixture_environment
+from tests.indexer import compiled, fixture_environment
 from tests.recorded import present, stored
 from tests.scip_fixtures import (
     RUST_RUN,
@@ -275,7 +278,7 @@ class EditingIndex:
     source: Path
 
     @staticmethod
-    def prepare(root: Path, /, *, plan: IndexPlan) -> PythonEnvironment:
+    def prepare(root: Path, /, *, plan: IndexPlan) -> Effect[PythonEnvironment]:
         return fixture_environment(root, plan=plan)
 
     def index(
@@ -283,9 +286,9 @@ class EditingIndex:
         _root: Path,
         /,
         **_options: object,
-    ) -> FrozenList[bytes]:
+    ) -> Effect[FrozenList[bytes]]:
         _ = self.source.write_text(f"{BILLING}\nLATE = 1\n", encoding="utf-8")
-        return FrozenList(billing_index())
+        return compiled(billing_index())
 
     def index_dependency(
         self,
@@ -294,8 +297,9 @@ class EditingIndex:
         *,
         output: Path,
         **_options: object,
-    ) -> None:
+    ) -> Effect[None]:
         _ = output.write_bytes(self.source.read_bytes())
+        return settled(Ok(None))
 
 
 def test_a_build_records_the_sources_taken_before_it_ran(
@@ -583,7 +587,7 @@ def test_installation_follows_a_missing_toolchain_and_stops_on_a_signal(
     [setup] = chosen.setup
     install = FrozenList.of(split(setup))
 
-    def unavailable(process: Process) -> str:
+    def unavailable(process: Process) -> Effect[str, Stopped]:
         if Invocation.capture(process) == probe:
             code = status
         else:
@@ -592,7 +596,7 @@ def test_installation_follows_a_missing_toolchain_and_stops_on_a_signal(
         stopped = Exited(
             argv=process.arguments, status=code, stdout=b"\xff", stderr=b""
         )
-        return process.checked_output(stopped)
+        return settled(process.checked_output(stopped))
 
     indexer = amend(_indexer(tmp_path), to(ProcessIndexer, start=unavailable))
     files = index_builds.files(tmp_path)
@@ -646,7 +650,7 @@ def test_incomplete_rust_components_require_the_pinned_install(
         ),
     )
     indexer = _indexer(tmp_path, starter)
-    assert indexer.prepare(root, plan=chosen) == NO_ENVIRONMENT
+    assert (indexer.prepare(root, plan=chosen) > run) == Ok(NO_ENVIRONMENT)
     assert index_builds.all_started(starter)
 
 
@@ -732,8 +736,9 @@ def _indexer(
     )
 
 
-def _installed(spec: IndexerPin, into: Path) -> None:
+def _installed(spec: IndexerPin, into: Path) -> Effect[None]:
     _ = (spec, into)
+    return settled(Ok(None))
 
 
 def test_a_build_joins_each_command_part_into_the_index(tmp_path: Path) -> None:
@@ -914,6 +919,7 @@ def test_an_empty_index_plan_records_an_empty_index_without_starting_a_tool(
     assert index_builds.published(files).read_bytes() == b""
 
 
+@blocking.step(catching=OSError)
 def _failing(process: Command) -> str:
     program, *_ = process.arguments
     if target := index_builds.output(process.arguments):
@@ -970,18 +976,18 @@ def test_a_mixed_build_reports_which_indexer_exited(tmp_path: Path) -> None:
     chosen = detected(FrozenList("a.py", "app.ts", "src/lib.rs"), project="app")
     inputs = amend(chosen, to(IndexPlan, setup=FrozenList()))
 
-    def stop_after_python(process: Process) -> str:
+    def stop_after_python(process: Process) -> Effect[str, Stopped]:
         if "index" in process.arguments and "--cwd" in process.arguments:
             target = index_builds.output(process.arguments)
             assert target is not None
             _ = target.write_bytes(ONE)
-            return ""
+            return settled(Ok(""))
         command, *_ = process.arguments
         assert "scip-typescript" in command
         exited = Exited(
             argv=process.arguments, status=-9, stdout=b"", stderr=b""
         )
-        return process.checked_output(exited)
+        return settled(process.checked_output(exited))
 
     runner = amend(
         _indexer(tmp_path), to(ProcessIndexer, start=stop_after_python)
@@ -1039,6 +1045,7 @@ def _active(files: IndexFiles) -> str:
     return status.activity.stage
 
 
+@blocking.step
 def _started_rust(
     process: Process,
     *,
@@ -1244,13 +1251,13 @@ def test_an_incomplete_project_cannot_inherit_a_previous_runtime_proof(
         to(ProcessIndexer, policy=IndexPolicy.LOCAL, projection=previously),
     )
     (previously.root / "extra.json").touch()
-    current = reused.scoped(
+    scoping = reused.scoped(
         previously.root, plan=plan, taken=taken, environment=NO_ENVIRONMENT
     )
+    current = raised(scoping > run)
     assert current.projection is None
-    assert not FrozenList.of(
-        current.projected_inputs(plan, environment=NO_ENVIRONMENT)
-    )
+    proving = current.projected_inputs(plan, environment=NO_ENVIRONMENT)
+    assert not raised(proving > run)
 
 
 MAIN: Final = "main.rs"
@@ -1258,7 +1265,7 @@ LIB: Final = "lib.rs"
 ORIGINAL: Final = index(doc(MAIN), doc(LIB))
 
 
-def _rust_output(process: Process, *, data: bytes) -> str:
+def _rust_reply(process: Process, *, data: bytes) -> str:
     if "--version" in process.arguments:
         return f"{RUST_ANALYZER.name} {RUST_ANALYZER.version}"
     output = index_builds.output(process.arguments)
@@ -1267,6 +1274,7 @@ def _rust_output(process: Process, *, data: bytes) -> str:
     return ""
 
 
+_rust_output: Final = blocking.step(_rust_reply)
 QUEUED: Final = "pub fn run() -> usize { 1 }\n"
 EDITED: Final = QUEUED.replace("1", "2")
 
@@ -1291,13 +1299,14 @@ def _queued_worker(
     assert worker is not None
     assert isinstance(worker.indexer, ProcessIndexer)
 
+    @blocking.step
     def start(process: Process) -> str:
         if process.arguments == RUST_COMPONENTS:
             observed.add("prepare")
             return "rustc-host\ncargo-host\nrust-std-host\nrust-analyzer-host\nrust-src"
         if "scip" in process.arguments:
             observed.add("scip", (process.cwd / LIB).read_text())
-        return _rust_output(process, data=data)
+        return _rust_reply(process, data=data)
 
     return amend(
         worker,
