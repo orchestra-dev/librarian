@@ -1,4 +1,4 @@
-from functools import lru_cache, partial
+from functools import lru_cache
 from itertools import chain
 from os import fsencode, readlink
 from pathlib import Path
@@ -11,7 +11,7 @@ from pygit2 import GitError, hashfile
 from std import blocking
 from std.codec import Json, Tags
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.effect import do, effect
+from std.effect import do
 from std.record import record
 from std.result import Err, Ok, Result, catching, raised, value
 lazy from std.collections import OrderedMapping
@@ -55,6 +55,7 @@ def _verified(path: Path, _stamp: str) -> Digest:
     return Digest(str(digest))
 
 
+@blocking.step
 def _matching(
     root: Path,
     *,
@@ -75,25 +76,13 @@ def _matches(path: Path, found: stat_result, *, expected: Digest) -> bool:
     )
 
 
-@effect
-async def _verified_files(
-    root: Path,
-    *,
-    indexed: OrderedMapping[str, Digest],
-    stats: OrderedMapping[str, stat_result],
-) -> Result[OrderedMapping[str, Digest], Never]:
-    return await blocking.call(
-        partial(_matching, root, indexed=indexed, stats=stats)
-    )
-
-
 @do
 def unchanged_files(
     root: Path,
     indexed: OrderedMapping[str, Digest],
 ) -> Steps[OrderedMapping[str, Digest], Never]:
     stats = yield from observed_below(root, indexed, read=FILE_LSTAT)
-    verified = yield from _verified_files(root, indexed=indexed, stats=stats)
+    verified = yield from (root >> _matching(indexed=indexed, stats=stats))
     return verified
 
 
