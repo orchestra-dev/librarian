@@ -77,6 +77,7 @@ NATIVE_EVENTS: Final = FrozenOrderedSet(
     "ctypes.dlopen", "ctypes.dlsym", "mmap.__new__", "sqlite3.connect"
 )
 INSTALLED: Final = "librarian.pytest_reads.installed"
+UNRESOLVED: Final = "librarian.pytest_reads.unresolved"
 NETWORK_EVENTS: Final = FrozenOrderedSet(
     "socket.connect",
     "socket.bind",
@@ -90,6 +91,7 @@ EFFECTS: Final = FrozenOrderedDict[str, AuditGap](
     *((event, AuditGap.NATIVE_IO) for event in NATIVE_EVENTS),
     *((event, AuditGap.NETWORK) for event in NETWORK_EVENTS),
     (INSTALLED, AuditGap.INSTALLED_READS),
+    (UNRESOLVED, AuditGap.UNRESOLVED_PATH),
 )
 ACCESS_EVENTS: Final = FrozenOrderedSet(*EFFECTS, "open", "os.mkdir")
 type Phase = Literal["setup", "call", "teardown"]
@@ -104,7 +106,13 @@ class Shared:
     fixture: str
 
 
-type Owner = SymbolId | Shared
+@final
+@record
+class Imported:
+    module: RepoPath
+
+
+type Owner = SymbolId | Shared | Imported
 
 
 def _loader(frame: FrameType) -> bool:
@@ -218,7 +226,8 @@ def _matches(inputs: AuditInputs, *, root: Path) -> bool:
 
 @final
 class _Scopes:
-    def __init__(self) -> None:
+    def __init__(self, root: Path) -> None:
+        self.root = root
         self.current: Owner | None = None
         self.alone = False
         self.untraced = False
@@ -230,7 +239,15 @@ class _Scopes:
         self.alone = owner is not None and active_count() == 1
 
     def owner(self, frame: FrameType) -> Owner | None:
-        return None if _module(frame) or _kept(frame) else self.current
+        if _kept(frame):
+            return None
+        match _module(frame):
+            case None:
+                return self.current
+            case filename:
+                found = _path(filename, root=self.root)
+                module = found.value if isinstance(found, Ok) else None
+                return Imported(module=module) if module is not None else None
 
     @contextmanager
     def within(self, owner: Owner | None) -> Generator[None]:
@@ -259,7 +276,7 @@ class _Scopes:
                     for nodeid, test in collected.items()
                     if name in self.used.get(nodeid, FrozenOrderedSet(name))
                 )
-            case Shared() | None:
+            case Shared() | Imported() | None:
                 yield None
             case _:
                 yield owner
@@ -275,7 +292,7 @@ class _Audit:
         self.folders = FrozenOrderedSet[Path]()
         self.files = FrozenOrderedSet[Path]()
         self.gaps = FrozenOrderedSet[tuple[Owner | None, AuditGap]]()
-        self.scopes = _Scopes()
+        self.scopes = _Scopes(root)
         self.tests = FrozenOrderedDict[str, SymbolId]()
         self.phases = FrozenOrderedDict[str, FrozenOrderedSet[Phase]]()
         self.nonpassing = FrozenOrderedSet[str]()
@@ -348,11 +365,11 @@ class _Audit:
             case [str() | bytes() as target, mode, _]:
                 name = fsdecode(target)
                 if mode is None and not Path(name).is_absolute():
-                    self.gap(AuditGap.UNRESOLVED_PATH)
+                    self._touched(UNRESOLVED, frame=frame)
                 else:
                     self._record(name, frame=frame)
             case _:
-                self.gap(AuditGap.UNRESOLVED_PATH)
+                self._touched(UNRESOLVED, frame=frame)
 
     def _made(self, arguments: OrderedSequence[object]) -> None:
         match arguments:
@@ -381,7 +398,7 @@ class _Audit:
                 own = self.scopes.owner(frame)
                 self.reads |= FrozenOrderedSet((own, path))
             case _:
-                self.gap(AuditGap.UNRESOLVED_PATH)
+                self._touched(UNRESOLVED, frame=frame)
 
     def collect(self, item: pytest.Item) -> None:
         if not (identity := collected_symbol(item, root=self.root)):
@@ -443,7 +460,13 @@ class _Audit:
             status=status,
             cases=cases,
             reads=FrozenList.of(
-                FileRead(path=path, test=test)
+                FileRead(
+                    path=path,
+                    test=test,
+                    module=owner.module
+                    if isinstance(owner, Imported)
+                    else None,
+                )
                 for owner, path in self.reads
                 for test in self.scopes.tests(owner, collected=self.tests)
             ),
@@ -469,7 +492,7 @@ def _kept(frame: FrameType) -> bool:
     )
 
 
-def _module(frame: FrameType) -> bool:
+def _module(frame: FrameType) -> str | None:
     for each, _ in walk_stack(frame):
         code = each.f_code
         boundary = (
@@ -479,8 +502,8 @@ def _module(frame: FrameType) -> bool:
             )
         )
         if boundary or code.co_name == "<module>":
-            return code.co_name == "<module>"
-    return False
+            return None if boundary else code.co_filename
+    return None
 
 
 @effect
