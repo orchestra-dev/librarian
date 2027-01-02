@@ -7,6 +7,8 @@ from std.collections import (
     FrozenOrderedDict,
 )
 from std.record import replace
+from std.result import raised
+from std.runtime import run
 
 from librarian.core.agents import AgentName
 from librarian.core.holds import Aspect
@@ -113,7 +115,12 @@ def test_linked_claims_reuse_resolution_only_after_their_own_build(
     earlier = _prepared(first)
     cache = repo / ".git/librarian/claim-resolution.zst"
     previous = cache.stat()
-    assert program.librarian_at(second).index_status().last_generation is None
+    assert (
+        raised(
+            program.librarian_at(second).index_status() > run
+        ).last_generation
+        is None
+    )
     later = _prepared(second)
     assert earlier.stamp != later.stamp
     assert cache.stat().st_ino == previous.st_ino
@@ -195,7 +202,7 @@ def test_a_pending_claim_is_neither_a_grant_nor_an_index_failure(
     assert pending.error == str(waiting)
     assert not pending.warning
     assert not found.held(AGENT_A)
-    assert not found.index_status().last_error
+    assert not raised(found.index_status() > run).last_error
     _ = _prepared(tmp_path)
     assert not found.held(AGENT_A)
     assert claim(found, "b", Aspect.SIGNATURE, TARGET).ok
@@ -220,7 +227,7 @@ def test_a_worker_result_requires_an_index_in_this_checkout(
     found = replace(_checkout(tmp_path), claim_worker=absent)
     result = claim(found, "a", Aspect.BODY, TARGET)
     assert result.error == str(IndexFailure(stage=IndexStage.PUBLICATION))
-    assert not found.index_status().last_error
+    assert not raised(found.index_status() > run).last_error
     assert not found.held(AgentName("a"))
 
 
@@ -281,7 +288,7 @@ def test_a_worker_failure_is_returned_without_a_second_build(
         claim_policy=ClaimPolicy.WARN_ON_FIRST_FAILURE,
     )
     assert claim(found, "a", Aspect.BODY, TARGET).error == str(INTERRUPTED)
-    assert not found.index_status().last_error
+    assert not raised(found.index_status() > run).last_error
     assert not found.held(AgentName("a"))
 
 
@@ -365,7 +372,7 @@ def test_a_recovered_index_ends_source_only_claims(repo: Path) -> None:
     assert granted.warning is None
     [hold] = granted.granted
     assert hold.warning is None
-    assert not working.index_status().last_error
+    assert not raised(working.index_status() > run).last_error
 
 
 def test_a_failed_rebuild_cannot_replace_a_prior_index_with_names(
@@ -379,7 +386,7 @@ def test_a_failed_rebuild_cannot_replace_a_prior_index_with_names(
     assert result.error
     assert not result.granted
     assert result.warning is None
-    assert server.index_status().last_generation
+    assert raised(server.index_status() > run).last_generation
     assert not found.held(AGENT_A)
 
 

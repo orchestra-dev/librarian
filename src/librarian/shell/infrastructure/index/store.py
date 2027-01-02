@@ -33,6 +33,7 @@ from std.result import (
     value,
 )
 from std.schema import Malformed
+lazy from std.effect import Effect
 lazy from std.result import Result
 
 from librarian.core.dependencies import Dependency
@@ -570,6 +571,13 @@ def _index_stamp(path: Path, meta: Path) -> str:
         if found is not None and S_ISREG(found.st_mode)
         else NO_INDEX
     )
+
+
+def started(index: IndexFiles, *, spawn: Callable[[], None]) -> bool:
+    if index.busy():
+        return False
+    spawn()
+    return True
 
 
 def first_compilation(index: IndexFiles, *, state: IndexState) -> bool:
@@ -1570,19 +1578,15 @@ class IndexFiles:
             return seen.catalog.failed
         return seen.found.stored.meta if seen.found is not None else None
 
+    def reading_status(self) -> Effect[IndexStatus, OSError]:
+        return self.store.analyses.status(self.store.monitor.current())
+
     def status(self) -> IndexStatus:
-        reading = self.store.analyses.status(self.store.monitor.current())
-        return raised(reading > run)
+        return raised(self.reading_status() > run)
 
     def busy(self) -> bool:
         with available(self.store.lock_path) as free:
             return not free
-
-    def start(self, spawn: Callable[[], None]) -> bool:
-        if self.busy():
-            return False
-        spawn()
-        return True
 
     def rebuild(self, root: Path) -> bool:
         operation = partial(
@@ -1597,7 +1601,7 @@ class IndexFiles:
                 log=self.store.log_path,
             ),
         )
-        return self.start(operation)
+        return started(self, spawn=operation)
 
     def _supplied(
         self,

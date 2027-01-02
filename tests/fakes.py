@@ -13,7 +13,10 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
+from std.effect import settled
 from std.record import field, stateful
+from std.result import Ok
+lazy from std.effect import Effect
 
 from librarian.core.affects import RecordedTest
 from librarian.core.agents import ToolUseId
@@ -386,9 +389,9 @@ class FakeApplication(_FakeCommands):
         self._called("build_index", policy)
         return self.plan
 
-    def index_status(self) -> IndexStatus:
+    def index_status(self) -> Effect[IndexStatus, OSError]:
         self._called("index_status")
-        return IndexStatus()
+        return settled(Ok(IndexStatus()))
 
     def retry_index(self) -> IndexPlan | EnvironmentFailed:
         self._called("retry_index")
