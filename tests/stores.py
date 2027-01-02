@@ -156,9 +156,9 @@ class _WorkingCopy(ABC):
         )
         self.read_paths: FrozenList[str] = FrozenList[str]()
         self.after_digests: Callable[[], None] | None = None
-        self.before_contents: (
-            Callable[[OrderedSequence[str]], None] | None
-        ) = None
+        self.before_contents: Callable[[OrderedSequence[str]], None] | None = (
+            None
+        )
 
     def write(self, path_text: str, data: bytes | None) -> None:
         self._files = (
