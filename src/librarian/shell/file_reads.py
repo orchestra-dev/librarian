@@ -15,6 +15,7 @@ from os import (
     listdir,
     stat,
 )
+from os.path import normpath
 from pathlib import Path
 from posixpath import dirname, join
 from stat import S_ISDIR, S_ISLNK, S_ISREG
@@ -48,6 +49,15 @@ def predates(found: stat_result, *, marker: stat_result | None) -> bool:
         and found.st_ino != 0
         and 0 < found.st_ctime_ns < marker.st_ctime_ns
     )
+
+
+def missing(path: Path) -> bool:
+    return isinstance(FILE_LSTAT(path), Err)
+
+
+def normal(target: str) -> Path:
+    located = absolute(Path(target))
+    return Path(normpath(located))
 
 
 def directory_names(path: Path) -> FrozenList[str]:
