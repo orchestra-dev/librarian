@@ -13,7 +13,7 @@ from pathlib import Path, PurePath
 from typing import Final, Never, Protocol, final, override
 lazy from collections.abc import Callable, Generator, Iterable, Iterator
 
-from std import blocking, stream
+from std import blocking, effect, stream
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.consumers import related
 from std.effect import do, settled
@@ -202,7 +202,12 @@ from librarian.shell.environment import (
     ProjectLock,
     Providers,
 )
-from librarian.shell.index_progress import check_request, followed, report
+from librarian.shell.index_progress import (
+    check_request,
+    followed,
+    report,
+    reporting,
+)
 from librarian.shell.infrastructure.checkout import (
     Checkout,
     Places,
@@ -3047,7 +3052,7 @@ def _rebuilding(
     *,
     policy: IndexPolicy,
 ) -> Steps[_PreparedIndex | EnvironmentFailed, _Unbuilt]:
-    report("Preparing the tracked worktree for compiler indexing")
+    yield from reporting("Preparing the tracked worktree for compiler indexing")
     work = _locked_rebuild(indexes, initial, policy=policy)
     match (yield from indexes.repo.tree.admitted(work, policy=policy)):
         case _Unviewed(selected=selected):
@@ -3086,7 +3091,7 @@ def _ensuring(
 ) -> Steps[
     _PreparedIndex | EnvironmentFailed | IndexPending | _Delegated, _Unbuilt
 ]:
-    report("Checking the worktree's compiler index")
+    yield from reporting("Checking the worktree's compiler index")
     claiming = indexes.worker if policy is IndexPolicy.CLAIM else None
     preparing = indexes.needs.preparing(
         trigger, policy=policy, claiming=claiming
@@ -3565,28 +3570,28 @@ class _ClaimGraph:
     def prepare(self) -> Preparation:
         match self.repo.index:
             case IndexFiles() as index:
-                with index.store.monitor.recording():
-                    return self._prepare_current(index)
+                work = self._preparing(index)
+                return _started(index.store.monitor.recorded(work))
             case _:
                 return self.build()
 
-    def _prepare_current(self, index: IndexFiles) -> Preparation:
-        match self._attempt(index):
-            case Err():
-                report("Refreshing compiler inputs changed while queued")
-            case initial:
-                return initial.value
-        match self._attempt(index):
-            case Err():
-                return IndexFailure(stage=IndexStage.INPUTS)
-            case current:
-                return current.value
+    @do
+    def _preparing(self, index: IndexFiles) -> Steps[Preparation, _Unbuilt]:
+        attempt = self._attempting(index).on(_SupersededClaimError) | Ok(None)
+        initial = yield from attempt
+        if initial is not None:
+            return initial
+        yield from reporting("Refreshing compiler inputs changed while queued")
+        current = yield from attempt
+        return current or IndexFailure(stage=IndexStage.INPUTS)
 
-    @catching(_SupersededClaimError)
-    def _attempt(self, index: IndexFiles) -> Preparation:
-        return amend(
-            self, to(_ClaimGraph, repo=self._repository(index))
-        ).build()
+    @effect.catching(_SupersededClaimError)
+    @do
+    def _attempting(self, index: IndexFiles) -> Steps[Preparation, _Unbuilt]:
+        repo = yield from blocking.call(partial(self._repository, index))
+        attempt = amend(self, to(_ClaimGraph, repo=repo))
+        prepared = yield from attempt.building()
+        return prepared
 
     def _recheck(self, taken: BuildSources) -> None:
         checkout = self.repo.checkout
@@ -3642,7 +3647,7 @@ class _ClaimGraph:
         return built
 
     @do
-    def _building(self) -> Steps[Preparation, OSError | Malformed]:
+    def building(self) -> Steps[Preparation, OSError | Malformed]:
         match (yield from _installed(self._built())):
             case EnvironmentFailed() as failure:
                 return failure
@@ -3652,7 +3657,7 @@ class _ClaimGraph:
             return view.state.failure
         if view.state.built is None or (yield from view.superseding()):
             return IndexFailure(stage=IndexStage.PUBLICATION)
-        report("Preparing the compiler graph for the claim")
+        yield from reporting("Preparing the compiler graph for the claim")
         status = yield from self.repo.checkout.reads.status()
         workspace = self._claim_workspace(status, view=view)
         _ = yield from _refreshing(
@@ -3668,7 +3673,7 @@ class _ClaimGraph:
         return PreparedGraph(stamp=view.state.stamp)
 
     def build(self) -> Preparation:
-        return _started(self._building())
+        return _started(self.building())
 
 
 @final
