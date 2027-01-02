@@ -15,7 +15,11 @@ from librarian.shell.graph_nodes import index_for
 from librarian.shell.history_objects import restored
 from librarian.shell.index_inputs import IndexDocuments
 from librarian.shell.index_wire import EncodedMeta, StoredMeta
-from librarian.shell.infrastructure.graph import GraphStore, SQLiteHistory
+from librarian.shell.infrastructure.graph import (
+    GraphStore,
+    SQLiteHistory,
+    updating,
+)
 from librarian.shell.infrastructure.index.store import (
     IndexPart,
     index_documents,
@@ -326,7 +330,7 @@ def _resolved_claim(
         ),
     )
     observed = partial(_observed, source, log=log)
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         assert writer.load_index(stamp, contents=observed)
     _ = stored(graph, _mixed_sources())
     assert graph.synced().index == stamp
@@ -445,7 +449,7 @@ def test_a_changed_compiler_document_invalidates_the_saved_resolution(
     assert log.calls
     assert prior.symbol_edges() != current.symbol_edges()
     reference = GraphStore.open(tmp_path / "fresh.db")
-    with reference.updating() as writer:
+    with updating(reference) as writer:
         assert writer.load_index("independent", contents=changed.contents)
     _ = stored(reference, _mixed_sources())
     assert current.symbol_edges() == reference.symbol_edges()
@@ -459,7 +463,7 @@ def test_working_files_reuse_only_the_indexed_path_and_bytes(
         ("a.py", SOURCE.replace(b"def f(", b"def g(")), ("copy.py", BASE_SOURCE)
     )
     graph = GraphStore.open(tmp_path / "working.db")
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         assert writer.load_index(built.state.stamp, contents=built.load)
         report = writer.store(
             present(current),
@@ -545,7 +549,7 @@ def test_a_partial_build_reads_only_the_retained_inputs(tmp_path: Path) -> None:
     assert updated is not None
     inputs = index_builds.taken(root, "item.py", "use.py")
     graph = GraphStore.open(tmp_path / "graph.db")
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         report = writer.store(
             present(inputs.sources),
             read=partial(read_files, contents=inputs.sources),

@@ -25,7 +25,7 @@ from librarian.core.selection import Graph, files_of, import_graph, select
 from librarian.core.settings import NO_SETTINGS
 from librarian.core.sync import FileStat, SyncReport, graphed, read_files
 from librarian.core.tree import File, FileTree, RepoPath, file_tree, parse_path
-from librarian.shell.infrastructure.graph import GraphStore
+from librarian.shell.infrastructure.graph import GraphStore, updating
 from tools.recordings import RecordingFiles, recorded, sources_of
 lazy from librarian.core.selection import Selection
 lazy from librarian.shell.infrastructure.graph import GraphUpdate
@@ -73,7 +73,7 @@ def stored(
     sources: OrderedMapping[str, bytes],
     mtime_ns: int = 0,
 ) -> SyncReport:
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         return _stored(writer, sources, mtime_ns)
 
 
@@ -124,7 +124,7 @@ def recorded_repo(
 ) -> RecordedRepo:
     sources = repo_sources(files)
     graph = GraphStore.open(db)
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         if index is RecordedIndexState.INCLUDED:
             _ = writer.load_index(
                 RECORDED_STAMP,

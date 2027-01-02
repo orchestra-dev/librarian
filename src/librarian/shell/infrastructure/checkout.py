@@ -50,7 +50,6 @@ from librarian.shell.file_reads import (
     FILE_BYTES,
     observed_below,
     read_all,
-    stat_all,
 )
 from librarian.shell.infrastructure.shared.files import (
     common_git_dir,
@@ -60,7 +59,11 @@ from librarian.shell.infrastructure.shared.files import (
     state_file,
 )
 from librarian.shell.runtime import run
-from librarian.shell.tracked_files import digests_of, unchanged_files
+from librarian.shell.tracked_files import (
+    digests_of,
+    file_stats_below,
+    unchanged_files,
+)
 lazy from librarian.core.codemap import NoMergeBase
 lazy from librarian.shell.process_environment import EnvironmentVariables
 
@@ -132,6 +135,12 @@ class WorkingReads:
         path_names: Iterable[str],
     ) -> Effect[OrderedMapping[str, bytes]]:
         return observed_below(self.root, path_names, read=FILE_BYTES)
+
+    def stats(
+        self,
+        path_names: Iterable[str],
+    ) -> Effect[OrderedMapping[str, FileStat]]:
+        return file_stats_below(self.root, path_names)
 
     def _indexed(
         self,
@@ -216,12 +225,6 @@ class _WorkingFiles(ABC):
     def digest(self, path_text: str) -> Digest | None:
         data = self.read(path_text)
         return blob_id(data) if data is not None else None
-
-    def stats(self, path_names: Iterable[str]) -> OrderedMapping[str, FileStat]:
-        return FrozenOrderedDict.of_pairs(
-            (path, FileStat(mtime_ns=found.st_mtime_ns, size=found.st_size))
-            for path, found in stat_all(self.root, path_names).items()
-        )
 
     def read_revision(
         self,

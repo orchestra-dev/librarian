@@ -41,7 +41,7 @@ from librarian.core.selection import ImportRows
 from librarian.core.symbols import SymbolId, body_of
 from librarian.core.sync import WorktreeStatus, read_files
 from librarian.core.tree import FileTree, file_tree
-from librarian.shell.infrastructure.graph import GraphUpdate
+from librarian.shell.infrastructure.graph import GraphUpdate, updating
 from tests.examples import billing_files, fixtures_files, imports_py_files
 from tests.fakes import FakeNotes
 from tests.recorded import (
@@ -277,7 +277,7 @@ def test_a_touched_file_is_fresh_after_the_next_store(tmp_path: Path) -> None:
         assert not stale
         return FrozenList()
 
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         _ = writer.store(present(sources, mtime_ns=1), read=read)
 
 
@@ -326,7 +326,7 @@ def test_rebuilding_the_working_database_projects_existing_nodes(
     mentions = before.mentions()
     before.path.unlink()
     restored = GraphStore.open(tmp_path / "graph.db")
-    with restored.updating() as writer:
+    with updating(restored) as writer:
         assert writer.load_index(RECORDED_STAMP, contents=_no_contents)
     assert stored(restored, repo_sources(files)).parsed == 0
     assert restored.synced() == expected
@@ -346,13 +346,13 @@ def test_a_parser_change_invalidates_the_working_graph_and_its_retained_rows(
     current = present(sources)
     read = partial(read_files, contents=sources)
     assert stored(graph, sources).parsed == 0
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         other = amend(writer, to(GraphUpdate, parser=Digest("different")))
         assert other.load_index(RECORDED_STAMP, contents=_no_contents)
         assert other.store(current, read=read).parsed == len(current)
     assert not graph.is_exact(REPORT)
     assert resync_paths(original, after=graph.synced()) == Rebuild()
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         assert writer.load_index(RECORDED_STAMP, contents=_no_contents)
         assert writer.store(current, read=read).parsed == 0
     assert graph.is_exact(REPORT)
@@ -367,7 +367,7 @@ def test_an_unknown_parser_cannot_restore_or_publish_a_graph(
     current = present(sources)
     read = partial(read_files, contents=sources)
     for _ in range(2):
-        with graph.updating() as writer:
+        with updating(graph) as writer:
             unproven = amend(writer, to(GraphUpdate, parser=None))
             assert unproven.load_index(RECORDED_STAMP, contents=_no_contents)
             assert unproven.store(current, read=read).parsed == 1
@@ -397,7 +397,7 @@ def test_untracked_parses_stay_in_the_working_database(tmp_path: Path) -> None:
     sources = FrozenOrderedDict[str, bytes](("a.py", b"def f(): return 1\n"))
     graph = GraphStore.open(tmp_path / "graph.db")
     current = present(sources)
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         _ = writer.store(
             current,
             read=partial(read_files, contents=sources),
@@ -419,7 +419,7 @@ def test_a_damaged_node_cannot_replace_the_current_edges(
 ) -> None:
     graph = _indexed(tmp_path, billing_files())
     original = graph.synced()
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         assert writer.load_index("empty", contents=_no_contents)
     with closing(connect(graph.nodes, isolation_level=None)) as db:
         _ = db.execute(
@@ -429,7 +429,7 @@ def test_a_damaged_node_cannot_replace_the_current_edges(
                 entry(original.resolutions, SyncedFilePath("caller.py")),
             ),
         )
-    with pytest.raises(ValueError, match="Damaged"), graph.updating() as writer:
+    with pytest.raises(ValueError, match="Damaged"), updating(graph) as writer:
         _ = writer.load_index(RECORDED_STAMP, contents=_no_contents)
     assert graph.synced().index == "empty"
     assert CALLS not in graph.edges_from(REPORT)
@@ -443,7 +443,7 @@ def test_a_damaged_symbol_id_aborts_index_replacement(tmp_path: Path) -> None:
             "UPDATE graph_symbols SET id = ? WHERE id = ?",
             ("missing-separator", str(REPORT)),
         )
-    with pytest.raises(FailureError) as failure, graph.updating() as writer:
+    with pytest.raises(FailureError) as failure, updating(graph) as writer:
         _ = writer.load_index("empty", contents=_no_contents)
     error = failure.value.error
     assert isinstance(error, Malformed)
@@ -456,7 +456,7 @@ def test_loading_an_index_replaces_the_one_before(tmp_path: Path) -> None:
     graph = _indexed(tmp_path, billing_files())
     assert graph.is_exact(REPORT)
     assert CALLS in graph.edges_from(REPORT)
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         assert writer.load_index("empty", contents=_no_contents)
     assert graph.synced().index == "empty"
     assert CALLS not in graph.edges_from(REPORT)
@@ -472,7 +472,7 @@ def test_interrupted_refresh_keeps_the_previous_index_and_parses(
     current = present(edited, mtime_ns=1)
 
     def interrupt() -> None:
-        with graph.updating() as writer:
+        with updating(graph) as writer:
             assert writer.load_index("interrupted", contents=_no_contents)
             _ = writer.store(current, read=partial(read_files, contents=edited))
             assert graph.synced() == before
@@ -482,7 +482,7 @@ def test_interrupted_refresh_keeps_the_previous_index_and_parses(
         interrupt()
     assert graph.synced() == before
     assert graph.edges_from(REPORT) == FrozenList(CALLS)
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         assert writer.load_index("interrupted", contents=_no_contents)
         retried = writer.store(
             current, read=partial(read_files, contents=edited)
@@ -512,7 +512,7 @@ def test_retargeting_an_unchanged_caller_replaces_both_directions(
     graph = _indexed(tmp_path, files)
     before = graph.synced()
     redirected = amend(CALLS, to(Edge, dst=AMOUNT))
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         assert writer.load_index(
             "redirected", contents=partial(_redirected, files, edge=redirected)
         )
@@ -524,7 +524,7 @@ def test_retargeting_an_unchanged_caller_replaces_both_directions(
     assert graph.edges_from(REPORT) == FrozenList(redirected)
     assert redirected in graph.edges_to(AMOUNT)
     assert CALLS not in graph.edges_to(TOTAL)
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         assert writer.load_index(RECORDED_STAMP, contents=_no_contents)
     assert stored(graph, repo_sources(files)).parsed == 0
     assert graph.synced() == before
@@ -567,7 +567,7 @@ def test_discovery_changes_relink_unchanged_files(tmp_path: Path) -> None:
         DEFAULT_COLLECTION,
         to(CollectionSettings, functions=FrozenList("check")),
     )
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         report = writer.store(
             present(sources),
             read=partial(read_files, contents=sources),
@@ -686,7 +686,7 @@ def _fresh_imports(
 
 
 def _replace_root(graph: GraphStore) -> None:
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         assert writer.load_index("empty", contents=_no_contents)
     edited = FrozenOrderedDict[str, bytes]((
         "caller.py",
@@ -763,7 +763,7 @@ def test_import_rows_after_an_index_load_match_a_fresh_build(
     _ = graph.file_imports(NO_PACKAGES)
     sources = repo_sources(billing_files())
     contents = partial(recorded_contents, billing_files(), sources)
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         assert writer.load_index(
             RECORDED_STAMP,
             contents=contents,
