@@ -1,4 +1,5 @@
 from asyncio import AbstractEventLoop, CancelledError, get_running_loop
+from typing import Literal
 
 import pytest
 from std import blocking
@@ -25,33 +26,33 @@ def _loop() -> AbstractEventLoop:
     return get_running_loop()
 
 
-def _on_loop() -> bool:
+def _thread() -> Literal["asking", "worker"]:
     match _loop():
         case Ok(_):
-            return True
+            return "asking"
         case _:
-            return False
+            return "worker"
 
 
 def test_a_step_reports_progress_on_the_thread_that_asked() -> None:
     log = CallLog()
 
     def send(message: str) -> None:
-        log.add("send", message, _on_loop())
+        log.add("send", message, _thread())
 
-    def step() -> bool:
+    def step() -> str:
         report("Indexing")
-        return _on_loop()
+        return _thread()
 
     with observing(IndexProgress(send=send, check=_nothing)):
-        on_loop = raised(followed(blocking.call(step)) > run)
-    assert not on_loop
-    assert log.calls == FrozenList(call("send", "Indexing", True))
+        ran_on = raised(followed(blocking.call(step)) > run)
+    assert ran_on == "worker"
+    assert log.calls == FrozenList(call("send", "Indexing", "asking"))
 
 
 def test_a_step_stops_when_the_asking_thread_was_cancelled() -> None:
     def check() -> None:
-        if _on_loop():
+        if _thread() == "asking":
             raise CancelledError
 
     with (
