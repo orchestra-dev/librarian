@@ -703,6 +703,28 @@ def shared():
     assert not _matching_functions(keys)
 
 
+def test_a_read_while_a_module_loads_rejects_only_tests_using_the_module(
+    tmp_path: Path,
+) -> None:
+    shops = _audit_shops(tmp_path)
+    root = shops.baseline
+    _ = (root / "pyproject.toml").write_text(shops.declared)
+    _ = (root / "notes.txt").write_text("read on import")
+    module = root / "tests/test_other.py"
+    _ = module.write_text(
+        f'{module.read_text()}\n\nNOTES = open("notes.txt").read()\n'
+    )
+    _committed(Repository(root), "Read notes while a test module loads")
+    keys = _keys(root, shops.environment)
+    execution = _audit_shop(
+        keys, root, directory=tmp_path, environment=shops.environment
+    )
+    _ = keys.pytest.audit(execution, commit=shops.revision, enforced=ENFORCED)
+    assert _matching_functions(keys) == (
+        REACHING_RATES | REACHING_SCALE
+    ) - FrozenOrderedSet("pytest:tests/test_other.py::test_lazy_second")
+
+
 def test_an_unavailable_pytest_trail_publishes_no_outcome(
     tmp_path: Path,
 ) -> None:
