@@ -3,7 +3,7 @@ from functools import lru_cache
 from hashlib import sha1, sha256
 from operator import attrgetter
 from struct import pack
-from typing import Final, NewType, assert_never, final
+from typing import Final, NewType, assert_never
 lazy from collections.abc import Iterable
 
 from std.collections import (
@@ -42,7 +42,6 @@ class Mode(StrEnum):
                 assert_never(self)
 
 
-@final
 @record
 class FileDigest:
     content: Digest
@@ -71,7 +70,6 @@ def blob_id(data: bytes) -> Digest:
     return Digest(sha1(header + data, usedforsecurity=False).hexdigest())
 
 
-@final
 @record
 class SourceFile:
     path: RepoPath
@@ -85,7 +83,6 @@ class SourceFile:
 TREE_MODE: Final = "40000"
 
 
-@final
 @record
 class _Entry:
     order: TreeEntryOrder
@@ -94,7 +91,6 @@ class _Entry:
     id: Digest | TreeId
 
 
-@final
 @record
 class _Listing:
     files: FrozenOrderedDict[RepoPath, FrozenOrderedSet[_Entry]]

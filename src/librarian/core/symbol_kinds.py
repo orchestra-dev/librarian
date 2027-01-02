@@ -53,7 +53,6 @@ type Visited = FrozenOrderedSet[Imported | SymbolFact]
 type Resolved = SymbolFact | Imported
 
 
-@final
 @record
 class _Found:
     value: Resolved | None
@@ -75,7 +74,6 @@ def _available(
     )
 
 
-@final
 @stateful
 class _Lookup:
     evidence: ModuleEvidence
@@ -142,7 +140,6 @@ class Evaluation(Enum):
     DEFERRED = auto()
 
 
-@final
 @stateful
 class _Bindings:
     owner: SymbolKinds

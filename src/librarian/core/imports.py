@@ -1,7 +1,7 @@
 from enum import StrEnum, auto
 from itertools import accumulate, chain, islice
 from pathlib import PurePosixPath
-from typing import Final, NewType, assert_never, final, override
+from typing import Final, NewType, assert_never, override
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import (
@@ -75,14 +75,12 @@ class Ecosystem(StrEnum):
     CARGO = auto()
 
 
-@final
 @record
 class ThirdParty:
     ecosystem: Ecosystem
     name: str
 
 
-@final
 @record
 class WholeModule:
     pass
@@ -91,7 +89,6 @@ class WholeModule:
 WHOLE_MODULE: Final = WholeModule()
 
 
-@final
 @record
 class UsedBy:
     symbols: FrozenOrderedSet[SymbolId]
@@ -105,7 +102,6 @@ type PartyUsers = FrozenOrderedDict[ThirdParty, ImportUsers]
 ImportFilePath = NewType("ImportFilePath", str)
 
 
-@final
 @record
 class ImportedPath:
     owner: SymbolId
@@ -116,7 +112,6 @@ class ImportedPath:
     member: str = ""
 
 
-@final
 @record
 class FileImport:
     owner: SymbolId
@@ -125,19 +120,16 @@ class FileImport:
     member: str = ""
 
 
-@final
 @record
 class _Namespace:
     qualifier: str
 
 
-@final
 @record
 class _Member:
     name: str
 
 
-@final
 @record
 class _Initialize:
     pass
@@ -146,7 +138,6 @@ class _Initialize:
 INITIALIZE: Final = _Initialize()
 
 
-@final
 @record
 class _Candidate:
     target: str
@@ -159,7 +150,6 @@ class _Candidate:
         return self.access.name if isinstance(self.access, _Member) else ""
 
 
-@final
 @record
 class _Use:
     segments: FrozenList[str]
@@ -542,7 +532,6 @@ def _member(node: Node, *, spec: LanguageSpec) -> bool:
     )
 
 
-@final
 @record
 class _Read:
     owner: SymbolId
@@ -677,7 +666,6 @@ def _users(
             return UsedBy(symbols=FrozenOrderedSet(owner, *used))
 
 
-@final
 @stateful
 class _Statement:
     owner: SymbolId
@@ -889,7 +877,6 @@ def _roots_by_target(
     return FrozenOrderedDict.of(grouped)
 
 
-@final
 @record
 class ModuleLayout:
     files: FrozenOrderedSet[ImportFilePath]
@@ -916,7 +903,6 @@ def module_layout(files: Iterable[str]) -> ModuleLayout:
     )
 
 
-@final
 @record
 class UncertainImport:
     module: ModuleName
@@ -1099,7 +1085,6 @@ def _third_party(
             return None
 
 
-@final
 @record
 class Resolved:
     files: FrozenOrderedSet[FileImport]

@@ -3,7 +3,7 @@ from itertools import chain
 from os import fsencode, readlink
 from pathlib import Path
 from stat import S_ISDIR, S_ISLNK, S_ISREG, S_IXUSR
-from typing import Final, Never, final
+from typing import Final, Never
 lazy from collections.abc import Iterable, Iterator
 lazy from os import stat_result
 
@@ -145,7 +145,6 @@ def mounted_digested(
     )
 
 
-@final
 @record
 class _Attempt:
     plan: IndexPlan

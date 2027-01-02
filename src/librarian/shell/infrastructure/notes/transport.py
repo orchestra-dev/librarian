@@ -92,7 +92,6 @@ class SnapshotTransportError(OSError):
         super().__init__(f"Could not {action}{status}")
 
 
-@final
 @stateful
 class SnapshotPlan:
     revision: Oid
@@ -128,7 +127,6 @@ class ReplaceRefs(Protocol):
     ) -> bool: ...
 
 
-@final
 @stateful
 class SnapshotRemote:
     repository: Repository
@@ -378,7 +376,6 @@ def _fresh_copy(remote: SnapshotRemote, *, source: Oid | None) -> Oid:
     )
 
 
-@final
 @stateful
 class _MainAttempt:
     at: OrderedMapping[str, Oid]
@@ -586,7 +583,6 @@ def _reconcile_pr(
     )
 
 
-@final
 @stateful
 class _PublishedPR:
     number: int

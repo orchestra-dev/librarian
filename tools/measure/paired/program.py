@@ -5,7 +5,7 @@ from os import environ, getloadavg, sched_getaffinity
 from pathlib import Path, PurePosixPath
 from sys import argv, stderr, stdout
 from time import monotonic
-from typing import Final, Literal, assert_never, final
+from typing import Final, Literal, assert_never
 
 import std.files
 from std import blocking
@@ -58,21 +58,18 @@ OBSERVER: Final = "boolean.jsonl"
 CURRENT: Final = ".git/standards-run"
 
 
-@final
 @record
 class Project:
     folder: Path
     revision: str
 
 
-@final
 @record
 class Runner:
     checkout: Path
     revision: str
 
 
-@final
 @record
 class Execution:
     status: int
@@ -80,7 +77,6 @@ class Execution:
     load: float
 
 
-@final
 @record
 class Sample:
     status: int
@@ -97,7 +93,6 @@ class Agreement(StrEnum):
     MISSING = auto()
 
 
-@final
 @record
 class Comparison:
     baseline_status: int
@@ -106,7 +101,6 @@ class Comparison:
     difference: str | None = None
 
 
-@final
 @record
 class Plan:
     project_revision: str
@@ -120,7 +114,6 @@ class Plan:
     purpose: str
 
 
-@final
 @record
 class Pair:
     edit: Edit
@@ -133,7 +126,6 @@ class Pair:
     candidate_reuses: int | None = None
 
 
-@final
 @record
 class Score:
     pairs: FrozenList[Pair]
@@ -338,7 +330,6 @@ def edit_checkout(
     return patch
 
 
-@final
 @record
 class Arm:
     command: Path
@@ -601,7 +592,6 @@ def absent_receipt_issue(arm: Arm, *, status: int) -> str | None:
     return "missing receipt" if status == 0 else None
 
 
-@final
 @record
 class Observations:
     baseline: Observation | None
@@ -724,7 +714,6 @@ def paired(
     return completed.baseline.status
 
 
-@final
 @record
 class Completed:
     baseline: Execution

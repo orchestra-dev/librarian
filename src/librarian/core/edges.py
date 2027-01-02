@@ -1,6 +1,6 @@
 from enum import StrEnum, auto
 from operator import attrgetter
-from typing import Final, assert_never, final
+from typing import Final, assert_never
 
 from std.collections import FrozenList, FrozenOrderedSet, OrderedSequence
 from std.record import record
@@ -47,7 +47,6 @@ class Evidence(StrEnum):
     FIXTURE = auto()
 
 
-@final
 @record
 class Edge:
     src: SymbolId

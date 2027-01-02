@@ -1,5 +1,5 @@
 from enum import StrEnum, auto
-from typing import Protocol, final
+from typing import Protocol
 lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedSet
@@ -11,7 +11,6 @@ lazy from librarian.core.symbols import Span
 lazy from librarian.core.tree import RepoPath
 
 
-@final
 @record
 class Finding:
     path: RepoPath
@@ -20,13 +19,11 @@ class Finding:
     message: str
 
 
-@final
 @record
 class Passed:
     pass
 
 
-@final
 @record
 class Failed:
     first: Finding
@@ -45,7 +42,6 @@ class Evidence(StrEnum):
     PYTEST_READS = auto()
 
 
-@final
 @record
 class Observed:
     outcome: Outcome
@@ -57,7 +53,6 @@ class OutcomeValues(Protocol):
     def items(self) -> Iterable[tuple[Key, Observed]]: ...
 
 
-@final
 @record
 class NonDeterministic:
     observed: FrozenList[Observed]

@@ -132,7 +132,6 @@ class MissingToolError(RuntimeError):
         super().__init__(f"{name} is not on PATH")
 
 
-@final
 @std.record.record
 class Finished:
     status: int
@@ -140,13 +139,11 @@ class Finished:
     seconds: float
 
 
-@final
 @std.record.record
 class OutOfTime:
     pass
 
 
-@final
 @std.record.record
 class Scratch:
     tree: Path
@@ -154,14 +151,12 @@ class Scratch:
     logs: Path
 
 
-@final
 @std.record.record
 class TimeLimits:
     deadline: float
     per_commit: float
 
 
-@final
 @std.record.record
 class ReplayEnvironment:
     project: Path
@@ -189,7 +184,6 @@ class Context:
         self.passes = FrozenOrderedDict[Key, FrozenList[CaseResult]]()
 
 
-@final
 @std.record.record
 class Launch:
     command: FrozenList[str]
@@ -198,21 +192,18 @@ class Launch:
     log: Path
 
 
-@final
 @std.record.record
 class PytestRun:
     process: Finished
     suite: Suite
 
 
-@final
 @std.record.record
 class Fresh:
     first: PytestRun
     second: PytestRun
 
 
-@final
 @std.record.record
 class Selection:
     selected: FrozenList[str]

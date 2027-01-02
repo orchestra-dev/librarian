@@ -1,5 +1,4 @@
 from pathlib import Path
-from typing import final
 
 from pygit2 import GitError, Repository, discover_repository
 from std.record import record
@@ -11,7 +10,6 @@ from librarian.shell.infrastructure.shared.files import resolved
 lazy from librarian.core.verification import LocalCheck
 
 
-@final
 @record
 class CheckoutProof:
     path: Path

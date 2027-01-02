@@ -4,25 +4,24 @@ from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from functools import partial
 from threading import get_ident
-from typing import Final, Literal, final
+from typing import Final, Literal, Never
 lazy from collections.abc import Generator
 
 from anyio import from_thread
-from std.effect import Steps, do
+from std.effect import Steps, do, settled
 from std.record import record, stateful
-from std.result import catching, raised
+from std.result import Ok, catching, raised
 lazy from std.effect import Effect
 
 from librarian.core.index_view import IndexPending
+from librarian.shell.runtime import run
 
 
-@final
 @record
 class PreparationReleased:
     reason: Literal["analyzer-admitted", "worktree-busy"]
 
 
-@final
 @stateful
 class IndexProgress:
     send: Callable[[str], None]
@@ -39,7 +38,8 @@ class IndexProgress:
 _OBSERVER: Final = ContextVar[IndexProgress | None](
     "librarian_index_progress", default=None
 )
-_ACTIVITY: Final = ContextVar[Callable[[str], None] | None](
+type StageUpdate = Callable[[str], Effect[None]]
+_ACTIVITY: Final = ContextVar[StageUpdate | None](
     "librarian_index_activity", default=None
 )
 
@@ -66,7 +66,6 @@ def _on_loop[*A](callback: Callable[[*A], None], *given: *A) -> bool:
     return from_thread.run_sync(_completed, callback, *given)
 
 
-@final
 @stateful
 class _AskingThread:
     ident: int
@@ -88,11 +87,10 @@ class _AskingThread:
         )
 
 
-@final
 @stateful
 class _Followers:
     progress: IndexProgress | None
-    activity: Callable[[str], None] | None
+    activity: StageUpdate | None
 
 
 @do
@@ -110,30 +108,38 @@ def followed[T, E](work: Effect[T, E]) -> Effect[T, E]:
     return _observed(work, by=by)
 
 
-def tracked() -> Callable[[str], None] | None:
+def tracked() -> StageUpdate | None:
     return _ACTIVITY.get()
 
 
-def track(update: Callable[[str], None] | None) -> None:
+def track(update: StageUpdate | None) -> None:
     _ = _ACTIVITY.set(update)
 
 
-@contextmanager
-def tracking(update: Callable[[str], None]) -> Generator[None]:
-    with _ACTIVITY.set(update):
-        yield
+def staged(message: str) -> Effect[None]:
+    update = tracked()
+    return update(message) if update is not None else settled(Ok(None))
 
 
 def record_stage(message: str) -> None:
-    if (update := _ACTIVITY.get()) is not None:
-        update(message)
+    if tracked() is not None:
+        raised(staged(message) > run)
+
+
+def _shown(message: str) -> None:
+    if (progress := observer()) is not None:
+        progress(message)
+
+
+@do
+def reporting(message: str) -> Steps[None, Never]:
+    yield from staged(message)
+    _shown(message)
 
 
 def report(message: str) -> None:
     record_stage(message)
-    if (progress := observer()) is None:
-        return
-    progress(message)
+    _shown(message)
 
 
 def queued(message: str) -> None:

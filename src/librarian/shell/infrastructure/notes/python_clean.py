@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Final, final
+from typing import Final
 
 from std.codec import Json, decode, encode
 from std.files import File, read
@@ -17,14 +17,12 @@ from librarian.shell.runtime import run
 lazy from librarian.core.verification import LocalCheck
 
 
-@final
 @record
 class _Proofs:
     identity: str
     scan: PythonScanEvidence
 
 
-@final
 @record
 class _Stored:
     proof: str
@@ -35,7 +33,6 @@ _PROOFS: Final = Json(_Proofs)
 _STORED: Final = Json(_Stored)
 
 
-@final
 @record
 class PythonCleanStore:
     path: Path

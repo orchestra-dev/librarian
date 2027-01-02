@@ -106,7 +106,6 @@ lazy from librarian.shell.file_reads import DirectoryReads
 lazy from librarian.shell.infrastructure.index.runtime import NodeRuntime
 
 
-@final
 @keyed(camel)
 @record
 class PyrightFile:
@@ -337,7 +336,6 @@ def _published(staging: Path, target: Path) -> None:
             return
 
 
-@final
 @stateful
 class SharedInstalls:
     path: Path
@@ -369,7 +367,6 @@ class SharedInstalls:
         return target / NPM_BIN / name
 
 
-@final
 @record
 class Target:
     source: Path
@@ -560,7 +557,6 @@ def _admission(
         yield
 
 
-@final
 @stateful
 class ProcessIndexer:
     installs: SharedInstalls

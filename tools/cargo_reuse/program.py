@@ -95,7 +95,6 @@ STANDARD_TOTAL: Final = 7
 TEST_FAILED: Final = 101
 
 
-@final
 @record(unknown="ignore")
 class _Target:
     name: str
@@ -103,7 +102,6 @@ class _Target:
     src_path: Path
 
 
-@final
 @record(unknown="ignore")
 class _Package:
     name: str
@@ -113,7 +111,6 @@ class _Package:
     targets: FrozenList[_Target]
 
 
-@final
 @record(unknown="ignore")
 class _Node:
     id: CargoPackageId
@@ -121,14 +118,12 @@ class _Node:
     features: FrozenList[str]
 
 
-@final
 @record(unknown="ignore")
 class _Resolve:
     nodes: FrozenList[_Node]
     root: CargoPackageId
 
 
-@final
 @record(unknown="ignore")
 class _Metadata:
     packages: FrozenList[_Package]
@@ -138,7 +133,6 @@ class _Metadata:
 CARGO_METADATA: Final = Json(_Metadata, tags=Tags.OMITTED)
 
 
-@final
 @record
 class _Case:
     name: str
@@ -207,7 +201,6 @@ def _required[T](found: T | None, *, detail: str) -> T:
     return found
 
 
-@final
 @record
 class _Fixture:
     root: Path

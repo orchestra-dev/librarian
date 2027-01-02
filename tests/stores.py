@@ -413,7 +413,6 @@ class FakeHolds:
         return found
 
 
-@final
 @record
 class _GraphRead:
     root: Synced
@@ -768,7 +767,6 @@ class FakeGraph(_GraphState):
         )
 
 
-@final
 @stateful
 class FakeView:
     state: IndexState
@@ -801,7 +799,6 @@ class _Rooted(Protocol):
     def root(self) -> Path: ...
 
 
-@final
 @stateful
 class FakeIndex:
     stored: IndexContents

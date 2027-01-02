@@ -113,7 +113,6 @@ SettingPath = NewType("SettingPath", str)
 EVERY_MUTATION: Final = "*"
 
 
-@final
 @record
 class EditScope:
     tree: FileTree
@@ -168,27 +167,23 @@ CLASHES: Final = FrozenOrderedSet(
 )
 
 
-@final
 @record
 class Write:
     selection: Selection
     aspect: Aspect
 
 
-@final
 @record
 class Read:
     selection: Selection
     aspect: Aspect
 
 
-@final
 @record
 class Auto:
     pass
 
 
-@final
 @record
 class Stated:
     text: str
@@ -197,13 +192,11 @@ class Stated:
 type Intent = Auto | Stated
 
 
-@final
 @record
 class Agent:
     name: AgentName
 
 
-@final
 @record
 class Claim:
     holder: Agent
@@ -212,7 +205,6 @@ class Claim:
     intent: Intent
 
 
-@final
 @record
 class Hold:
     id: HoldId
@@ -224,7 +216,6 @@ class Hold:
 type Subject = SymbolId | Setting
 
 
-@final
 @record
 class BothWrite:
     hold: Hold
@@ -233,7 +224,6 @@ class BothWrite:
     held: Aspect
 
 
-@final
 @record
 class WriteUnderRead:
     hold: Hold
@@ -244,7 +234,6 @@ class WriteUnderRead:
 type Conflict = BothWrite | WriteUnderRead
 
 
-@final
 @record
 class Written:
     subject: Subject
@@ -415,7 +404,6 @@ def _under_reads(
     )
 
 
-@final
 @record
 class ClaimSubjects:
     writes: FrozenOrderedSet[Written]
@@ -478,20 +466,17 @@ def conflicts(
     )
 
 
-@final
 @record
 class _AgentDocument:
     agent: AgentName
 
 
-@final
 @record
 class _RunnerDocument:
     recipe: str
     inputs: FrozenList[tuple[str, FrozenList[str] | None]]
 
 
-@final
 @record
 class _UnitCheckDocument:
     tool: str
@@ -502,7 +487,6 @@ class _UnitCheckDocument:
     execution: str | _RunnerDocument | None
 
 
-@final
 @record
 class _SettingDocument:
     file: SettingFile
@@ -510,7 +494,6 @@ class _SettingDocument:
     digest: Digest | None
 
 
-@final
 @record
 class _ReadDocument:
     symbols: FrozenList[FrozenList[str]]
@@ -519,7 +502,6 @@ class _ReadDocument:
     settings: FrozenList[_SettingDocument]
 
 
-@final
 @record
 class _Document:
     holder: _AgentDocument
@@ -697,7 +679,6 @@ def _digest(document: _ReadDocument | _Document) -> Key:
     return _sha(asdict(document))
 
 
-@final
 @record
 class _FlatRead:
     symbols: FrozenOrderedDict[Symbol, FrozenList[str]]
@@ -772,7 +753,6 @@ def _flat_digest(read: Read, *, snapshot: ReadScope) -> Key:
     )
 
 
-@final
 @record
 class _Over:
     relation: Direction
@@ -916,7 +896,6 @@ def _callers(
     return callers.get(node, FrozenOrderedSet())
 
 
-@final
 @record
 class _Traversal:
     starts: FrozenOrderedSet[SymbolId]
@@ -1013,14 +992,12 @@ def _closure_digest(
     return _sha(items)
 
 
-@final
 @record
 class ReadFact:
     target: Subject | RepoPath
     aspect: Aspect
 
 
-@final
 @record
 class PositionFact:
     symbol: SymbolId
@@ -1081,7 +1058,6 @@ def _symbol_facts(
         yield PositionFact(symbol=symbol.id), _sha(lines)
 
 
-@final
 @record
 class ReadTrace:
     facts: ReadFacts
@@ -1249,7 +1225,6 @@ def unit_key(unit: Unit, *, reads: OrderedSequence[Key], pins: Pins) -> Key:
     )
 
 
-@final
 @record
 class VersionedReads:
     digests: FrozenOrderedDict[Read, Key]

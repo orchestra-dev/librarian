@@ -33,7 +33,7 @@ from librarian.core.index_view import IndexFailure, IndexStage, PreparedGraph
 from librarian.core.symbols import SymbolId
 from librarian.core.writes import ALLOWED, BLOCKED, Caller, Notification
 from librarian.shell.application import callers_at, committed_by, worktrees
-from librarian.shell.index_progress import IndexProgress, observing, tracking
+from librarian.shell.index_progress import IndexProgress, observing
 from librarian.shell.index_worker import INCOMPLETE, MESSAGES, PreparationReader
 from librarian.shell.infrastructure.callers import STATE_ENV, CallerStore
 from librarian.shell.infrastructure.graph import SCHEMA, GraphStore, updating
@@ -57,6 +57,7 @@ from librarian.shell.project_protocol import (
     receive,
 )
 from tests import caller_identities
+from tests.activity import tracking
 from tests.caller_identities import LANE
 from tests.calls import CallLog, call
 from tests.claiming import claim
@@ -385,7 +386,6 @@ def test_an_agents_own_commit_does_not_notify_its_holds(
     assert LINE in dependents(b, PRICE)
 
 
-@final
 @record
 class Outcome:
     code: int
@@ -701,7 +701,7 @@ def test_gate_names_the_subagent_the_hook_saw_in_the_worktree(
     application = FakeApplication()
     assert (
         main(
-            FrozenList("--repo", str(repo), "gate"),
+            FrozenList("gate", "--repo", str(repo)),
             environment=environment,
             open_application=FakeOpener(application=application),
         )

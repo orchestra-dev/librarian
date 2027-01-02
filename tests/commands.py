@@ -1,4 +1,4 @@
-from typing import Protocol, final
+from typing import Protocol
 lazy from enum import Enum
 lazy from pathlib import Path
 
@@ -23,7 +23,6 @@ class Command(Protocol):
     def inherit(self) -> Enum: ...
 
 
-@final
 @record
 class Invocation:
     arguments: FrozenList[str]

@@ -2,7 +2,7 @@ from functools import cache
 from itertools import chain
 from pathlib import Path, PurePosixPath
 from stat import S_ISREG
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Callable, Iterable, Iterator
 lazy from os import stat_result
 
@@ -82,7 +82,6 @@ def shared_libraries(
             )
 
 
-@final
 @record
 class Packages:
     entry: Path
@@ -128,7 +127,6 @@ class Packages:
 symlinked: Final = blocking.step(catching=OSError)(Path.symlink_to)
 
 
-@final
 @record
 class Controls:
     files: FrozenOrderedDict[PurePosixPath, bytes]
@@ -170,7 +168,6 @@ def _reader(reads: DirectoryReads | None) -> ReadBinary:
     return reads.binary if reads is not None else cache(binary_digest)
 
 
-@final
 @record
 class NodeRuntime:
     node: Path
@@ -330,7 +327,6 @@ def claim_inputs(
     return read_project(root, taken=taken, selection=selection)
 
 
-@final
 @record
 class CommandProjection:
     runtime: NodeRuntime
@@ -452,7 +448,6 @@ def distinct(runtime: NodeRuntime) -> bool:
     )
 
 
-@final
 @record
 class ProjectedIndex:
     inputs: ProjectInputs

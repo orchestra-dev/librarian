@@ -47,14 +47,12 @@ lazy from librarian.core.scip import IndexManifest, IndexUpdate, Snapshot
 type Unsaved = OSError | Malformed
 
 
-@final
 @record
 class _Selected:
     meta: IndexManifest
     dependencies: FrozenList[DependencyIndex]
 
 
-@final
 @stateful
 class Analysis:
     entry: Reference
@@ -82,7 +80,6 @@ class Analysis:
         return hash(self.entry)
 
 
-@final
 @record
 class _AnalysisRead:
     path: Path
@@ -91,7 +88,6 @@ class _AnalysisRead:
     stamp: str
 
 
-@final
 @record
 class _Remembered:
     request: _AnalysisRead
@@ -140,21 +136,18 @@ def _chosen(request: _AnalysisRead, payload: bytes | None) -> _Selected | None:
             return None
 
 
-@final
 @record
 class Placed:
     entry: Reference
     snapshots: FrozenOrderedDict[Digest, Snapshot]
 
 
-@final
 @record
 class Fresh:
     entry: Reference
     parsed: ParsedInputs
 
 
-@final
 @stateful
 class Seen:
     catalog: Catalog
@@ -163,7 +156,6 @@ class Seen:
     reported: Reported
 
 
-@final
 @record
 class Publication:
     staging: Path

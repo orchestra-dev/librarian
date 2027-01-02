@@ -211,14 +211,12 @@ class InstallationError(OSError):
         super().__init__(f"Cannot validate the installation at {venv}")
 
 
-@final
 @record
 class _Package:
     installed: Installed
     provider: Distribution | None
 
 
-@final
 @record
 class Inventory:
     packages: FrozenList[Installed]

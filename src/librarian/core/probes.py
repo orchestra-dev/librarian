@@ -3,7 +3,7 @@ from functools import cache
 from hashlib import sha256
 from itertools import accumulate
 from json import dumps
-from typing import Final, assert_never, final
+from typing import Final, assert_never
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -24,25 +24,21 @@ MODULE_SUFFIXES: Final = (".py", ".pyi")
 NO_NAMES: Final = FrozenOrderedSet[Segment]()
 
 
-@final
 @record
 class Probe:
     paths: FrozenOrderedSet[RepoPath]
 
 
-@final
 @record
 class Listing:
     directory: RepoPath
 
 
-@final
 @record
 class Beside:
     name: Segment
 
 
-@final
 @record
 class ImportProbes:
     importers: FrozenOrderedSet[SymbolId]
@@ -156,14 +152,12 @@ def _shadows(
     )
 
 
-@final
 @record
 class _Shadow:
     target: RepoPath
     paths: FrozenList[RepoPath]
 
 
-@final
 @record
 class _Imports:
     shadows: FrozenList[_Shadow]
