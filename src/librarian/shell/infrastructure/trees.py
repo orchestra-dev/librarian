@@ -831,7 +831,7 @@ class TrackedTree:
         )
 
     @do
-    def _synced(self) -> Steps[TreeSync | EnvironmentFailed, Unplaced]:
+    def syncing(self) -> Steps[TreeSync | EnvironmentFailed, Unplaced]:
         _ = yield from self._state()
         done = yield from exclusively(
             self.path / "tree.lock", self._projection.updated()
@@ -839,7 +839,7 @@ class TrackedTree:
         return done
 
     def synced(self) -> TreeSync | EnvironmentFailed:
-        return raised(self._synced() > run)
+        return raised(self.syncing() > run)
 
     @contextmanager
     def indexing(
