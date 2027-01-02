@@ -1017,7 +1017,7 @@ def test_a_declared_profile_cannot_authorize_its_own_results() -> None:
     assert len(items_expected) == 1
 
 
-def test_eligible_test_needs_an_audited_pass_at_the_repository_root() -> None:
+def test_eligible_test_needs_an_audited_pass_in_any_part() -> None:
     keys = unit_plans.profile_keys()
     profile = unit_plans.runner_profile()
     requests = unit_plans.pytest_requests(keys, profile)
@@ -1036,7 +1036,8 @@ def test_eligible_test_needs_an_audited_pass_at_the_repository_root() -> None:
     nested = keys.plan(
         requests, part=Part(path=repo_path("tests")), enforced=(profile,)
     )
-    assert not FrozenList(nested.keys())
+    [inner] = nested.keys()
+    assert FrozenList(nested.audited_keys()) == (inner,)
     keys.application.outcomes.reject_reads((key,))
     [rejected] = unit_plans.decisions(keys, plan, verification.Execute())
     assert rejected.result == verification.Execute()

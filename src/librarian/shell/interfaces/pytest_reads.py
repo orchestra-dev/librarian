@@ -1,5 +1,6 @@
 from contextvars import ContextVar
 from os import O_RDWR, O_WRONLY, environ, fsdecode, sep
+from os.path import normpath
 from pathlib import Path
 from sys import addaudithook, audit
 from traceback import walk_stack
@@ -26,6 +27,7 @@ from librarian.shell.interfaces.recording import collected_symbol
 from librarian.shell.pytest_audit_trail import (
     AUDIT_INPUTS,
     READ_TRAIL,
+    REPOSITORY,
     SESSION,
     TEST_RESULTS,
     TRAIL,
@@ -123,7 +125,7 @@ def _framework(frame: FrameType) -> bool:
 
 @catching(OSError, ValueError, RuntimeError)
 def _path(target: str, *, root: Path) -> RepoPath | None:
-    path = absolute(Path(target))
+    path = Path(normpath(absolute(Path(target))))
     if not path.is_relative_to(root):
         return None
     relative = path.relative_to(root)
@@ -331,11 +333,12 @@ def pytest_load_initial_conftests(
     trail = environ.get(TRAIL)
     session = environ.get(SESSION)
     if trail and session:
-        root = early_config.invocation_params.dir
+        invoked = early_config.invocation_params.dir
+        root = Path(environ.get(REPOSITORY) or invoked)
         new_trail = absolute(Path(trail))
         audit = _Audit(root, trail=new_trail, session=session)
         _ = early_config.stash.setdefault(AUDIT, audit)
-        if early_config.rootpath != root:
+        if early_config.rootpath != invoked:
             audit.gap(AuditGap.UNSUPPORTED_RUN)
     yield
 
