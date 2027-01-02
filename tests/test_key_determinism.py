@@ -725,6 +725,38 @@ def test_a_read_while_a_module_loads_rejects_only_tests_using_the_module(
     ) - FrozenOrderedSet("pytest:tests/test_other.py::test_lazy_second")
 
 
+@pytest.mark.parametrize(
+    ("setup", "reusable"),
+    [
+        ("import ctypes", True),
+        ("import ctypes; ctypes.CDLL('libc.so.6')", False),
+        (
+            "exec(compile('open(\\'notes.txt\\').read()', __file__, 'exec'),"
+            " {'__name__': '__main__'})",
+            False,
+        ),
+    ],
+)
+def test_loading_the_interpreter_itself_is_not_native_access(
+    tmp_path: Path,
+    setup: str,
+    *,
+    reusable: bool,
+) -> None:
+    shops = _audit_shops(tmp_path)
+    root = shops.baseline
+    _ = (root / "pyproject.toml").write_text(shops.declared)
+    _ = (root / "notes.txt").write_text("read while starting")
+    _ = (root / "conftest.py").write_text(f"{setup}\n")
+    _committed(Repository(root), "Track the pytest configuration")
+    keys = _keys(root, shops.environment, indexer=WITH_SETUP)
+    execution = _audit_shop(
+        keys, root, directory=tmp_path, environment=shops.environment
+    )
+    _ = keys.pytest.audit(execution, commit=shops.revision, enforced=ENFORCED)
+    assert bool(_matching_functions(keys)) is reusable
+
+
 def test_an_unavailable_pytest_trail_publishes_no_outcome(
     tmp_path: Path,
 ) -> None:

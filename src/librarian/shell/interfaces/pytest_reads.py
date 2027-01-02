@@ -241,13 +241,8 @@ class _Scopes:
     def owner(self, frame: FrameType) -> Owner | None:
         if _kept(frame):
             return None
-        match _module(frame):
-            case None:
-                return self.current
-            case filename:
-                found = _path(filename, root=self.root)
-                module = found.value if isinstance(found, Ok) else None
-                return Imported(module=module) if module is not None else None
+        module = _module(frame)
+        return _imported(module, root=self.root) if module else self.current
 
     @contextmanager
     def within(self, owner: Owner | None) -> Generator[None]:
@@ -325,6 +320,9 @@ class _Audit:
         self.probed |= event == PROBE
         if not self.active or event not in ACCESS_EVENTS:
             return
+        if event == "os.mkdir":
+            self._made(FrozenList.of(arguments))
+            return
         frame, _ = next(walk_stack(None))
         caller = frame.f_back
         observed = self.scopes.alone or _beneath(caller, outer=self.outer)
@@ -334,8 +332,8 @@ class _Audit:
         match event:
             case "open":
                 self._opened(FrozenList.of(arguments), frame=caller)
-            case "os.mkdir":
-                self._made(FrozenList.of(arguments))
+            case "ctypes.dlopen":
+                self._loaded(FrozenList.of(arguments), frame=caller)
             case _:
                 self._touched(event, frame=caller)
 
@@ -379,6 +377,22 @@ class _Audit:
                 self.folders |= FrozenOrderedSet(normal(str(path)))
             case _:
                 return
+
+    def _loaded(
+        self,
+        arguments: OrderedSequence[object],
+        *,
+        frame: FrameType,
+    ) -> None:
+        match arguments:
+            case [None]:
+                return
+            case [str() as target] if Path(target).is_absolute() and (
+                _installed(target)
+            ):
+                self._touched(INSTALLED, frame=frame)
+            case _:
+                self._touched("ctypes.dlopen", frame=frame)
 
     def _own(self, target: str) -> bool:
         path = normal(target)
@@ -492,17 +506,26 @@ def _kept(frame: FrameType) -> bool:
     )
 
 
-def _module(frame: FrameType) -> str | None:
+def _imported(module: FrameType, *, root: Path) -> Imported | None:
+    filename = module.f_code.co_filename
+    if module.f_globals.get("__name__") == "__main__" or _installed(filename):
+        return None
+    match _path(filename, root=root):
+        case Ok(value=RepoPath() as path):
+            return Imported(module=path)
+        case _:
+            return None
+
+
+def _module(frame: FrameType) -> FrameType | None:
     for each, _ in walk_stack(frame):
         code = each.f_code
-        boundary = (
-            code.co_name == "runtestprotocol"
-            and code.co_filename.replace(sep, "/").endswith(
-                "/_pytest/runner.py"
-            )
-        )
-        if boundary or code.co_name == "<module>":
-            return None if boundary else code.co_filename
+        if code.co_name == "<module>":
+            return each
+        if code.co_name == "runtestprotocol" and code.co_filename.replace(
+            sep, "/"
+        ).endswith("/_pytest/runner.py"):
+            return None
     return None
 
 
