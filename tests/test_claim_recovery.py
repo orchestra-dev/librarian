@@ -381,7 +381,7 @@ async def _hosted(server: Librarian, stages: CallLog) -> Ok[ClaimResult]:
         reader: PreparationReader,
     ) -> Preparation:
         assert request.root == server.checkout.root
-        return value(await prepared(reader))
+        return value(await (reader >> prepared))
 
     def send(stage: str) -> None:
         from_thread.run_sync(stages.add, stage)
