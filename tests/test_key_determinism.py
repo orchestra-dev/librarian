@@ -868,8 +868,8 @@ def test_reads():
     )
     trail = tmp_path / "trail.json"
     found = raised(
-        executed(
-            (PYTHON, "-m", "pytest", "-p", PYTEST_READS),
+        Argv.of(PYTHON, "-m", "pytest", "-p", PYTEST_READS)
+        >> executed(
             cwd=project,
             env=FrozenOrderedDict.of(environ)
             | FrozenOrderedDict(

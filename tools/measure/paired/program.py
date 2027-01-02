@@ -550,8 +550,9 @@ def input_difference(fresh: Arm, other: Arm) -> str | None:
 
 def baseline_observer(arm: Arm) -> str | None:
     script = str(Path(__file__).with_name("pinned_observer"))
+    python = str(arm.command.with_name("python"))
     result = raised(
-        Argv.of(str(arm.command.with_name("python")), "-I", script)
+        Argv.of(python, "-I", script)
         >> executed(
             cwd=arm.root,
             env=arm.env,
