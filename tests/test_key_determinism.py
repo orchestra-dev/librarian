@@ -66,7 +66,13 @@ from librarian.shell.outcome_plan import (
 from librarian.shell.outcome_request import MainPublication
 from librarian.shell.outcome_scope import OUTCOME_SCOPE
 from librarian.shell.pytest_audit import AuditStatus, PytestRun
-from librarian.shell.pytest_audit_trail import READ_TRAIL, AuditGap
+from librarian.shell.pytest_audit_trail import (
+    READ_TRAIL,
+    REPOSITORY,
+    SESSION,
+    TRAIL,
+    AuditGap,
+)
 from librarian.shell.runtime import run
 from tests.examples import shop_files
 from tests.indexer import RecordedIndex
@@ -834,6 +840,51 @@ def reaching(request):
         "pytest:tests/test_billing.py::test_total",
         "pytest:tests/test_billing.py::test_lazy_first",
     ))
+
+
+def test_a_nested_project_records_tests_and_reads_from_the_repository_root(
+    tmp_path: Path,
+) -> None:
+    repository = tmp_path / "repository"
+    project = repository / "part"
+    project.mkdir(parents=True)
+    _ = (repository / "shared.txt").write_text("shared")
+    _ = (project / "pytest.ini").write_text("[pytest]\n")
+    _ = (project / "test_nested.py").write_text(
+        """from pathlib import Path
+
+def test_reads():
+    assert Path("../shared.txt").read_text() == "shared"
+"""
+    )
+    trail = tmp_path / "trail.json"
+    found = raised(
+        executed(
+            (PYTHON, "-m", "pytest", "-p", PYTEST_READS),
+            cwd=project,
+            env=FrozenOrderedDict.of(environ)
+            | FrozenOrderedDict((
+                ("PYTEST_ADDOPTS", "-q"),
+                ("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1"),
+                ("PYTEST_XDIST_WORKER", ""),
+                (TRAIL, str(trail)),
+                (SESSION, "nested"),
+                (REPOSITORY, str(repository)),
+            )),
+        )
+        > run
+    )
+    assert not found.status
+    text = trail.read_text()
+    recorded = raised(READ_TRAIL.parse(text))
+    assert recorded.root == str(repository)
+    assert FrozenList(str(case.test) for case in recorded.cases) == (
+        "part/test_nested.py::test_reads",
+    )
+    assert FrozenList(
+        (str(each.path), str(each.test)) for each in recorded.reads
+    ) == (("shared.txt", "part/test_nested.py::test_reads"),)
+    assert AuditGap.UNSUPPORTED_RUN not in recorded.gaps
 
 
 def test_a_symlinked_shop_input_blocks_audited_reuse(tmp_path: Path) -> None:
