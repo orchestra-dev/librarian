@@ -1,109 +1,134 @@
-from asyncio import TaskGroup, get_running_loop
+from asyncio import Event, Queue, TaskGroup
 from functools import partial
-from socket import AF_UNIX, SOCK_SEQPACKET, fromfd, socket, socketpair
-from typing import Final
+from typing import Final, final
 
-from std import effect
 from std.command import Argv, CommandFailed, Stops, command_lines
+from std.consumers import drain
+from std.effect import Environment, Scope, Steps, do, effect
+from std.record import stateful
 from std.result import Err, Ok, raised
+from std.stream import step
+lazy from std.network import Connection, Unix
 lazy from std.result import Result
 
+from librarian.core.index_request import Analysis
 from librarian.shell.index_command import arguments
 from librarian.shell.project_protocol import (
-    ANALYZE,
-    INVALID,
-    MAX_PACKET,
-    RESULT,
     Exit,
     Output,
-    decoded,
-    readable,
-    receive,
-    send,
+    Worker,
+    heard,
+    joined,
+    said,
 )
-lazy from librarian.core.index_request import Analysis
 lazy from librarian.shell.index_worker import (
     Preparation,
     PreparationReader,
     StreamFailure,
 )
+lazy from librarian.shell.project_protocol import Failure, Message
 
 MISSING_EXIT: Final = "Missing compiler worker exit"
 
 
-async def _emit(target: socket, item: Exit | Output) -> None:
-    data = raised(RESULT.render(item)).encode()
-    if len(data) > MAX_PACKET:
-        raise ConnectionError(INVALID)
-    await get_running_loop().sock_sendall(target, data)
+@step
+def reported(line: str) -> Message:
+    return Output(line=line)
 
 
-@effect.catching(ConnectionError)
-async def _forward(target: socket, request: Analysis) -> None:
+def completed(_: None) -> Message:
+    return Exit(status=0)
+
+
+def stopped(failed: CommandFailed) -> Message:
+    return Exit(status=failed.status)
+
+
+@effect
+async def _done(there: Connection, *, request: Analysis) -> Ok[None]:
     output = Argv(*arguments(request)) >> command_lines(stops=Stops.GROUP)
-    async with output.subscribed() as lines:
-        async for line in lines:
-            match line:
-                case Ok(text):
-                    await _emit(target, Output(line=text))
-                case Err(CommandFailed(status=status)):
-                    await _emit(target, Exit(status=status))
-                    return
-                case _:
-                    return
-    await _emit(target, Exit(status=0))
+    sent = output >> reported >> said >> there.wire ^ drain()
+    ending = (sent >> completed).on(CommandFailed) | stopped
+    async with TaskGroup() as group:
+
+        async def watch() -> None:
+            _ = await there.wire.source()
+            group.cancel()
+
+        _ = group.create_task(watch())
+        _ = await (ending >> said >> there.wire)
+        group.cancel()
+    return Ok(None)
 
 
-async def _job(descriptor: int, request: Analysis) -> None:
-    with fromfd(descriptor, AF_UNIX, SOCK_SEQPACKET) as target:
-        target.settimeout(0.0)
-        async with TaskGroup() as group:
+@do
+def _offered(
+    at: Unix,
+    *,
+    key: str,
+    used: Event,
+) -> Steps[None, Failure, Environment | Scope]:
+    there = yield from joined(at, hello=Worker(key=key))
+    request = yield from heard(there)
+    used.set()
+    match request:
+        case Analysis():
+            yield from _done(there, request=request)
+        case _:
+            pass
 
-            async def watch() -> None:
-                _ = raised(await readable(target))
-                group.cancel()
 
-            _ = group.create_task(watch())
-            try:
-                _ = await _forward(target, request)
-            finally:
-                group.cancel()
-
-
-async def accept_jobs(channel: socket) -> None:
+async def accept_jobs(at: Unix, *, key: str) -> None:
     async with TaskGroup() as jobs:
-        try:
-            while True:
-                _ = raised(await readable(channel))
-                with receive(channel, schema=ANALYZE) as packet:
-                    if packet is None:
-                        return
-                    request, peer = packet
-                    _ = jobs.create_task(_job(peer, request), eager_start=True)
-        finally:
-            jobs.cancel()
+
+        async def offer(used: Event) -> None:
+            offered = _offered(at, key=key, used=used) ^ drain()
+            match await offered:
+                case Err() if not used.is_set():
+                    jobs.cancel()
+                case _:
+                    pass
+
+        while True:
+            used = Event()
+            _ = jobs.create_task(offer(used))
+            _ = await used.wait()
 
 
-@effect.catching(OSError)
-async def _receive(channel: socket) -> bytes:
-    return await get_running_loop().sock_recv(channel, MAX_PACKET + 1)
+@stateful
+class Offer:
+    there: Connection
+    done: Event
+
+
+@final
+class Offers:
+    def __init__(self) -> None:
+        self._idle: Final = Queue[Offer]()
+
+    async def held(self, there: Connection) -> None:
+        offer = Offer(there=there, done=Event())
+        self._idle.put_nowait(offer)
+        _ = await offer.done.wait()
+
+    async def next(self) -> Offer:
+        return await self._idle.get()
+
+    def close(self) -> None:
+        while not self._idle.empty():
+            self._idle.get_nowait().done.set()
 
 
 async def _next(
-    here: socket,
+    there: Connection,
     request: Analysis,
 ) -> Result[str, StreamFailure] | None:
-    match await _receive(here):
-        case Ok(data) if data and len(data) <= MAX_PACKET:
-            pass
-        case _:
-            return Err(ConnectionError(MISSING_EXIT))
-    match decoded(data, schema=RESULT):
-        case Output(line=text):
+    match await heard(there):
+        case Ok(Output(line=text)):
             return Ok(text)
-        case Exit(status=0) if await _receive(here) == Ok(b""):
+        case Ok(Exit(status=0)) if await there.wire.source() == Ok(b""):
             return None
-        case Exit(status=status) if status:
+        case Ok(Exit(status=status)) if status:
             return Err(
                 CommandFailed(argv=arguments(request), status=status, stderr="")
             )
@@ -115,11 +140,11 @@ async def launched(
     request: Analysis,
     reader: PreparationReader,
     *,
-    channel: socket,
+    offers: Offers,
 ) -> Preparation:
-    here, there = socketpair(AF_UNIX, SOCK_SEQPACKET)
-    with here:
-        with there:
-            send(channel, request, schema=ANALYZE, peer=there)
-        here.settimeout(0.0)
-        return await reader.read(partial(_next, here, request))
+    offer = await offers.next()
+    try:
+        _ = raised(await (request >> said >> offer.there.wire))
+        return await reader.read(partial(_next, offer.there, request))
+    finally:
+        offer.done.set()
