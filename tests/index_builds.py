@@ -2,10 +2,13 @@ from functools import partial
 from pathlib import Path
 from shlex import join
 from typing import Final, final
-lazy from collections.abc import Iterable
+lazy from collections.abc import Callable, Iterable
 
+from std import blocking
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import amend, record, to
+from std.result import raised
+from std.runtime import run
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core.digests import content_digest
@@ -25,6 +28,7 @@ from librarian.core.scip import (
 )
 from librarian.shell.infrastructure.index.store import (
     AnalysisStore,
+    BuildRequest,
     DependencyIndexes,
     IndexFiles,
     IndexView,
@@ -277,6 +281,16 @@ def shop(root: Path) -> None:
     _ = (root / "ui.ts").write_text(sample("data/web/export-ui.ts"))
 
 
+def build(
+    files: IndexFiles,
+    request: BuildRequest,
+    *,
+    snapshot: Callable[[], BuildSources],
+) -> IndexView | None:
+    building = files.building(request, sourcing=blocking.call(snapshot))
+    return raised(building > run)
+
+
 def shop_build(
     root: Path,
     *,
@@ -290,10 +304,9 @@ def shop_build(
         if chosen.commands == PYTHON_SHOP.commands
         else ("item.py", "use.py", "ui.ts")
     )
-    view = files.build(
-        root,
-        indexer=indexer,
-        plan=chosen,
+    view = build(
+        files,
+        BuildRequest(root=root, plan=chosen, indexer=indexer),
         snapshot=partial(at_commit, root, *paths, commit=commit),
     )
     result = outcome(view)

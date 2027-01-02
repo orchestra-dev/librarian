@@ -70,16 +70,16 @@ from librarian.shell.index_progress import check_request, waiting_for_worktree
 from librarian.shell.infrastructure.shared.files import (
     STATE_DIR,
     Removal,
+    Waiting,
     directories_below,
     exclusively,
-    interruptible,
+    in_turn,
     read_optional,
     remove_tree,
     removed_tree,
     resolved,
     scratch_directory,
     tree_state,
-    waiting,
 )
 from librarian.shell.infrastructure.shared.installation import (
     Installation,
@@ -441,9 +441,6 @@ def _executed(
             return EnvironmentFailed(command=PYTEST)
 
 
-type PrepareTree = Callable[[], TreeSync | EnvironmentFailed]
-
-
 class ProjectionMode(Enum):
     REBUILD = "rebuild"
     VERIFY = "verify"
@@ -627,8 +624,11 @@ class _Projection:
         return done
 
     @do
-    def updated(self) -> Steps[TreeSync | EnvironmentFailed, Unplaced]:
-        placed, done = yield from self._placed(None, mode=ProjectionMode.UPDATE)
+    def prepared(
+        self,
+        mode: ProjectionMode,
+    ) -> Steps[TreeSync | EnvironmentFailed, Unplaced]:
+        placed, done = yield from self._placed(None, mode=mode)
         preparing = partial(
             self._prepare, _environment_inputs(placed), snapshot=None
         )
@@ -817,9 +817,6 @@ class TrackedTree:
             interpreter_of(printed.value) if isinstance(printed, Ok) else None
         )
 
-    def _ensure_state(self) -> None:
-        raised(self._state() > run)
-
     def _state(self) -> Effect[None, OSError]:
         return tree_state(
             Path(self.repository.workdir),
@@ -831,41 +828,44 @@ class TrackedTree:
     def syncing(self) -> Steps[TreeSync | EnvironmentFailed, Unplaced]:
         _ = yield from self._state()
         done = yield from exclusively(
-            self.path / "tree.lock", self._projection.updated()
+            self.path / "tree.lock",
+            self._projection.prepared(ProjectionMode.UPDATE),
         )
         return done
 
     def synced(self) -> TreeSync | EnvironmentFailed:
         return raised(self.syncing() > run)
 
-    @contextmanager
-    def indexing(
+    def preparing(
         self,
-        *,
-        policy: IndexPolicy = IndexPolicy.BUILD_IF_NEEDED,
-    ) -> Generator[PrepareTree]:
-        self._ensure_state()
-        lock = self.path / "tree.lock"
-        admission = (
-            interruptible(
-                lock,
-                blocked=waiting_for_worktree,
-                check=check_request,
-            )
-            if policy is IndexPolicy.CLAIM
-            else waiting(lock)
+        policy: IndexPolicy,
+    ) -> Effect[TreeSync | EnvironmentFailed, Unplaced]:
+        mode = (
+            ProjectionMode.VERIFY
+            if policy in {IndexPolicy.LOCAL, IndexPolicy.CLAIM}
+            else ProjectionMode.REBUILD
         )
-        with admission:
-            mode = (
-                ProjectionMode.VERIFY
-                if policy in {IndexPolicy.LOCAL, IndexPolicy.CLAIM}
-                else ProjectionMode.REBUILD
-            )
-            yield partial(self._projection.synced, None, mode=mode)
+        return self._projection.prepared(mode)
+
+    @do
+    def admitted[T, E](
+        self,
+        work: Effect[T, E],
+        *,
+        policy: IndexPolicy,
+    ) -> Steps[T, E | OSError]:
+        yield from self._state()
+        lock = self.path / "tree.lock"
+        if policy is IndexPolicy.CLAIM:
+            notices = Waiting(blocked=waiting_for_worktree, check=check_request)
+            done = yield from in_turn(lock, work, notices=notices)
+        else:
+            done = yield from exclusively(lock, work)
+        return done
 
     @contextmanager
     def _private(self, inputs: bytes | None) -> Generator[TrackedTree]:
-        self._ensure_state()
+        raised(self._state() > run)
         with (
             scratch_directory(prefix="run-", inside=self.path) as folder,
             local_installation(self.path, inputs=inputs) as installation,

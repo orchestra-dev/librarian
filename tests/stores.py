@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
 from contextlib import AbstractContextManager, nullcontext
 from enum import Enum
+from functools import partial
 from hashlib import sha256
 from itertools import chain
 from pathlib import Path, PurePosixPath
@@ -781,6 +782,11 @@ class IndexPresence(Enum):
     MISSING = "missing"
 
 
+class _Rooted(Protocol):
+    @property
+    def root(self) -> Path: ...
+
+
 @stateful
 class FakeIndex:
     stored: IndexContents
@@ -835,13 +841,15 @@ class FakeIndex:
     def last_build(self) -> Build | None:
         return self.failed or self.built()
 
-    def build(
+    def _built(self, taken: BuildSources, *, root: Path) -> FakeView:
+        self.log.add("build", root, taken)
+        return self.view()
+
+    def building[E](
         self,
-        root: Path,
+        request: _Rooted,
         /,
         *,
-        snapshot: Callable[[], BuildSources],
-        **_options: object,
-    ) -> FakeView:
-        self.log.add("build", root, snapshot())
-        return self.view()
+        sourcing: Effect[BuildSources, E],
+    ) -> Effect[FakeView, E]:
+        return sourcing >> partial(self._built, root=request.root)

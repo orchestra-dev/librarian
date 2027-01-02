@@ -1,11 +1,16 @@
+from asyncio import CancelledError
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
+from functools import partial
+from threading import get_ident
 from typing import Final, Literal
 lazy from collections.abc import Generator
 
+from anyio import from_thread
 from std.effect import Steps, do
 from std.record import record, stateful
+from std.result import catching, raised
 lazy from std.effect import Effect
 
 from librarian.core.index_view import IndexPending
@@ -47,6 +52,39 @@ def observing(progress: IndexProgress | None) -> Generator[None]:
         yield
 
 
+def _completed[*A](callback: Callable[[*A], None], *given: *A) -> bool:
+    with suppress(CancelledError):
+        callback(*given)
+        return True
+    return False
+
+
+@catching(RuntimeError)
+def _on_loop[*A](callback: Callable[[*A], None], *given: *A) -> bool:
+    return from_thread.run_sync(_completed, callback, *given)
+
+
+@stateful
+class _AskingThread:
+    ident: int
+
+    def call[*A](self, callback: Callable[[*A], None], *given: *A) -> None:
+        if get_ident() == self.ident:
+            callback(*given)
+            return
+        if not raised(_on_loop(callback, *given)):
+            raise CancelledError
+
+    def carried(self, progress: IndexProgress) -> IndexProgress:
+        pending, release = progress.pending, progress.release
+        return IndexProgress(
+            send=partial(self.call, progress.send),
+            check=partial(self.call, progress.check),
+            pending=partial(self.call, pending) if pending else None,
+            release=partial(self.call, release) if release else None,
+        )
+
+
 @stateful
 class _Followers:
     progress: IndexProgress | None
@@ -55,7 +93,9 @@ class _Followers:
 
 @do
 def _observed[T, E](work: Effect[T, E], *, by: _Followers) -> Steps[T, E]:
-    _ = _OBSERVER.set(by.progress)
+    asking = _AskingThread(ident=get_ident())
+    progress = by.progress
+    _ = _OBSERVER.set(asking.carried(progress) if progress else None)
     track(by.activity)
     done = yield from work
     return done

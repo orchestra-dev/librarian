@@ -21,6 +21,7 @@ from librarian.shell.infrastructure.graph import (
     updating,
 )
 from librarian.shell.infrastructure.index.store import (
+    BuildRequest,
     IndexPart,
     index_documents,
 )
@@ -303,11 +304,14 @@ def _mixed_build(
     for path, data in inputs.items():
         _ = (root / path).write_bytes(data)
     files = index_builds.files(tmp_path)
-    built = files.build(
-        root,
-        plan=index_builds.plan("index"),
-        indexer=RecordedIndex(
-            data=index(CALLER, PROVIDER) + _mixed_documents()
+    built = index_builds.build(
+        files,
+        BuildRequest(
+            root=root,
+            plan=index_builds.plan("index"),
+            indexer=RecordedIndex(
+                data=index(CALLER, PROVIDER) + _mixed_documents()
+            ),
         ),
         snapshot=partial(index_builds.taken, root, *inputs),
     )
@@ -509,10 +513,13 @@ def test_a_rust_edit_rebuilds_bindings_without_reparsing_unchanged_sources(
     _ = (root / "lib.rs").write_bytes(changed)
     caller = document("a.py", occurrence(F, 3, 4, 5, DEFINITION))
     data = index(caller, PROVIDER) + _mixed_documents()
-    updated = index_builds.files(tmp_path).build(
-        root,
-        plan=index_builds.plan("index"),
-        indexer=RecordedIndex(data=data),
+    updated = index_builds.build(
+        index_builds.files(tmp_path),
+        BuildRequest(
+            root=root,
+            plan=index_builds.plan("index"),
+            indexer=RecordedIndex(data=data),
+        ),
         snapshot=partial(index_builds.taken, root, *inputs),
     )
     assert updated is not None
@@ -540,10 +547,9 @@ def test_a_partial_build_reads_only_the_retained_inputs(tmp_path: Path) -> None:
         root, files=files, indexer=indexer, chosen=index_builds.PYTHON_SHOP
     )
     _ = (root / "item.py").write_text(DISCOUNTED)
-    updated = files.build(
-        root,
-        indexer=indexer,
-        plan=index_builds.PYTHON_SHOP,
+    updated = index_builds.build(
+        files,
+        BuildRequest(root=root, plan=index_builds.PYTHON_SHOP, indexer=indexer),
         snapshot=partial(index_builds.taken, root, "item.py", "use.py"),
     )
     assert updated is not None
