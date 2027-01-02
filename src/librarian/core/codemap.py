@@ -3,7 +3,7 @@ from functools import cache
 from hashlib import sha256
 from itertools import accumulate, chain, islice
 from shlex import join
-from typing import Final, NewType, assert_never, final, override
+from typing import Final, NewType, assert_never, override
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import (
@@ -86,7 +86,6 @@ MapFile = NewType("MapFile", str)
 MapCheckId = NewType("MapCheckId", str)
 
 
-@final
 @record
 class MapCheck:
     id: MapCheckId
@@ -393,7 +392,6 @@ def removed_check(previous: CheckExplanation) -> MapCheck:
     )
 
 
-@final
 @record
 class MapRelationship:
     consumer: str
@@ -482,7 +480,6 @@ def review_relationships(
     )
 
 
-@final
 @record
 class CodeMap:
     base: str | None
@@ -504,7 +501,6 @@ class CodeMap:
     counts: FrozenOrderedDict[str, Counts] = FrozenOrderedDict()
 
 
-@final
 @record
 class NoMergeBase:
     revision: str
@@ -524,7 +520,6 @@ class MapRole(StrEnum):
     TEST_CANDIDATE = auto()
 
 
-@final
 @record
 class MapGroup:
     id: MapGroupId
@@ -532,14 +527,12 @@ class MapGroup:
     parent: MapGroupId | None
 
 
-@final
 @record
 class MapPackage:
     name: str
     root: str
 
 
-@final
 @record
 class MapSymbol:
     id: MapSymbolId
@@ -551,14 +544,12 @@ class MapSymbol:
     cases: FrozenList[str] = FrozenList()
 
 
-@final
 @record
 class MapChange:
     symbol: str
     kind: str
 
 
-@final
 @record
 class MapData:
     groups: FrozenList[MapGroup]

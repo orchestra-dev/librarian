@@ -1,7 +1,7 @@
 from enum import StrEnum, auto
 from itertools import chain
 from secrets import token_hex
-from typing import final, override
+from typing import override
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
@@ -57,7 +57,6 @@ class AuditStatus(StrEnum):
     FAILED = auto()
 
 
-@final
 @record
 class AuditedUnit:
     key: UnitKey
@@ -76,14 +75,12 @@ class AuditedUnit:
         )
 
 
-@final
 @record
 class AuditResult:
     units: FrozenOrderedDict[Unit, AuditedUnit]
     gaps: FrozenList[AuditGap]
 
 
-@final
 @record
 class PytestAudit:
     snapshot: Snapshot
@@ -148,7 +145,6 @@ def prepare(
     )
 
 
-@final
 @record
 class PytestRun:
     request: PytestAudit
@@ -202,7 +198,6 @@ def _status(
     return AuditStatus.INCOMPLETE
 
 
-@final
 @record
 class _Evidence:
     trail: ReadTrail

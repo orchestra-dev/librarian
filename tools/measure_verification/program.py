@@ -136,7 +136,6 @@ class Arguments:
         self.declaration = DataDeclaration.DECLARED
 
 
-@final
 @record
 class Runner:
     root: Path
@@ -285,7 +284,6 @@ def _publish(
     )
 
 
-@final
 @record
 class Verification:
     inventory: Suite

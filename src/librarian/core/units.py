@@ -1,4 +1,4 @@
-from typing import Final, NewType, final
+from typing import Final, NewType
 lazy from collections.abc import Iterator
 
 from std.collections import FrozenList, FrozenOrderedSet
@@ -17,7 +17,6 @@ ToolName = NewType("ToolName", str)
 RuleId = NewType("RuleId", str)
 
 
-@final
 @record
 class Tool:
     name: ToolName
@@ -26,19 +25,16 @@ class Tool:
     scans: FrozenList[Scan] = NO_SCANS
 
 
-@final
 @record
 class RuleFile:
     file: File
 
 
-@final
 @record
 class RuleCode:
     symbol: Symbol
 
 
-@final
 @record
 class RuleTool:
     id: RuleId
@@ -48,7 +44,6 @@ class RuleTool:
 type RuleEntry = RuleFile | RuleCode | RuleTool
 
 
-@final
 @record
 class RuleGroup:
     rules: FrozenList[RuleEntry]
@@ -57,37 +52,31 @@ class RuleGroup:
 type Rule = RuleEntry | RuleGroup
 
 
-@final
 @record
 class Included:
     paths: FrozenOrderedSet[RepoPath]
 
 
-@final
 @record
 class Projection:
     digest: Key
 
 
-@final
 @record
 class Local:
     inputs: Included | Projection | None = None
 
 
-@final
 @record
 class Interface:
     pass
 
 
-@final
 @record
 class Recorded:
     pass
 
 
-@final
 @record
 class Composed:
     by: Check
@@ -96,7 +85,6 @@ class Composed:
 type Reach = Local | Interface | Recorded | Composed
 
 
-@final
 @record
 class Unstated:
     pass
@@ -105,7 +93,6 @@ class Unstated:
 UNSTATED: Final = Unstated()
 
 
-@final
 @record
 class Check:
     tool: Tool
@@ -128,59 +115,50 @@ class Check:
                 pass
 
 
-@final
 @record
 class Whole:
     pass
 
 
-@final
 @record
 class InPart:
     part: Part
 
 
-@final
 @record
 class InFile:
     file: File
 
 
-@final
 @record
 class TestCase:
     test: Symbol
     case: str | None
 
 
-@final
 @record
 class NamedTest:
     file: File
     name: str
 
 
-@final
 @record
 class Change:
     replaced: str
     replacement: str
 
 
-@final
 @record
 class Mutation:
     change: Change
     occurrence: int
 
 
-@final
 @record
 class EveryMutation:
     pass
 
 
-@final
 @record
 class Mutant:
     symbol: Symbol
@@ -190,21 +168,18 @@ class Mutant:
 type Subject = Whole | InPart | InFile | TestCase | NamedTest | Mutant
 
 
-@final
 @record
 class Unit:
     check: Check
     subject: Subject
 
 
-@final
 @record
 class Unsupported:
     reach: Reach
     subject: Subject
 
 
-@final
 @record
 class UnknownTest:
     test: SymbolId

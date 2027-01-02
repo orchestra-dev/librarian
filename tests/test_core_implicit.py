@@ -1,6 +1,6 @@
 from enum import Enum
 from re import finditer
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Iterable
 
 import pytest
@@ -1049,7 +1049,6 @@ class WordUse(Enum):
     OTHER = "other"
 
 
-@final
 @record
 class Word:
     at: Span

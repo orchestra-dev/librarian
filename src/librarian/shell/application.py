@@ -730,14 +730,12 @@ class Tree(Protocol):
     def interpreter(self) -> Interpreter | None: ...
 
 
-@final
 @record
 class RunRecordings:
     recordings: FrozenList[Recording]
     unrecorded: FrozenList[Unrecorded]
 
 
-@final
 @record
 class Recorded:
     commit: Commit
@@ -791,7 +789,6 @@ def _starts(
     )
 
 
-@final
 @record
 class MapChanges:
     changes: FrozenList[Change] = FrozenList()
@@ -809,7 +806,6 @@ class Discovery(Enum):
     ROOT = "root"
 
 
-@final
 @record
 class _HoldView:
     scope: EditScope
@@ -883,7 +879,6 @@ class _SupersededClaimError(RuntimeError):
         super().__init__("Compiler inputs changed while the claim was queued")
 
 
-@final
 @stateful
 class _FirstIndex:
     graph: GraphStore
@@ -905,7 +900,6 @@ class _FirstIndex:
         )
 
 
-@final
 @stateful
 class _PreparedIndex:
     reads: ConfigReads
@@ -936,7 +930,6 @@ class _PreparedIndex:
         return unindexed(NoIndex(), planned=self.plan.commands, last=state.last)
 
 
-@final
 @stateful
 class _KeyInputs:
     reads: ConfigReads
@@ -945,7 +938,6 @@ class _KeyInputs:
     check: DependencyCheck
 
 
-@final
 @stateful
 class KeyView:
     synced: resync.Synced
@@ -954,7 +946,6 @@ class KeyView:
     snapshot: Callable[[Since | None], Snapshot | KeyingRefused]
 
 
-@final
 @record
 class _Verification:
     plan: IndexPlan
@@ -1000,7 +991,6 @@ def _discovered(
             return problem
 
 
-@final
 @stateful
 class _Sources:
     index: IndexState
@@ -1119,7 +1109,6 @@ def _claim_sources(
             return None
 
 
-@final
 @stateful
 class _Workspace:
     repo: _Repository
@@ -1602,7 +1591,6 @@ class _CheckoutInputs:
         )
 
 
-@final
 @record
 class _Layout:
     files: FrozenOrderedDict[RepoPath, FileDigest]
@@ -1611,7 +1599,6 @@ class _Layout:
     unlinked: DuplicatePackage | None
 
 
-@final
 @record
 class _Resync:
     digests: FrozenOrderedDict[RepoPath, FileDigest]
@@ -2293,7 +2280,6 @@ def _snapshot(
     return _Keying(snapshots).reading(since, sources=sources, prepared=prepared)
 
 
-@final
 @stateful
 class _Capture:
     repo: _Repository
@@ -2360,7 +2346,6 @@ def _confirm_definitions(
     return Ok(amend(prepared, to(_PreparedIndex, warning=warning)))
 
 
-@final
 @stateful
 class _Edits:
     repo: _Repository
@@ -2757,7 +2742,6 @@ def _locked(
     return dependencies(reads.lock.sources, installed=inventory.packages)
 
 
-@final
 @stateful
 class _Checked:
     selected: _PreparedIndex
@@ -2772,7 +2756,6 @@ class _Checked:
         return self.selected
 
 
-@final
 @stateful
 class _IndexNeeds:
     repo: _Repository
@@ -2952,7 +2935,6 @@ class _IndexNeeds:
         return needed
 
 
-@final
 @stateful
 class _Location:
     checkout: Checkout
@@ -3005,7 +2987,6 @@ class _Captured:
             check(self.taken)
 
 
-@final
 @stateful
 class _Unviewed:
     selected: _PreparedIndex
@@ -3105,7 +3086,6 @@ def _installed[T, E](
     return work.on(InstallationError) | Ok(INVALID_INSTALLATION)
 
 
-@final
 @stateful
 class _Delegated:
     selected: _PreparedIndex
@@ -3271,7 +3251,6 @@ def _key_inputs(
             )
 
 
-@final
 @stateful
 class _Indexes:
     repo: _Repository
@@ -3529,7 +3508,6 @@ class _Repository(ABC):
         )
 
 
-@final
 @stateful
 class _ClaimGraph:
     repo: Librarian
@@ -3706,7 +3684,6 @@ class _ClaimGraph:
         return raised(followed(self._building()) > run)
 
 
-@final
 @stateful
 class Librarian(_Repository):
     checkout: Worktree

@@ -385,7 +385,6 @@ def test_an_agents_own_commit_does_not_notify_its_holds(
     assert LINE in dependents(b, PRICE)
 
 
-@final
 @record
 class Outcome:
     code: int

@@ -187,7 +187,6 @@ class LibrarianTool(TypedDict, total=False, closed=True):
     always: FrozenList[str]
 
 
-@final
 @record
 class ProductTable:
     command: FrozenList[str]
@@ -515,7 +514,6 @@ def _lock_graph(lock: UvLock) -> LockGraph:
     )
 
 
-@final
 @record
 class Lockfile:
     sources: FrozenList[Locked]
@@ -842,7 +840,6 @@ def _glob(text: str) -> CollectionGlob:
     return CollectionGlob(normalized(text))
 
 
-@final
 @record
 class _Location:
     directory: RepoPath = ROOT

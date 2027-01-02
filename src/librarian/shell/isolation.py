@@ -1,6 +1,6 @@
 from enum import Enum, auto
 from pathlib import PurePosixPath
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict
@@ -32,7 +32,6 @@ def _destination(path: PurePosixPath) -> bool:
     )
 
 
-@final
 @record
 class Namespace:
     directory: PurePosixPath

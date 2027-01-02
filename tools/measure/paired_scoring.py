@@ -1,5 +1,5 @@
 from math import comb, fsum
-from typing import Final, Literal, final
+from typing import Final, Literal
 
 from std.collections import FrozenList, OrderedSequence
 from std.record import record
@@ -9,7 +9,6 @@ from tools.measure_verification.report import distribution
 MAX_PROBABILITY: Final = 0.05
 
 
-@final
 @record
 class Savings:
     differences: FrozenList[float]

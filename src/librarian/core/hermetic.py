@@ -1,7 +1,7 @@
 from enum import Enum, StrEnum, auto
 from json import dumps
 from pathlib import PurePosixPath
-from typing import Final, assert_never, final, override
+from typing import Final, assert_never, override
 lazy from collections.abc import Iterator
 lazy from pathlib import Path
 
@@ -18,7 +18,6 @@ SYSTEM_PATH: Final = "/usr/bin:/bin"
 LOCALE: Final = "C.UTF-8"
 
 
-@final
 @record
 class ProcessEvidence:
     invocation: Digest
@@ -88,7 +87,6 @@ class InstallationScope(StrEnum):
     CHECKOUT = auto()
 
 
-@final
 @record
 class ProcessProfile:
     isolation: Isolation = Isolation.TRACKED_TREE
@@ -97,19 +95,16 @@ class ProcessProfile:
 TRACKED_PROCESS: Final = ProcessProfile()
 
 
-@final
 @record
 class FixedInput:
     pass
 
 
-@final
 @record
 class VersionedInput:
     files: FrozenOrderedSet[RepoPath]
 
 
-@final
 @record
 class RunnerProfile:
     recipe: RepoPath
@@ -128,7 +123,6 @@ class RunnerProfile:
 type ExecutionProfile = ProcessProfile | RunnerProfile
 
 
-@final
 @record
 class MissingProfile:
     @override
@@ -136,7 +130,6 @@ class MissingProfile:
         return "the check has no execution profile"
 
 
-@final
 @record
 class RequiresExecution:
     inputs: FrozenOrderedSet[InputEffect]
@@ -152,7 +145,6 @@ class RequiresExecution:
         return inputs
 
 
-@final
 @record
 class ProfileInputUnavailable:
     path: RepoPath
@@ -162,7 +154,6 @@ class ProfileInputUnavailable:
         return f"the execution profile input {self.path} must be a tracked regular file"
 
 
-@final
 @record
 class ProfileUnavailable:
     recipe: RepoPath
@@ -216,7 +207,6 @@ def uncontrolled(profile: ExecutionProfile) -> RequiresExecution | None:
     return RequiresExecution(inputs=inputs) if inputs else None
 
 
-@final
 @record
 class Scratch:
     home: PurePosixPath
@@ -237,7 +227,6 @@ class Scratch:
         return FrozenList(self.home, self.tmp, self.pycache, self.hypothesis)
 
 
-@final
 @record
 class TreeRun:
     root: PurePosixPath
@@ -248,7 +237,6 @@ class TreeRun:
     limitation: RequiresExecution
 
 
-@final
 @record
 class PytestResult:
     exit_code: int
@@ -263,7 +251,6 @@ class PreparationFailure(Enum):
     INVALID_INSTALLATION = auto()
 
 
-@final
 @record
 class EnvironmentFailed:
     command: FrozenList[str]
@@ -334,7 +321,6 @@ def tree_run(
     )
 
 
-@final
 @record
 class TreeSync:
     root: Path

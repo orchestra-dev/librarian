@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Final, final
+from typing import Final
 
 from std.collections import FrozenList
 from std.record import record
@@ -22,11 +22,12 @@ def fixture_environment(
     return NO_ENVIRONMENT
 
 
-@final
 @record
 class RecordedIndex:
     data: bytes
-    prepare = staticmethod(fixture_environment)
+
+    def prepare(self, root: Path, /, *, plan: IndexPlan) -> PythonEnvironment:
+        return fixture_environment(root, plan=plan)
 
     def index(
         self,

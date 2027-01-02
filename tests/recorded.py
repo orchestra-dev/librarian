@@ -1,6 +1,6 @@
 from enum import Enum
 from functools import partial
-from typing import Final, final
+from typing import Final
 lazy from pathlib import Path
 
 from std.collections import (
@@ -87,7 +87,6 @@ def _stored(
     return writer.store(found, read=read)
 
 
-@final
 @record
 class RecordedRepo:
     graph: GraphStore

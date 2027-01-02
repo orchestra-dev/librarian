@@ -1,4 +1,4 @@
-from typing import Final, NewType, assert_never, final
+from typing import Final, NewType, assert_never
 
 from std.record import record
 
@@ -10,20 +10,17 @@ SessionId = NewType("SessionId", str)
 ToolUseId = NewType("ToolUseId", str)
 
 
-@final
 @record
 class Named:
     name: AgentName
     session: SessionId | None = None
 
 
-@final
 @record
 class Session:
     id: SessionId
 
 
-@final
 @record
 class Subagent:
     session: SessionId

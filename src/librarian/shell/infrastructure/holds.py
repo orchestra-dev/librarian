@@ -1,5 +1,5 @@
 from time import time
-from typing import Final, Literal, assert_never, final
+from typing import Final, Literal, assert_never
 lazy from collections.abc import Callable, Iterator
 lazy from pathlib import Path
 lazy from sqlite3 import Connection
@@ -84,13 +84,11 @@ CREATE TABLE IF NOT EXISTS notices (
 )
 
 
-@final
 @record
 class WireModule:
     path: WirePath
 
 
-@final
 @record
 class WireSetting:
     file: WirePath
@@ -120,21 +118,18 @@ def _wire_target(target: Target) -> WireTarget:
             return wire_symbol(symbol)
 
 
-@final
 @record
 class WireEdit:
     target: WireTarget
     aspect: Aspect
 
 
-@final
 @record
 class WireReading:
     target: WireTarget
     aspect: Aspect
 
 
-@final
 @record
 class WireTerms:
     edits: FrozenList[WireEdit]
@@ -172,7 +167,6 @@ def _wire_terms(terms: Terms) -> WireTerms:
     )
 
 
-@final
 @record
 class WireNamed:
     kind: Literal["named"]
@@ -184,7 +178,6 @@ class WireNamed:
         return Named(name=self.name, session=self.session)
 
 
-@final
 @record
 class WireSession:
     kind: Literal["session"]
@@ -195,7 +188,6 @@ class WireSession:
         return Session(id=self.id)
 
 
-@final
 @record
 class WireSubagent:
     kind: Literal["subagent"]
@@ -232,7 +224,6 @@ type StoredIdentity = json.Text[WireIdentity]
 type StoredTerms = json.Text[WireTerms]
 
 
-@final
 @record
 class HeldRow:
     id: HoldId
@@ -315,7 +306,6 @@ def _revise(db: Connection, *, old: Held, new: Held | None) -> bool:
             return False
 
 
-@final
 @stateful
 class HoldStore:
     path: Path

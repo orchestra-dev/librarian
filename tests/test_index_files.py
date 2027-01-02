@@ -23,6 +23,7 @@ from librarian.core.indexers import (
     IndexPlan,
     InferredTsconfig,
     JavaScript,
+    PythonEnvironment,
     PythonSourcePath,
     detected,
 )
@@ -63,7 +64,6 @@ from tests.scip_fixtures import (
 from tests.support import BILLING, sample
 
 
-@final
 @record
 class FakeLauncher:
     expected: Detached
@@ -373,13 +373,13 @@ class CountingIndex:
         return len(self.log.calls)
 
 
-@final
 @record
 class ReportingIndex:
-    prepare = staticmethod(fixture_environment)
-
     reporting: str
     dependencies: bytes = b""
+
+    def prepare(self, root: Path, /, *, plan: IndexPlan) -> PythonEnvironment:
+        return fixture_environment(root, plan=plan)
 
     def index(
         self,

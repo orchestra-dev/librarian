@@ -2,7 +2,7 @@ from contextlib import ExitStack, contextmanager
 from enum import Enum, auto
 from functools import partial
 from time import sleep
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Callable, Generator, Iterable, Iterator
 lazy from pathlib import Path
 
@@ -46,7 +46,6 @@ def indexer_directory(
     return SharedInstalls(path=indexer_cache(environment)).directory(spec)
 
 
-@final
 @stateful
 class Output:
     write: Callable[[str], object]
@@ -76,7 +75,6 @@ def _redirect[P](
     return task(stage, Output(write=write, tell=tell))
 
 
-@final
 @stateful
 class Workers:
     folder: Path
@@ -220,7 +218,6 @@ class Workers:
         return FrozenOrderedDict.of_pairs((name, 0) for name in tasks if stages)
 
 
-@final
 @stateful
 class Runs:
     current: Path

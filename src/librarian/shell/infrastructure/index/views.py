@@ -30,7 +30,6 @@ lazy from librarian.shell.index_wire import DependencyIndex, StoredMeta
 lazy from librarian.shell.infrastructure.index.analyses import Seen
 
 
-@final
 @record
 class MountFiles:
     entry: Path
@@ -43,7 +42,6 @@ class MountFiles:
 type Entries = OrderedMapping[Path, MountFiles]
 
 
-@final
 @record
 class MountRead:
     stamp: str = NO_INDEX
@@ -54,7 +52,6 @@ class MountRead:
 NO_MOUNT_READS: Final = FrozenOrderedDict[Path, MountRead]()
 
 
-@final
 @stateful
 class ViewRead:
     seen: Seen
@@ -62,14 +59,12 @@ class ViewRead:
     mounts: OrderedMapping[Path, MountRead] = NO_MOUNT_READS
 
 
-@final
 @stateful
 class _Node:
     node: Object
     snapshots: SnapshotFiles
 
 
-@final
 @stateful
 class _Nodes:
     selected: OrderedMapping[Path, str]
@@ -169,7 +164,6 @@ def _mount_read(
     )
 
 
-@final
 @stateful
 class _Gathered:
     selected: OrderedMapping[Path, str]

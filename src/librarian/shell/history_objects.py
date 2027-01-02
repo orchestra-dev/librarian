@@ -24,7 +24,6 @@ class StaleRootError(RuntimeError):
         super().__init__(f"History root {name!r} has changed")
 
 
-@final
 @record
 class Object:
     id: Digest
@@ -46,7 +45,6 @@ class Object:
         return self.data
 
 
-@final
 @record
 class Update:
     name: str

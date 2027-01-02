@@ -1,6 +1,6 @@
 from enum import Enum, auto
 from itertools import chain
-from typing import Final, assert_never, final
+from typing import Final, assert_never
 
 from std.collections import (
     FrozenList,
@@ -53,7 +53,6 @@ class DecisionStatus(Enum):
     BLOCKED = auto()
 
 
-@final
 @record
 class Decision:
     status: DecisionStatus
@@ -66,7 +65,6 @@ class Decision:
         return self.status is DecisionStatus.ALLOWED
 
 
-@final
 @record
 class Proposed:
     changes: FrozenList[Change]

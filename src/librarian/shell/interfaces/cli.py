@@ -107,7 +107,6 @@ def _fallback(environment: EnvironmentVariables) -> Committer | None:
     )
 
 
-@final
 @stateful
 class Invocation:
     librarian: Application
@@ -122,14 +121,12 @@ INSIDE: Final = "path inside the repository"
 class Days(Whole, least=1): ...
 
 
-@final
 @about("Claude Code PreToolUse hook (reads JSON on stdin)")
 @record
 class Hook:
     pass
 
 
-@final
 @about("pre-commit check of staged changes")
 @record
 class Gate:
@@ -153,7 +150,6 @@ class Gate:
         return OK if decision.allowed else REFUSED
 
 
-@final
 @about("run the MCP server over stdio")
 @record
 class Mcp:
@@ -190,7 +186,6 @@ def _profile(path: Path | None) -> Profile | str:
             assert_never(loaded)
 
 
-@final
 @record
 class MeasuredGraph:
     graph: Option[Level] = Option(
@@ -203,7 +198,6 @@ class MeasuredGraph:
     )
 
 
-@final
 @about("write an HTML map of symbol dependencies to stdout")
 @record
 class Map:
@@ -333,7 +327,6 @@ def _reported(
             return REFUSED
 
 
-@final
 @about("share runs and read rejections and fetch published outcomes")
 @record
 class NotesSync:
@@ -346,7 +339,6 @@ class NotesSync:
         return _synced(self.repo, remote=self.remote, environment=environment)
 
 
-@final
 @about(
     "sync runs and drop old records absent from all live branches and recent commits"
 )
@@ -367,7 +359,6 @@ class NotesPruneRuns:
         )
 
 
-@final
 @about("retire a closed unmerged PR's outcomes")
 @record
 class NotesRetire:
@@ -380,13 +371,11 @@ class NotesRetire:
         )
 
 
-@final
 @record
 class Pull:
     pr: Option[int] = Option(text="publish for this open pull request")
 
 
-@final
 @record
 class Promoted:
     promote: Option[int] = Option(
@@ -397,7 +386,6 @@ class Promoted:
     )
 
 
-@final
 @about("publish outcomes for a complete revision plan")
 @record
 class NotesPublish:

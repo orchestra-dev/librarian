@@ -4,7 +4,7 @@ from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from functools import partial
 from threading import get_ident
-from typing import Final, Literal, final
+from typing import Final, Literal
 lazy from collections.abc import Generator
 
 from anyio import from_thread
@@ -16,13 +16,11 @@ lazy from std.effect import Effect
 from librarian.core.index_view import IndexPending
 
 
-@final
 @record
 class PreparationReleased:
     reason: Literal["analyzer-admitted", "worktree-busy"]
 
 
-@final
 @stateful
 class IndexProgress:
     send: Callable[[str], None]
@@ -66,7 +64,6 @@ def _on_loop[*A](callback: Callable[[*A], None], *given: *A) -> bool:
     return from_thread.run_sync(_completed, callback, *given)
 
 
-@final
 @stateful
 class _AskingThread:
     ident: int
@@ -88,7 +85,6 @@ class _AskingThread:
         )
 
 
-@final
 @stateful
 class _Followers:
     progress: IndexProgress | None

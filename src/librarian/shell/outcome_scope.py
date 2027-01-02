@@ -10,7 +10,6 @@ OUTCOME_SCOPE: Final = "LIBRARIAN_OUTCOME_SCOPE"
 OUTCOME_REVISION: Final = "LIBRARIAN_OUTCOME_REVISION"
 
 
-@final
 @record
 class OutcomeScope:
     name: str

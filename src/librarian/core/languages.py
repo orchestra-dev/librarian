@@ -2,7 +2,7 @@ from bisect import bisect_right
 from enum import StrEnum, auto
 from functools import cache
 from pathlib import PurePosixPath
-from typing import Final, assert_never, final
+from typing import Final, assert_never
 lazy from collections.abc import Callable, Iterator
 
 import tree_sitter_python
@@ -36,7 +36,6 @@ IDENTIFIERS: Final = FrozenOrderedSet[str]("identifier")
 COMMENTS: Final = FrozenOrderedSet[str]("comment")
 
 
-@final
 @record
 class LanguageSpec:
     grammar: Grammar
@@ -252,7 +251,6 @@ def in_import(node: Node, *, imports: OrderedSequence[Node]) -> bool:
             return False
 
 
-@final
 @stateful
 class SyntaxSites:
     identifiers: FrozenList[Node]
