@@ -17,6 +17,7 @@ from std import stream
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.consumers import related
 from std.effect import do, settled
+from std.files import resolved_path
 from std.record import amend, record, stateful, to
 from std.result import Err, Ok, catching, raised, value
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
@@ -202,7 +203,11 @@ from librarian.shell.environment import (
     Providers,
 )
 from librarian.shell.index_progress import check_request, followed, report
-from librarian.shell.infrastructure.checkout import Checkout
+from librarian.shell.infrastructure.checkout import (
+    Checkout,
+    Places,
+    opening,
+)
 from librarian.shell.infrastructure.graph import GraphStore, parser_changed
 from librarian.shell.infrastructure.holds import HoldStore
 from librarian.shell.infrastructure.index.commands import (
@@ -2940,6 +2945,37 @@ class _IndexNeeds:
 
 
 @final
+@stateful
+class _Location:
+    checkout: Checkout
+    places: Places
+    index: IndexFiles
+
+
+@do
+def _located(
+    start: Path,
+    *,
+    environment: EnvironmentVariables,
+    discovery: Discovery,
+) -> Steps[_Location | None, OSError]:
+    checkout = yield from opening(start, environment=environment)
+    if checkout is None:
+        return None
+    if discovery is Discovery.ROOT:
+        here = yield from (start >> resolved_path)
+        if checkout.root != here:
+            return None
+    places = yield from checkout.places(environment.get(DB_ENV))
+    index = yield from IndexFiles.beside(
+        places.graph,
+        override=environment.get(INDEX_ENV),
+        cache=dependency_cache(environment),
+    )
+    return _Location(checkout=checkout, places=places, index=index)
+
+
+@final
 class _Captured:
     def __init__(
         self,
@@ -3646,20 +3682,14 @@ class Librarian(_Repository):
         environment: EnvironmentVariables,
         discovery: Discovery = Discovery.ENCLOSING,
     ) -> Librarian | None:
-        checkout = Checkout.at(start, environment=environment)
-        if checkout is None or (
-            discovery is Discovery.ROOT and not checkout.is_root(start)
-        ):
+        locating = _located(start, environment=environment, discovery=discovery)
+        found = raised(locating > run)
+        if found is None:
             return None
-        places = checkout.places(environment.get(DB_ENV))
+        checkout, places = found.checkout, found.places
         path = places.graph
         tree = tree_under(checkout.repository, git_dir=places.git_dir)
         holds = HoldStore(path=places.holds)
-        index = IndexFiles.beside(
-            path,
-            override=environment.get(INDEX_ENV),
-            cache=dependency_cache(environment),
-        )
         indexer = ProcessIndexer.beside(
             path,
             installs=indexer_cache(environment),
@@ -3683,7 +3713,7 @@ class Librarian(_Repository):
             graph=GraphStore.open(path),
             notes=RecordingNotes(repository=checkout.repository),
             outcomes=outcomes_at(checkout.repository, environment=environment),
-            index=index,
+            index=found.index,
             indexer=indexer,
             tree=tree,
         )

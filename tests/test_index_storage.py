@@ -158,16 +158,24 @@ def test_files_sit_beside_the_database(tmp_path: Path) -> None:
     database = tmp_path / "db" / "graph.db"
     cache = tmp_path / "deps"
     shared = DependencyIndexes(path=cache)
-    default = IndexFiles.beside(database, override=None, cache=cache)
+    default = raised(
+        IndexFiles.beside(database, override=None, cache=cache) > run
+    )
     documents = database.with_suffix(".scip-documents.db")
     assert default == IndexFiles(
         store=AnalysisStore(path=tmp_path / "db" / "index.scip"),
         cache=shared,
         documents_db=documents,
     )
-    assert IndexFiles.beside(database, override="", cache=cache) == default
-    chosen = IndexFiles.beside(
-        database, override=str(tmp_path / "x.scip"), cache=cache
+    assert (
+        raised(IndexFiles.beside(database, override="", cache=cache) > run)
+        == default
+    )
+    chosen = raised(
+        IndexFiles.beside(
+            database, override=str(tmp_path / "x.scip"), cache=cache
+        )
+        > run
     )
     assert chosen == IndexFiles(
         store=AnalysisStore(path=tmp_path / "x.scip"),
