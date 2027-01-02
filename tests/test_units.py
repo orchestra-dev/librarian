@@ -984,6 +984,25 @@ def test_an_enforced_scan_can_reuse_one_rule_on_one_file() -> None:
     ) == ("right a.py", "right b.py")
 
 
+def test_an_enforced_scan_can_key_each_file_once_for_all_its_rules() -> None:
+    keys = unit_plans.profile_keys()
+    profile = unit_plans.runner_profile()
+    ((name, scan),) = unit_plans.controlled_requests(keys, profile).items()
+    assert isinstance(scan, verification.FileScan)
+    by_file = replace(scan, units=verification.ScanUnits.FILE)
+    requests = FrozenOrderedDict(((name, by_file),))
+    plan = keys.plan(requests, part=CHECK_PART, enforced=(profile,))
+    assert not FrozenList(plan.expected())
+    assert len(FrozenOrderedSet(plan.keys())) == 2
+    assert FrozenList(
+        decision.item.scope
+        for decision in unit_plans.decisions(keys, plan, verification.Execute())
+    ) == ("a.py", "b.py")
+    unenforced = keys.plan(requests, part=CHECK_PART)
+    assert not FrozenList(unenforced.keys())
+    assert len(FrozenList(unenforced.expected())) == 1
+
+
 def test_a_declared_profile_cannot_authorize_its_own_results() -> None:
     keys = unit_plans.profile_keys()
     profile = unit_plans.runner_profile()
