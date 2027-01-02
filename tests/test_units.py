@@ -993,7 +993,8 @@ def test_an_enforced_scan_can_key_each_file_once_for_all_its_rules() -> None:
     requests = FrozenOrderedDict(((name, by_file),))
     plan = keys.plan(requests, part=CHECK_PART, enforced=(profile,))
     assert not FrozenList(plan.expected())
-    assert len(FrozenOrderedSet(plan.keys())) == 2
+    unique_keys = FrozenOrderedSet(plan.keys())
+    assert len(unique_keys) == 2
     assert FrozenList(
         decision.item.scope
         for decision in unit_plans.decisions(keys, plan, verification.Execute())
