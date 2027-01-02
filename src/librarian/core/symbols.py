@@ -13,13 +13,13 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
+from std.consumers import related
 from std.record import record, replace, stateful
 from std.result import Err, Ok, Result
 from tree_sitter import Node
 lazy from std.collections import OrderedSet
 
 from librarian.core.digests import Digest
-from librarian.core.grouping import group
 from librarian.core.languages import (
     PYTHON,
     RUST,
@@ -555,8 +555,8 @@ def _folded(definitions: OrderedSequence[Symbol]) -> Symbol:
 def keyed(symbols: Iterable[Symbol]) -> OrderedMapping[SymbolId, Symbol]:
     return FrozenOrderedDict(
         (sid, _folded(FrozenList(definitions)))
-        for sid, definitions in group(
-            FrozenList((symbol.id, symbol) for symbol in symbols)
+        for sid, definitions in (
+            FrozenList((symbol.id, symbol) for symbol in symbols) ^ related()
         ).items()
     )
 
@@ -592,11 +592,11 @@ def _endpoints(span: Span) -> Iterator[Position]:
 def _boundaries(
     ranked: OrderedMapping[int, Declaration],
 ) -> Iterator[_Boundary]:
-    changes = group(
+    changes = (
         (at, rank)
         for rank, symbol in ranked.items()
         for at in _endpoints(symbol.span)
-    )
+    ) ^ related()
     yield from (
         _Boundary(at=at, ranks=ranks) for at, ranks in sorted(changes.items())
     )
@@ -743,12 +743,13 @@ def _imported_names(
     *,
     spec: LanguageSpec,
 ) -> OrderedMapping[str, FrozenOrderedSet[bytes]]:
-    return group(
+    return (
         FrozenList(
             binding
             for node in imports
             for binding in _import_bindings(node, spec=spec)
         )
+        ^ related()
     )
 
 
@@ -772,7 +773,7 @@ def _bindings_of(
     if not imports:
         return FrozenOrderedDict()
     names = _imported_names(imports, spec=spec)
-    used = group(
+    used = (
         FrozenList(
             (owners.owner(node), binding)
             for node in sites.identifiers
@@ -780,6 +781,7 @@ def _bindings_of(
             and not in_import(node, imports=imports)
             for binding in matches
         )
+        ^ related()
     )
     everywhere = FrozenList(
         node.text or b"" for node in imports if _binds_all(node)

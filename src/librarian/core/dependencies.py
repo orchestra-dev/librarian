@@ -11,9 +11,9 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
+from std.consumers import related
 from std.record import record
 
-from librarian.core.grouping import group
 from librarian.core.lockfiles import DistributionFile, distribution_name
 from librarian.core.packages import PackageName
 from librarian.core.tree import (
@@ -223,10 +223,11 @@ def reinstalled(
     *,
     locked: OrderedSequence[Locked],
 ) -> Reinstalled | None:
-    sources = group(
+    sources = (
         FrozenList(
             (distribution_name(each.name), each.source) for each in locked
         )
+        ^ related()
     )
     found = (
         Reinstalled(
@@ -298,7 +299,7 @@ def dependency_refused(
     mounted = FrozenOrderedSet(
         path for path in files if _package(path) is not None
     )
-    behind = group(
+    behind = (
         FrozenList(
             (package, path)
             for path in mounted | FrozenOrderedSet(hashes)
@@ -308,6 +309,7 @@ def dependency_refused(
             )
             and (package := _package(path)) is not None
         )
+        ^ related()
     )
     return next(
         (

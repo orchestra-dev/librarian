@@ -18,13 +18,13 @@ from std.collections import (
     OrderedSequence,
     OrderedSet,
 )
+from std.consumers import related
 from std.effect import effect
 from std.files import ensured_directory, read, write
 from std.record import record
 from std.result import Ok, raised, value
 
 from librarian.core.edges import ALL_KINDS
-from librarian.core.grouping import group
 from librarian.core.keys import Snapshot
 from librarian.core.selection import Closure, One, Uses, all_symbols, select
 from librarian.core.symbols import (
@@ -164,8 +164,9 @@ def _pairs(callers: Callers) -> Iterator[tuple[SymbolId, str]]:
 def _merged(
     callers: Iterable[Callers],
 ) -> Callers:
-    return group(
+    return (
         FrozenList(pair for found in callers for pair in _pairs(found))
+        ^ related()
     )
 
 
@@ -246,12 +247,13 @@ def _index(root: Path, *, into: Path) -> Librarian:
 def _functions(
     symbols: Iterable[Symbol],
 ) -> OrderedMapping[RepoPath, FrozenOrderedSet[Function]]:
-    return group(
+    return (
         FrozenList(
             (symbol.id.path, symbol)
             for symbol in symbols
             if isinstance(symbol, Function)
         )
+        ^ related()
     )
 
 
@@ -297,11 +299,11 @@ def _executed(
     root: Path,
     functions: OrderedMapping[RepoPath, FrozenOrderedSet[Function]],
 ) -> OrderedMapping[str, FrozenOrderedSet[SymbolId]]:
-    return group(
+    return (
         pair
         for data in map(_data, paths)
         for pair in _data_runs(data, root=root, functions=functions)
-    )
+    ) ^ related()
 
 
 def _resolved(
@@ -352,8 +354,8 @@ def _callers(
         is not None
     )
     return FrozenOrderedDict(
-        (context, group(FrozenList(pairs)))
-        for context, pairs in group(resolved).items()
+        (context, (FrozenList(pairs) ^ related()))
+        for context, pairs in (resolved ^ related()).items()
     )
 
 
@@ -398,12 +400,13 @@ def _runs(
     executed: OrderedMapping[str, FrozenOrderedSet[SymbolId]],
     callers: OrderedMapping[str, Callers],
 ) -> OrderedSequence[Run]:
-    tests = group(
+    tests = (
         FrozenList(
             (test, context)
             for context in executed
             if (test := node_symbol(context)) is not None
         )
+        ^ related()
     )
     return FrozenList(
         _run(
@@ -443,7 +446,7 @@ def measure(root: Path) -> Report:
             executed=_executed(paths, root=root, functions=functions),
             callers=_callers(into, root=root, functions=functions),
         )
-    by_file = group(FrozenList((run.test.path, run) for run in runs))
+    by_file = FrozenList((run.test.path, run) for run in runs) ^ related()
     return Report(
         tests=FrozenList(
             row(

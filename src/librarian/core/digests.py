@@ -12,9 +12,9 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedMapping,
 )
+from std.consumers import related
 from std.record import record
 
-from librarian.core.grouping import group
 from librarian.core.tree import ROOT, RepoPath, Segment
 
 Digest = NewType("Digest", str)
@@ -137,7 +137,7 @@ def _trees(
 def tree_ids(
     files: OrderedMapping[RepoPath, FileDigest],
 ) -> FrozenOrderedDict[RepoPath, TreeId]:
-    entries = group(
+    entries = (
         FrozenList(
             (
                 path.parent,
@@ -151,18 +151,20 @@ def tree_ids(
             for path, file in files.items()
             if (name := path.name) is not None
         )
+        ^ related()
     )
     directories = FrozenOrderedSet(
         RepoPath(parts=FrozenList(path.parts[:depth]))
         for path in (*entries, ROOT)
         for depth in range(len(path.parts) + 1)
     )
-    grouped = group(
+    grouped = (
         FrozenList(
             (directory.parent, directory)
             for directory in directories
             if directory.parts
         )
+        ^ related()
     )
     new_directories = FrozenOrderedDict.of(grouped)
     return _trees(

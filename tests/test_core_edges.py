@@ -1,8 +1,8 @@
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.consumers import related
 
 from librarian.core.edges import Edge, EdgeKind, of_kinds
-from librarian.core.grouping import group
 from librarian.core.languages import (
     PYTHON,
     RUST,
@@ -48,7 +48,7 @@ def test_edges_of_kinds_filter_and_sort_by_source_target_and_kind() -> None:
 
 def test_group_keeps_first_seen_order_and_drops_repeats() -> None:
     pairs = (("b", 1), ("a", 2), ("b", 3), ("b", 1))
-    assert group(FrozenList(pairs)) == FrozenOrderedDict((
+    assert (FrozenList(pairs) ^ related()) == FrozenOrderedDict((
         ("b", FrozenOrderedSet((1, 3))),
         ("a", FrozenOrderedSet((2,))),
     ))

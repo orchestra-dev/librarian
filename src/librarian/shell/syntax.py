@@ -29,7 +29,6 @@ MODULES: Final = FrozenList[str]((
     "librarian.core.edges",
     "librarian.core.fixtures",
     "librarian.core.graph",
-    "librarian.core.grouping",
     "librarian.core.implicit",
     "librarian.core.imports",
     "librarian.core.incremental",
