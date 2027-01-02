@@ -25,6 +25,10 @@ type Write = Callable[[str], object]
 UNFINISHED: Final = 2
 MAX_EXIT_CODE: Final = 255
 RETRY: Final = 0.05
+UNTIL_EXIT: Final = 0
+_temporary: Final = blocking.step(catching=OSError)(
+    partial(TemporaryFile, encoding="utf-8")
+)
 
 
 def capacity() -> int:
@@ -161,23 +165,14 @@ def _child(
             _exit(UNFINISHED)
 
 
-@blocking.step(catching=OSError)
-def _reaped(pid: int) -> int:
-    _, status = waitpid(pid, 0)
+def _wait(pid: int) -> int:
+    reaping = blocking.step(catching=OSError)(partial(waitpid, pid))
+    _, status = raised(UNTIL_EXIT >> reaping > run)
     return status
 
 
-def _output() -> IO[str]:
-    return TemporaryFile("w+", encoding="utf-8")
-
-
-def _wait(pid: int) -> int:
-    return raised(pid >> _reaped > run)
-
-
 def _file(stack: ExitStack) -> IO[str]:
-    opened = blocking.call(_output, catching=OSError)
-    return stack.enter_context(raised(opened > run))
+    return stack.enter_context(raised("w+" >> _temporary > run))
 
 
 def started(

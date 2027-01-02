@@ -194,24 +194,21 @@ def scratch[T, E](
     return done
 
 
-@blocking.step(catching=OSError)
-def _opened(lock: Path) -> int:
-    return os.open(lock, O_WRONLY | O_APPEND | O_CREAT, 0o666)
-
-
-@blocking.step
-def _flocked(descriptor: int, *, mode: int) -> None:
-    flock(descriptor, mode)
-
-
+_opened: Final = blocking.step(catching=OSError)(
+    partial(os.open, flags=O_WRONLY | O_APPEND | O_CREAT, mode=0o666)
+)
 _closed: Final = blocking.step(close)
+
+
+def _flocked(mode: int, *, descriptor: int) -> Effect[None]:
+    return mode >> blocking.step(partial(flock, descriptor))
 
 
 @contextmanager
 def _locked(lock: Path, *, mode: int) -> Generator[int]:
     descriptor = raised(lock >> _opened > run)
     try:
-        value(descriptor >> _flocked(mode=mode) > run)
+        value(_flocked(mode, descriptor=descriptor) > run)
         yield descriptor
     finally:
         value(descriptor >> _closed > run)
@@ -223,7 +220,7 @@ async def _register(
     *,
     lifetime: ExitStack,
 ) -> Ok[OrderedSequence[str]]:
-    _ = await (directory >> _flocked(mode=LOCK_EX))
+    _ = await _flocked(LOCK_EX, descriptor=directory)
     try:
         earlier = FrozenList.of(
             int(name) for name in listdir(directory) if name.isdecimal()
@@ -237,19 +234,19 @@ async def _register(
         )
         _ = lifetime.callback(close, ticket)
         _ = lifetime.callback(unlink, name, dir_fd=directory)
-        _ = await (ticket >> _flocked(mode=LOCK_EX | LOCK_NB))
+        _ = await _flocked(LOCK_EX | LOCK_NB, descriptor=ticket)
         return Ok(
             FrozenList.of(str(item) for item in sorted(earlier, reverse=True))
         )
     finally:
-        _ = await (directory >> _flocked(mode=LOCK_UN))
+        _ = await _flocked(LOCK_UN, descriptor=directory)
 
 
 @effect.catching(FileNotFoundError)
 async def _discard_abandoned(directory: int, *, name: str) -> None:
     ticket = os.open(name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK, dir_fd=directory)
     try:
-        _ = await (ticket >> _flocked(mode=LOCK_EX | LOCK_NB))
+        _ = await _flocked(LOCK_EX | LOCK_NB, descriptor=ticket)
         unlink(name, dir_fd=directory)
     finally:
         close(ticket)
@@ -264,7 +261,7 @@ async def _acquire(
 ) -> None:
     for name in earlier:
         _ = await _discard_abandoned(directory, name=name)
-    _ = await (descriptor >> _flocked(mode=LOCK_EX | LOCK_NB))
+    _ = await _flocked(LOCK_EX | LOCK_NB, descriptor=descriptor)
 
 
 @stateful
